@@ -1,0 +1,390 @@
+/* The shared motion kit (docs/architecture/DESIGN.md). Everything here moves by `transform` and
+   `opacity` alone, a reveal by its grid row, a drawn mark by its clip. What keeps moving does so
+   only while something is really going on, and stops while the window is not seen. Used by the
+   components in components/light and by class where there is nothing to do but look. */
+
+/* Nobody is looking: the graphics card is the model's. lib/motion.ts sets the mark. */
+:root[data-window-hidden] *,
+:root[data-window-hidden] *::before,
+:root[data-window-hidden] *::after {
+  animation-play-state: paused !important;
+}
+
+/* The theme changes (lib/themeSwitch.ts): one movement, the light's, not one for each colour. */
+:root[data-switching] *,
+:root[data-switching] *::before,
+:root[data-switching] *::after {
+  transition: none !important;
+}
+
+/* An entrance is played once. A section that is hidden and shown again has its boxes made anew,
+   and every card in it would come in again. lib/motion.ts sets the mark when one has ended. */
+.enter[data-entered],
+.enter-fade[data-entered],
+.tab-enter[data-entered],
+.toast-in[data-entered],
+.swap-in[data-entered],
+.pop-on[data-entered],
+.work-ring[data-entered],
+.mark-draw[data-entered],
+.mark-draw [data-entered],
+.ring-once[data-entered]::before,
+.exposed[data-entered]::after {
+  animation: none;
+}
+
+/* ---- The light on the chosen one (MovingLight.tsx) -------------------------------------- */
+.moving-light {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  transform-origin: 0 0;
+  opacity: 0;
+}
+.moving-light[data-on] {
+  opacity: 1;
+}
+.lit-slab {
+  border-radius: 0.4375rem;
+  background: linear-gradient(168deg, var(--surface-lit), var(--surface));
+  box-shadow: var(--shadow-sm);
+}
+/* The lamp along the foot of the chosen tab: the slab alone is a hair lighter than its groove. */
+.lit-slab::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.75rem 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--lit-ink);
+}
+.lit-row {
+  border-radius: 0.5rem;
+  background: linear-gradient(100deg, var(--row-lit), var(--surface) 60%);
+  box-shadow: var(--shadow-sm);
+}
+.lit-row::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.4375rem;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--lamp);
+}
+.lit-chip {
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+}
+
+/* ---- Opening and closing (Reveal.tsx, and every <details>) -------------------------------- */
+.reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.reveal > div {
+  min-width: 0;
+  min-height: 0;
+}
+/* Clipped only while it moves, or a focus ring at its edge would be cut. */
+.reveal[data-shut] > div {
+  overflow: hidden;
+}
+
+/* What a fold holds comes in under its heading. Closing is at once: not every webview can move a
+   <details> that closes. A fold that is open as the page is drawn (`data-entered`) is just open. */
+@keyframes fold-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+details[open] > :not(summary) {
+  animation: fold-in var(--t-base) var(--ease-out);
+}
+
+/* ---- Progress (Progress.tsx) -------------------------------------------------------------- */
+.light-bar {
+  position: relative;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--groove);
+  box-shadow:
+    inset 0 0 0 1px var(--niche-edge),
+    inset 1px 1px 2px hsl(var(--shadow-color) / var(--niche-shade));
+}
+.light-bar > i {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--lit-from), var(--lit-to));
+  transform-origin: left;
+  transform: scaleX(var(--done, 0));
+  transition: transform 320ms var(--ease-light);
+}
+.light-bar > i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 20%, rgb(255 255 255 / 0.6) 50%, transparent 80%);
+  transform: translateX(-100%);
+  opacity: 0;
+}
+.light-bar[data-coming][data-progress="going"] > i::after {
+  opacity: 1;
+  animation: sheen 1.5s ease-in-out infinite;
+}
+@keyframes sheen {
+  from {
+    transform: translateX(-100%);
+  }
+  70%,
+  to {
+    transform: translateX(100%);
+  }
+}
+/* Nobody can say how far: a light goes along the groove. */
+.light-bar[data-unknown] > i {
+  right: 60%;
+  background: linear-gradient(90deg, transparent, var(--lit-to), transparent);
+  transform: translateX(-100%);
+}
+.light-bar[data-unknown][data-progress="going"] > i {
+  animation: progress-slide 1.4s ease-in-out infinite;
+}
+.light-bar[data-progress="paused"] > i {
+  background: var(--border-strong);
+}
+.light-bar[data-progress="failed"] > i {
+  background: var(--danger);
+}
+.light-bar[data-progress="done"] > i {
+  background: var(--success);
+}
+
+/* ---- Marks that draw themselves once (Marks.tsx) ------------------------------------------- */
+.mark {
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mark-done {
+  stroke: var(--success);
+}
+.mark-failed {
+  stroke: var(--danger);
+}
+.mark-ring {
+  stroke-width: 1.25;
+  stroke-opacity: 0.55;
+  fill: currentColor;
+  fill-opacity: 0.1;
+}
+.mark-done .mark-ring {
+  fill: var(--success);
+}
+.mark-failed .mark-ring {
+  fill: var(--danger);
+}
+.mark-draw .mark-ring {
+  transform-origin: center;
+  animation: ring-in 200ms var(--ease-spring) backwards;
+}
+.mark-draw .mark-tick,
+.mark-draw .mark-stroke {
+  animation: draw-over 200ms ease-out 100ms backwards;
+}
+.mark-draw .mark-stroke-2 {
+  animation-delay: 200ms;
+}
+.mark-draw.mark-failed {
+  animation: shake-once 260ms ease-in-out;
+}
+@keyframes ring-in {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+@keyframes draw-over {
+  from {
+    clip-path: inset(-2px 100% -2px -2px);
+  }
+  to {
+    clip-path: inset(-2px);
+  }
+}
+@keyframes shake-once {
+  30% {
+    transform: translateX(-2px);
+  }
+  65% {
+    transform: translateX(2px);
+  }
+}
+
+/* An icon that takes another's place in one button (Send and Stop, Copy and Copied, Play and
+   Pause): the new one comes up in the old one's place. */
+.swap-in {
+  animation: swap-in var(--t-quick) var(--ease-spring);
+}
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+/* The lamp's ring round something that can be stopped (Stop, while a reply is written). It comes on
+   and then keeps still: the caret is what moves. */
+.work-ring {
+  position: absolute;
+  inset: -0.25rem;
+  border: 2px solid var(--lamp);
+  border-radius: 999px;
+  pointer-events: none;
+  animation: swap-in var(--t-base) var(--ease-out);
+}
+
+/* A tick or a dot that comes on in its box (tick boxes and radios), a star, a badge. */
+.pop-on {
+  animation: swap-in var(--t-press) var(--ease-out);
+}
+
+/* ---- Loading ------------------------------------------------------------------------------- */
+/* The shape of something on its way. Not seen for its first 150 ms, so what comes at once never
+   flashes. The sheen is moved, not repainted. */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  animation: fade-in 200ms ease-out 150ms backwards;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface-lit) 75%, transparent), transparent);
+  transform: translateX(-100%);
+  animation: sheen 1.8s ease-in-out infinite;
+}
+
+.skeleton-rests::after {
+  animation-iteration-count: 6;
+}
+
+/* A button that changes between the main action and a quiet one: at once. A gradient cannot fade,
+   and its words would go through its ground. */
+.only-press {
+  transition: transform var(--t-press) var(--ease-out);
+}
+
+/* Something waits for the person's answer: one ring goes out from its mark as it comes, once. */
+.ring-once::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--lamp);
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  animation: ring-out 500ms var(--ease-out) 160ms;
+}
+@keyframes ring-out {
+  from {
+    opacity: 0.9;
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+/* ---- Under the pointer --------------------------------------------------------------------- */
+/* A card or a tile that opens something: it comes 2 px off the wall. */
+.lift {
+  transition:
+    transform var(--t-base) var(--ease-out),
+    translate var(--t-base) var(--ease-out),
+    box-shadow var(--t-base) ease,
+    border-color var(--t-quick) ease;
+}
+.lift:not(:disabled):hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+.lift:not(:disabled):active {
+  transform: translateY(0) scale(0.99);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---- Files held over the window (DropVeil.tsx) --------------------------------------------- */
+.drop-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--accent);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  pointer-events: none;
+  animation: fade-in var(--t-quick) ease-out;
+}
+.drop-veil[data-drop-veil="here"] {
+  border-style: solid;
+  background: color-mix(in srgb, color-mix(in srgb, var(--light-warm) 30%, var(--surface)) 92%, transparent);
+}
+.drop-words {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  transition: transform var(--t-quick) var(--ease-out);
+}
+.drop-veil[data-drop-veil="here"] .drop-words {
+  transform: translateY(-2px) scale(1.03);
+}
+
+/* ---- Toasts -------------------------------------------------------------------------------- */
+/* A notice that floats over a corner. */
+.toast-in {
+  animation: toast-in 240ms var(--ease-out);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Without its movement the light would stand at one place, as if that were how far it is: the
+     whole groove glows faintly instead. */
+  .light-bar[data-unknown] > i {
+    right: 0;
+    transform: none;
+    background: var(--lit-to);
+    opacity: 0.35;
+  }
+  .light-bar > i::after,
+  .skeleton::after {
+    display: none;
+  }
+  .lift:not(:disabled):hover,
+  .lift:not(:disabled):active {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .light-bar > i,
+  .meter > i {
+    background: Highlight;
+  }
+  .moving-light {
+    border: 2px solid Highlight;
+  }
+}

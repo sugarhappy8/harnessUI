@@ -246,7 +246,9 @@ fn compact_after_delete_conn(conn: &Connection, db_path: &Path, free_bytes: Opti
         } else {
             tracing::warn!("skipping one-time database compaction: insufficient free space");
         }
-    } else if let Err(err) = conn.execute_batch("PRAGMA incremental_vacuum;") {
+    } else if let Err(err) = conn.pragma_query(None, "incremental_vacuum", |_| Ok(())) {
+        // Stepped to its end: the pragma frees one page per step, and `execute_batch` would
+        // take only the first.
         tracing::warn!(error = %err, "incremental database vacuum failed");
     }
     if let Err(err) = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
@@ -347,6 +349,7 @@ fn configure(conn: &mut Connection, file: Option<DbFile<'_>>) -> Result<(), Stor
     // REPLACE cannot get round audit_log's append-only trigger. None of this schema's
     // triggers writes to a table that has triggers, so nothing recurses.
     conn.pragma_update(None, "recursive_triggers", "ON")?;
+    crate::ids::add_contains_ci(conn)?;
     // 0.5.0 A1.1. No transaction is open here, which VACUUM INTO needs.
     if let Some(DbFile { path, options }) = file
         && let Some(copy) = &options.copy_before_upgrade
@@ -479,7 +482,8 @@ fn write_copy(conn: &Connection, partial: &Path, target: &Path) -> Result<(), St
 /// Deletes the older copies of `db` so that `keep` copies stay (at least 1), `current`, the
 /// copy just written, always among them; the others go least recently modified first. Only
 /// plain files named like a copy this code writes count: never a folder, a link, an
-/// unfinished `.partial`, SQLite's own files or anything else in the folder.
+/// unfinished `.partial`, SQLite's own files, the database kept before a restore
+/// (`before-restore-<stamp>`, which the app never deletes) or anything else in the folder.
 fn prune_copies(db: &Path, db_name: &str, current: &str, keep: usize) {
     let dir = match db.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -500,7 +504,11 @@ fn prune_copies(db: &Path, db_name: &str, current: &str, keep: usize) {
             let label = name.strip_prefix(&prefix)?;
             // `file_type` does not follow a link.
             let plain_file = entry.file_type().ok()?.is_file();
-            if name == current || !is_copy_label(label) || !plain_file {
+            if name == current
+                || label.starts_with(crate::copy::RESTORE_LABEL)
+                || !is_copy_label(label)
+                || !plain_file
+            {
                 return None;
             }
             // A copy whose age can't be read is kept.
@@ -1501,5 +1509,64 @@ mod tests {
         let folders3 = store.approved_folders_for_chat(c3).await.expect("list 3");
         assert_eq!(folders3.len(), 1);
         assert_eq!(folders3[0].path, "/ext-2");
+    }
+
+    /// The database kept before a restore is never deleted, and takes no upgrade copy's place.
+    #[tokio::test]
+    async fn copies_kept_before_a_restore_are_never_pruned() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("app.db");
+        old_database(&path);
+        for name in [
+            "app.db.before-0.4.0",
+            "app.db.before-restore-20261215-120000",
+            "app.db.before-restore-20261216-120000",
+        ] {
+            std::fs::write(dir.path().join(name), name).expect("write");
+        }
+
+        let _store = Store::open_with(&path, copy_as("0.5.0"))
+            .await
+            .expect("open");
+
+        assert_eq!(
+            copies_in(dir.path()),
+            [
+                "app.db.before-0.4.0",
+                "app.db.before-0.5.0",
+                "app.db.before-restore-20261215-120000",
+                "app.db.before-restore-20261216-120000",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_a_large_chat_gives_every_freed_page_back() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("app.db");
+        let store = Store::open(&path).await.expect("open");
+        let chat = store
+            .create_chat(crate::chats::NewChat::default())
+            .await
+            .expect("chat");
+        store
+            .insert_message(crate::chats::NewMessage {
+                chat_id: chat,
+                parent_id: None,
+                role: crate::chats::Role::User,
+                content: serde_json::json!("x".repeat(1024 * 1024)),
+                reasoning: None,
+                status: crate::chats::MessageStatus::Complete,
+                model_ref: None,
+                search_text: String::new(),
+            })
+            .await
+            .expect("message");
+        store.delete_chat(chat).await.expect("delete");
+        let free: i64 = store
+            .call(|c| Ok(c.pragma_query_value(None, "freelist_count", |r| r.get(0))?))
+            .await
+            .expect("freelist_count");
+        assert_eq!(free, 0);
     }
 }

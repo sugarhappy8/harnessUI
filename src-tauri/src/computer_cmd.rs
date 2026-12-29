@@ -304,8 +304,10 @@ pub fn build(app: &AppHandle) -> Option<Arc<computer::ComputerServer>> {
         let hf_ready_app = app.clone();
         let config = computer::ComputerConfig {
             default_profile: unprepared_profile(),
-            ready_check: Some(Arc::new(move || ready(&ready_app))),
-            handsfree_ready_check: Some(Arc::new(move || handsfree_ready(&hf_ready_app))),
+            ready_check: Some(Arc::new(move |monitor| {
+                ready(&ready_app, monitor.map(|m| m.bounds))
+            })),
+            handsfree_ready_check: Some(Arc::new(move |_| handsfree_ready(&hf_ready_app))),
             step_aside: Some(step_aside(app)),
         };
         match computer::ComputerServer::native(Arc::new(TauriMainThread(app.clone())), me, config) {
@@ -339,17 +341,14 @@ fn step_aside(app: &AppHandle) -> computer::StepAside {
     }
 }
 
-/// Before every input action: the indicator is up and the stop hotkey works (9.3).
+/// Before every input action: the indicator is up, on the monitor with `bounds` when the action
+/// is on one, and the stop hotkey works (9.3).
 #[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
-fn ready(app: &AppHandle) -> Result<(), String> {
+fn ready(app: &AppHandle, bounds: Option<computer::Rect>) -> Result<(), String> {
     if app.state::<crate::hotkey::Hotkey>().accelerator().is_none() {
         return Err("the stop hotkey is not registered, so computer use is off; choose a hotkey in Settings → Permissions".into());
     }
-    let visible = app
-        .get_webview_window(crate::OVERLAY_WINDOW)
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false);
-    if !visible && !crate::overlay::show(app, None) {
+    if !crate::overlay::ensure_shown(app, bounds) {
         return Err("the \"AI is controlling this computer\" indicator could not be shown, so computer use is off".into());
     }
     #[cfg(target_os = "macos")]
@@ -586,7 +585,16 @@ async fn run_click_test_round(
     )];
     req.tool_choice = Some(agent::ToolChoice::Auto);
     req.extra = model.template.extra.clone();
-    req.max_tokens = Some(256);
+    // Only the click is wanted: a thinking model would spend the answer on its thoughts.
+    if model.caps.local && model.caps.thinking {
+        req.set_chat_template_kwarg("enable_thinking", false.into());
+    }
+    // One that thinks all the same, or whose thinking is not known here, gets the room for it.
+    req.max_tokens = Some(if model.caps.local && !model.caps.thinking {
+        256
+    } else {
+        2048
+    });
 
     let cancel = tokio_util::sync::CancellationToken::new();
     let stream = model
@@ -861,6 +869,43 @@ mod tests {
         let req_text = reqs[0].to_string();
         assert!(req_text.contains("data:image/png;base64,"));
         assert!(req_text.contains(computer::CLICK_TEST_PROMPT));
+    }
+
+    /// A thinking model is asked not to think, and has the room when it does all the same: its
+    /// thoughts would use up the few tokens of a click, and it would count as no answer.
+    #[tokio::test]
+    async fn a_thinking_model_has_room_to_answer_the_click_test() {
+        use crate::evals::testing::{Endpoint, model};
+
+        let mon = computer::MonitorInfo {
+            id: 1,
+            name: "Display 1".into(),
+            bounds: computer::Rect::new(0.0, 0.0, 1280.0, 720.0),
+            pixels_per_unit: 1.0,
+            ui_scale: 1.0,
+            primary: true,
+        };
+        let ask = async |local: bool, thinking: bool| {
+            let endpoint = Endpoint::playing(vec![]).await;
+            let mut m = model(&endpoint);
+            m.caps.vision = true;
+            m.caps.local = local;
+            m.caps.thinking = thinking;
+            run_click_test_round(&m, &mon, computer::ResizeRule::Original, 1)
+                .await
+                .unwrap();
+            endpoint.requests().remove(0)
+        };
+        let thinks = ask(true, true).await;
+        assert_eq!(thinks["chat_template_kwargs"]["enable_thinking"], false);
+        assert_eq!(thinks["max_tokens"], 2048);
+        let plain = ask(true, false).await;
+        assert!(plain.get("chat_template_kwargs").is_none());
+        assert_eq!(plain["max_tokens"], 256);
+        // Another service's model: the template word means nothing to it.
+        let remote = ask(false, true).await;
+        assert!(remote.get("chat_template_kwargs").is_none());
+        assert_eq!(remote["max_tokens"], 2048);
     }
 
     /// [0.6.5 E9.3] A model without vision is refused with `NO_VISION`.

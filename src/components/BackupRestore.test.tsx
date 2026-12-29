@@ -90,6 +90,33 @@ describe("BackupRestore (0.6.5 C2.6)", () => {
     expect(screen.getByRole("button", { name: EXPORT_WORDS.restoreButton })).toBeTruthy();
   });
 
+  it("shows the local day the backup was made, as its file name does", async () => {
+    const before = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      ipcMock.backupInspect.mockResolvedValue({
+        token: "tok-123",
+        info: {
+          createdAt: "2026-12-27T01:00:00.123456789Z",
+          appVersion: "0.6.5",
+          chats: 14,
+          voices: 2,
+          bytes: 4_000_000,
+          includesGallery: false,
+          tooNew: false,
+        },
+      });
+      render(<BackupRestore />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.restore }));
+      });
+      expect((await screen.findByText(/14 chats, 2 voices/)).textContent).toMatch(/\b26\b/);
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
   it("refuses a backup from a newer version", async () => {
     ipcMock.backupInspect.mockResolvedValue({
       token: "",

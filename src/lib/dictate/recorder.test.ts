@@ -333,5 +333,39 @@ describe("createRecorder microphone isolation", () => {
     saveVoiceMicId(null);
     vi.unstubAllGlobals();
   });
+
+  it("keeps off the computer's own sound when the chosen microphone is gone and the default is a loopback", async () => {
+    const { openMicrophone } = await import("./recorder");
+    const audio = fakeMicrophone();
+    const mic = (deviceId: string, label: string) => {
+      const track = { stop: vi.fn(), label, addEventListener: vi.fn(), removeEventListener: vi.fn(), getSettings: () => ({ deviceId }) };
+      return { track, getTracks: () => [track], getAudioTracks: () => [track] };
+    };
+    const loop = mic("loop-1", "Stereo Mix");
+    const builtIn = mic("built-in", "Microphone Array");
+    const getUserMedia = vi.fn(async (c: MediaStreamConstraints) => {
+      const id = ((c.audio as MediaTrackConstraints).deviceId as { exact: string } | undefined)?.exact;
+      if (id === undefined) return loop;
+      if (id === "built-in") return builtIn;
+      throw Object.assign(new Error("gone"), { name: "OverconstrainedError" });
+    });
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia,
+        enumerateDevices: async () => [
+          { kind: "audioinput", deviceId: "default", groupId: "g-loop", label: "Default - Stereo Mix" },
+          { kind: "audioinput", deviceId: "loop-1", groupId: "g-loop", label: "Stereo Mix" },
+          { kind: "audioinput", deviceId: "built-in", groupId: "g-in", label: "Microphone Array" },
+        ],
+      },
+    });
+    const onDeviceResolved = vi.fn();
+    const opened = await openMicrophone(() => undefined, { deviceId: "headset", avoidLoopback: true, onDeviceResolved });
+    expect(onDeviceResolved).toHaveBeenCalledWith({ deviceId: "built-in", label: "Microphone Array", skippedLoopbackLabel: "Stereo Mix" });
+    expect(loop.track.stop).toHaveBeenCalled();
+    expect(audio.contexts).toHaveLength(1);
+    opened.close();
+    vi.unstubAllGlobals();
+  });
 });
 

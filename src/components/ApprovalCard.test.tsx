@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ApprovalRequest, KeepAsking } from "../lib/types";
 import type { ApprovalModeName } from "../lib/ipc";
-import { APPROVAL_CHOICES } from "../lib/words";
+import { APPROVAL_CHOICES, CHAT_WORDS } from "../lib/words";
 
 // The chat's approval mode is switched through these commands only.
 const ipcMock = vi.hoisted(() => ({
@@ -457,7 +457,7 @@ describe("the focus after an answer (WW2 R2-19)", () => {
   it("goes to the note's box when Add a note shows it", () => {
     render(<ApprovalCard request={base} onDecide={() => undefined} />);
     fireEvent.click(screen.getByText("Add a note"));
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Note for the model (optional)" }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: CHAT_WORDS.approvalNote }));
   });
 });
 
@@ -476,11 +476,10 @@ describe("the action in full (WW2 R2-21)", () => {
     expect(screen.getByRole("alertdialog").getAttribute("aria-describedby")).toBe(action.id);
   });
 
-  it("B9: the card has a warning left edge, Allow once is accented (OD-9), and answer names keep their order", () => {
+  it("B9: the card has the lamp along its left edge, Allow once is accented (OD-9), and answer names keep their order", () => {
     render(<ApprovalCard request={base} onDecide={() => undefined} />);
     const card = screen.getByRole("alertdialog");
-    expect(card.className).toContain("border-l-warning");
-    expect(card.className).toContain("border-l-4");
+    expect(card.className).toContain("slab-lit");
     const buttons = screen.getAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual([
       "Allow once",

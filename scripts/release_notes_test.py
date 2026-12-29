@@ -117,6 +117,13 @@ class ThePagesText(unittest.TestCase):
         self.assertIn("Privacy & Security", text)
         self.assertIn("Applications folder", text)
 
+    def test_the_mac_download_is_for_apple_silicon_only(self):
+        # Intel Macs were dropped in 0.6.0; the disk image keeps "universal" in its name.
+        text = rn.download_paragraph("harnessUI-setup.exe", "harnessUI-universal.dmg")
+        self.assertIn("(Apple silicon, M1 or newer): `harnessUI-universal.dmg`", text)
+        self.assertIn("It does not run on Intel Macs; the last version for those is 0.5.2.", text)
+        self.assertNotIn("or Intel", text)
+
 
 class CommandLine(unittest.TestCase):
     def setUp(self):

@@ -622,7 +622,8 @@ pub(crate) fn fixes_for_error(status: u16, body: &[u8], sent: &Map<String, Value
             other => other.to_string(),
         },
     };
-    let lower = message.to_lowercase();
+    // ASCII letters only, so an offset found in `lower` is the same place in `message`.
+    let lower = message.to_ascii_lowercase();
     let param = error
         .get("param")
         .and_then(Value::as_str)
@@ -768,7 +769,8 @@ fn mentions(text: &str, word: &str) -> bool {
 }
 
 /// The largest output a server says it allows: "at most 16384", "> 128000, which is the
-/// maximum", "maximum of 8192", "less than or equal to 4096".
+/// maximum", "maximum of 8192", "less than or equal to 4096" (or with the number quoted, as
+/// Groq writes it), "the valid range of max_tokens is [1, 8192]" (DeepSeek).
 fn output_cap_in(lower: &str) -> Option<u32> {
     [
         "at most ",
@@ -785,12 +787,18 @@ fn output_cap_in(lower: &str) -> Option<u32> {
         let start = before.rfind("> ")? + 2;
         before[start..].trim().replace(',', "").parse().ok()
     })
+    .or_else(|| {
+        let range = &lower[lower.find("valid range")?..];
+        let (_, highest) = range[range.find('[')? + 1..].split_once(',')?;
+        number_after(highest[..highest.find(']')?].trim(), "")
+    })
     .filter(|cap| *cap > 0)
 }
 
 fn number_after(text: &str, marker: &str) -> Option<u32> {
     let start = text.find(marker)? + marker.len();
     let digits: String = text[start..]
+        .trim_start_matches(['`', '\'', '"'])
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == ',')
         .filter(char::is_ascii_digit)
@@ -1024,6 +1032,8 @@ pub(crate) fn openai_can_chat(id: &str) -> bool {
         "whisper",
         "tts",
         "transcribe",
+        // `gpt-audio` and `gpt-4o-audio-preview` refuse a chat without sound.
+        "-audio",
         "dall-e",
         "gpt-image",
         "chatgpt-image",
@@ -1626,6 +1636,43 @@ mod tests {
     }
 
     #[test]
+    fn output_limits_in_quotes_and_ranges_are_read() {
+        // Groq's and DeepSeek's wording as known, not recorded from their servers.
+        for (message, cap) in [
+            (
+                "`max_tokens` must be less than or equal to `32768`, the maximum value for `max_tokens` is less than the `context_window` for this model",
+                32_768,
+            ),
+            (
+                "Invalid max_tokens value, the valid range of max_tokens is [1, 8192]",
+                8_192,
+            ),
+            ("the valid range of max_tokens is [1,8192]", 8_192),
+        ] {
+            assert_eq!(
+                fixes(400, json!({"error": {"message": message}})),
+                vec![Fix::Cap(cap)],
+                "{message}"
+            );
+        }
+    }
+
+    /// Lower-casing \u{130} makes it longer: an offset found in the lower-cased text must not be
+    /// used in the message itself.
+    #[test]
+    fn letters_that_change_length_in_lower_case_do_not_move_the_field_names() {
+        // Thirty of them move an offset into the first \u{e9}, between its two bytes.
+        let message = format!(
+            "{}Unrecognized request argument\u{e9}\u{e9}: top_k",
+            "\u{130}".repeat(30)
+        );
+        assert_eq!(
+            fixes(400, json!({"error": {"message": message}})),
+            vec![Fix::Drop("top_k".into())]
+        );
+    }
+
+    #[test]
     fn errors_about_something_else_change_nothing() {
         for body in [
             json!({"error": {"message": "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens.", "code": "context_length_exceeded"}}),
@@ -1902,6 +1949,9 @@ mod tests {
             "babbage-002",
             "gpt-3.5-turbo-instruct",
             "gpt-realtime",
+            "gpt-audio",
+            "gpt-audio-mini",
+            "gpt-4o-audio-preview",
             "sora-2",
             "computer-use-preview",
             // Responses API only.

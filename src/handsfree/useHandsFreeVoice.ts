@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import * as ipc from "../lib/ipc";
 import { listMicrophones, type MicrophoneDevice } from "../lib/dictate/devices";
-import { RecorderError } from "../lib/dictate/recorder";
+import { concat, RecorderError } from "../lib/dictate/recorder";
 import { makeListener, type Listener } from "../lib/talk/listener";
 import { talkPauseVad, type VadEvent } from "../lib/talk/vad";
 import { cleanWords, dropWords } from "../store/talk";
@@ -13,10 +13,22 @@ import { HANDS_FREE } from "../lib/words";
 
 const SAMPLE_RATE = 16_000;
 const ECHO_TAIL_MS = 400;
+/** The samples of one live append (64 KiB of them), as Talk's. */
+const APPEND_MAX_SAMPLES = 32 * 1024;
+/** The backend's answer to a sound with no words in it (a cough, a door): no failure. */
+const NOTHING_HEARD = "dictate_nothing_heard";
 
 function int16ToBytes(pcm: Int16Array): number[] {
   const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
   return Array.from(bytes);
+}
+
+/** Takes the oldest of the chunks waiting off their list, joined, as many as one append holds. */
+function takeWaiting(waiting: Int16Array[]): Int16Array {
+  let n = 0;
+  let samples = 0;
+  while (n < waiting.length && (n === 0 || samples + waiting[n]!.length <= APPEND_MAX_SAMPLES)) samples += waiting[n++]!.length;
+  return concat(waiting.splice(0, n));
 }
 
 function errorMessage(err: unknown): string {
@@ -38,18 +50,25 @@ function errorMessage(err: unknown): string {
   return String(err || HANDS_FREE.micAccessFailed);
 }
 
+function isNothingHeard(err: unknown): boolean {
+  return !!err && typeof err === "object" && (err as { code?: unknown }).code === NOTHING_HEARD;
+}
+
 interface LiveUtterance {
   id: string;
   ready: Promise<boolean>;
   failed: boolean;
   ended: boolean;
   cancelled: boolean;
+  /** Sound heard and not sent yet, in order. */
+  waiting: Int16Array[];
+  /** Done when every append asked for so far is. */
+  tail: Promise<void>;
 }
 
 export interface UseHandsFreeVoiceOptions {
   deviceId?: string | null;
   onTranscript: (text: string) => void | Promise<void>;
-  onPartial?: (text: string) => void;
   onError?: (msg: string) => void;
   embedded?: boolean;
 }
@@ -190,9 +209,9 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
       if (!mounted) return;
       const cur = liveRef.current;
       if (cur && e.payload.id === cur.id) {
-        liveWordsRef.current = e.payload.text;
-        setLiveWords(e.payload.text);
-        optsRef.current.onPartial?.(e.payload.text);
+        // Each event carries only the words that are new.
+        liveWordsRef.current += e.payload.text;
+        setLiveWords(liveWordsRef.current);
       }
     });
     return () => {
@@ -203,6 +222,10 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
 
   const finalizeUtterance = useCallback(
     async (audio: Int16Array) => {
+      // Stop, closing the pill or another microphone ends the session: words still being written
+      // down then are thrown away, and the state belongs to the next session.
+      const gen = sessionGenRef.current;
+      const ended = () => !aliveRef.current || sessionGenRef.current !== gen;
       const live = liveRef.current;
       liveRef.current = null;
       const startedStrict = utteranceStartStrictRef.current;
@@ -221,6 +244,12 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
         if (live) {
           live.ended = true;
           const ok = await live.ready;
+          // The last sound comes just before the end: all of it is sent before the commit.
+          await live.tail;
+          if (ended()) {
+            if (ok) void ipc.handsfreeVoiceCancel(live.id).catch(() => undefined);
+            return;
+          }
           if (ok && !live.failed && !live.cancelled) {
             text = (await ipc.handsfreeVoiceCommit(live.id)).trim();
           }
@@ -228,18 +257,19 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
       } catch {
         text = "";
       }
+      if (ended()) return;
 
       if (!text && audio.length > 0) {
         try {
           text = (await ipc.handsfreeVoiceTranscribe(id, int16ToBytes(audio))).trim();
         } catch (err) {
-          if (!fallbackPartial.trim() && aliveRef.current) {
+          if (!fallbackPartial.trim() && !ended() && !isNothingHeard(err)) {
             optsRef.current.onError?.(errorMessage(err));
           }
         }
       }
 
-      if (!aliveRef.current) return;
+      if (ended()) return;
       const candidate = text || fallbackPartial;
       const cleaned = cleanWords(candidate);
       setTranscribing(false);
@@ -273,6 +303,8 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
             failed: false,
             ended: false,
             cancelled: false,
+            waiting: [],
+            tail: Promise.resolve(),
           };
           utt.ready = ipc
             .handsfreeVoiceStart(id)
@@ -333,11 +365,18 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
         onSpeechChunk: (pcm) => {
           const cur = liveRef.current;
           if (!cur || cur.failed || cur.ended || cur.cancelled) return;
-          void cur.ready.then((ok) => {
-            if (!ok || cur.failed || cur.ended || cur.cancelled) return;
-            void ipc.handsfreeVoiceAppend(cur.id, int16ToBytes(pcm)).catch(() => {
+          cur.waiting.push(pcm.slice());
+          // One append at a time, in the order heard, and on past the utterance's end. What waited
+          // behind an append goes together in the next, so a slow one is caught up with.
+          cur.tail = cur.tail.then(async () => {
+            if (!(await cur.ready) || cur.failed || cur.cancelled) return;
+            const samples = takeWaiting(cur.waiting);
+            if (samples.length === 0) return;
+            try {
+              await ipc.handsfreeVoiceAppend(cur.id, int16ToBytes(samples));
+            } catch {
               cur.failed = true;
-            });
+            }
           });
         },
         onLost: (err) => {

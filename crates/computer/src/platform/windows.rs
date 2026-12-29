@@ -50,12 +50,12 @@ use windows::Win32::System::Threading::{
     QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetLastInputInfo, INPUT, INPUT_0, INPUT_MOUSE, IsWindowEnabled,
-    LASTINPUTINFO, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
+    GetAsyncKeyState, GetKeyboardLayout, GetLastInputInfo, INPUT, INPUT_0, INPUT_MOUSE,
+    IsWindowEnabled, LASTINPUTINFO, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
     MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
     MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON, VK_LWIN,
-    VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RWIN, VK_SHIFT,
+    VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RWIN, VK_SHIFT, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
@@ -72,6 +72,7 @@ use windows::core::{BOOL, PWSTR, w};
 use crate::apps::{AppInfo, Target, is_console_window_class};
 use crate::geometry::{GlobalPoint, MonitorInfo, Rect, virtual_desk_absolute};
 use crate::keys::Key;
+use crate::platform::chars::{send_char, windows_char_key};
 use crate::platform::{
     Backends, Capture, CaptureError, Captured, Gate, Injector, InputError, InputEvent,
     MAIN_THREAD_TIMEOUT, MainThread, MouseButton, PlatformError, Pressable, SelfProcess, WindowRef,
@@ -629,9 +630,31 @@ fn enigo_key(k: Key) -> Result<enigo::Key, InputError> {
     })
 }
 
+/// What `VkKeyScanExW` says for `c` on the layout of the window in front (as enigo asks it):
+/// negative without a key.
+fn char_scan(c: char) -> i16 {
+    let mut units = [0u16; 2];
+    let &mut [unit] = c.encode_utf16(&mut units) else {
+        return -1;
+    };
+    // SAFETY: plain calls; an invalid window or thread gives the default layout.
+    unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        VkKeyScanExW(unit, GetKeyboardLayout(thread))
+    }
+}
+
 fn enigo_keyboard(e: &mut enigo::Enigo, event: &InputEvent) -> Result<(), InputError> {
     use enigo::{Direction, Keyboard};
     let r = match event {
+        InputEvent::Key {
+            key: Key::Char(c),
+            down,
+        } => {
+            return send_char(e, *c, *down, |_, chord| {
+                windows_char_key(*c, char_scan(*c), chord)
+            });
+        }
         InputEvent::Key { key, down } => {
             let dir = if *down {
                 Direction::Press

@@ -31,6 +31,7 @@ describe("useTranscribe", () => {
       totalSeconds: 0,
       segments: [],
       text: "",
+      partial: false,
       unsaved: false,
       error: null,
       notice: null,
@@ -75,6 +76,21 @@ describe("useTranscribe", () => {
     expect(dictateApi.dictateHoldQuit).not.toHaveBeenCalledWith(true);
   });
 
+  it("knows a transcript of only part of a recording, until the next one", async () => {
+    vi.mocked(dictateApi.onDictateFileProgress).mockResolvedValue(() => undefined);
+    const heard = { segments: [{ startS: 0, endS: 1, text: "Hello" }], text: "Hello", seconds: 1 };
+    vi.mocked(dictateApi.dictateTranscribeFile).mockResolvedValueOnce({ ...heard, whole: false });
+    await useTranscribe.getState().start("/tmp/a.mp3");
+    expect(useTranscribe.getState().partial).toBe(true);
+    // A result that says nothing about it is of the whole recording.
+    vi.mocked(dictateApi.dictateTranscribeFile).mockResolvedValueOnce(heard);
+    await useTranscribe.getState().start("/tmp/b.mp3");
+    expect(useTranscribe.getState().partial).toBe(false);
+    useTranscribe.setState({ partial: true });
+    useTranscribe.getState().clear();
+    expect(useTranscribe.getState().partial).toBe(false);
+  });
+
   it("does not clear unsaved state in save() if transcript changed while saving", async () => {
     let resolveSave!: () => void;
     vi.mocked(dictateApi.dictateSaveTranscript).mockImplementation(
@@ -98,5 +114,20 @@ describe("useTranscribe", () => {
     await savePromise;
 
     expect(useTranscribe.getState().unsaved).toBe(true);
+  });
+
+  it("says so when the recording holds no words", async () => {
+    vi.mocked(dictateApi.onDictateFileProgress).mockResolvedValue(() => undefined);
+    vi.mocked(dictateApi.dictateTranscribeFile).mockResolvedValue({ segments: [], text: "", seconds: 30 });
+    await useTranscribe.getState().start("/tmp/music.mp3");
+    expect(useTranscribe.getState()).toMatchObject({
+      working: false,
+      unsaved: false,
+      error: { code: "dictate_nothing_heard", message: "No words were found in this recording." },
+    });
+
+    vi.mocked(dictateApi.dictateTranscribeFile).mockResolvedValue({ segments: [{ startS: 0, endS: 1, text: "Hi" }], text: "Hi", seconds: 1 });
+    await useTranscribe.getState().start("/tmp/voice.mp3");
+    expect(useTranscribe.getState()).toMatchObject({ unsaved: true, error: null });
   });
 });

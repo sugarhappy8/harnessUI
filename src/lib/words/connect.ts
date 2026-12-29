@@ -81,6 +81,7 @@ export const CONNECT = {
     "Off by default. Only computers you pair with can reach this one, encrypted, on the same network.",
   stateReady: "Ready on this network",
   stateOff: "Off",
+  stateNotRunning: "On, but not running yet",
   stateBlocked: "Blocked",
   allowRemoteLoad: "Let them choose which model is loaded here",
   allowRemoteLoadHelp:
@@ -132,11 +133,15 @@ export const CONNECT = {
   showNewCode: "Show a new code",
   scanTab: "Scan the picture",
   typeTab: "Type the numbers",
+  scanAgain: "Scan again",
+  scanEnded: "The camera was switched off after five minutes. Scan again when the other computer shows its code.",
   scanLine1: "Hold the other computer's code in front of the camera.",
   scanLine2: "The camera is used only while this tab is open, and nothing is saved.",
   noCamera: "No camera was found on this computer. Type the six numbers or paste the code instead.",
   cameraDenied:
     "Camera access was denied. Allow the camera in system settings, or type the six numbers or paste the code instead.",
+  cameraFailed:
+    "The camera could not be started. Close other apps that use it, or type the six numbers or paste the code instead.",
   nearbyLabel: "Computers showing a code on this network",
   nearbyEmpty: "No computer is showing a code on this network yet.",
   nearbyRefresh: "Look again",
@@ -154,6 +159,9 @@ export const CONNECT = {
   refusalWrong: "Those numbers didn't match. Check them and try again.",
   refusalUsed: "This code was already used. Show a new code to pair another computer.",
   refusalDeclined: "Pairing wasn't accepted on the other computer. Nothing was saved.",
+  /** The same two on the computer that showed the code and asked its own user. */
+  hostDeclined: "You chose not to pair. Nothing was saved.",
+  hostTimedOut: "Nobody answered on this computer in time. Nothing was saved.",
   refusalTimedOut: "The other computer didn't answer in time. Try again.",
   refusalTooManyTries: "Too many wrong tries. The code closed — show a new one to try again.",
   refusalTooManyCodes: "You've opened many codes in the last hour. Wait a while before showing another.",
@@ -171,6 +179,23 @@ export const CONNECT = {
   loadOnComputer: (computer: string) => `Load a model on ${computer}…`,
   loadOnComputerTitle: (computer: string) => `Load a model on ${computer}`,
   loadOnComputerEmpty: "No other chat models are installed there.",
+  loadOnComputerFailed: (computer: string) => `The model did not load on ${computer}.`,
+  /** Why the other computer did not load it: its own sentence, or words for the codes it answers with. */
+  loadOnComputerWhy: (computer: string, reason: string | null | undefined) => {
+    switch (reason) {
+      case "not_allowed":
+        return `${computer} isn't letting other computers load models on it. There, in Settings → My computers, switch on "Let them choose which model is loaded here".`;
+      case "unknown_key":
+        return `${computer} no longer offers that model. Open the model menu again and choose from its new list.`;
+      case "not_available":
+      case "":
+      case null:
+      case undefined:
+        return `Try again in a moment. If it keeps happening, restart harnessUI on ${computer}.`;
+      default:
+        return reason;
+    }
+  },
   loadingModelOn: (model: string, computer: string) => `Loading ${model} on ${computer}…`,
   chipTooltip: (computer: string, routePhrase: string) =>
     `Thinking happens on ${computer}, ${routePhrase}. Your files, tools and chats stay on this computer.`,
@@ -290,10 +315,11 @@ export const CONNECT = {
   splitNotLanHint: "Connect on the same home network to split",
   splitOffHint: "Switch on sharing on both computers",
   splitConnecting: (peer: string) => `Connecting to ${peer} to share model load…`,
-  splitLoading: (localPct: number, peer: string, remotePct: number) =>
-    `Split ${localPct}/${remotePct}% with ${peer}`,
-  splitActiveChip: (peer: string, localPct: number, remotePct: number) =>
-    `Split · ${peer} ${localPct}/${remotePct}%`,
+  /** The shares are `null` when the engine works out the split itself (As much as fits). */
+  splitLoading: (localPct: number | null, peer: string, remotePct: number | null) =>
+    localPct === null || remotePct === null ? `Split with ${peer}` : `Split ${localPct}/${remotePct}% with ${peer}`,
+  splitActiveChip: (peer: string, localPct: number | null, remotePct: number | null) =>
+    localPct === null || remotePct === null ? `Split · ${peer}` : `Split · ${peer} ${localPct}/${remotePct}%`,
   splitActiveDetail: (
     localPct: number,
     localMem: string | null,
@@ -302,13 +328,14 @@ export const CONNECT = {
     remoteMem: string | null,
   ) =>
     `Auto-balanced by free memory: This computer ${localPct}%${localMem ? ` (${localMem} free)` : ""} · ${peer} ${remotePct}%${remoteMem ? ` (${remoteMem} free)` : ""}`,
+  splitActiveFitted: (peer: string) => `The engine shares this model between this computer and ${peer} as it fits.`,
   splitFallbackChip: (peer: string) => `Loaded locally · ${peer} unavailable`,
   splitFallback: (peer: string, reason: string | null | undefined) => {
     switch (reason) {
       case "modelLoaded":
         return `Loaded on this computer only — ${peer} already has a model loaded.`;
       case "notAllowed":
-        return `Loaded on this computer only — turn on "Let this computer use my memory" on ${peer} in Settings → My computers.`;
+        return `Loaded on this computer only — on ${peer}, open Settings → My computers and, for this computer, turn on "Can use this computer" and "Let … use this computer's memory".`;
       case "notSharing":
         return `Loaded on this computer only — turn on sharing on ${peer} in Settings → My computers.`;
       case "engineMismatch":
@@ -329,6 +356,6 @@ export const CONNECT = {
   stateNeedsNetworkFix: "Needs network fix",
   pairGuideTitle: "Connect a second computer in 2 steps",
   pairGuideStep1: "Open harnessUI on your other computer and go to Settings → My computers.",
-  pairGuideStep2: "Click Pair a computer to link them with a QR code or 6-digit code.",
+  pairGuideStep2: "Choose Pair with another computer to link them with a QR code or 6-digit code.",
 } as const;
 

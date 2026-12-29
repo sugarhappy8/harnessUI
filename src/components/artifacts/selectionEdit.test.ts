@@ -44,6 +44,17 @@ describe("selectionEditMessage (0.6.0 C16)", () => {
     expect(dupMsg).toContain("old_text");
   });
 
+  it("quotes what was selected when the artifact has Windows line endings", () => {
+    const source = "One\r\nTwo\r\nThree words here\r\nTwo\r\n";
+    // The text box shows each line ending as one character and counts so.
+    const shown = source.replace(/\r\n/g, "\n");
+    const pick = (text: string, start: number) =>
+      selectionEditMessage(ARTIFACT, source, { start, end: start + text.length }, { kind: "shorter" });
+    expect(pick("words", shown.indexOf("words"))).toContain("```\nwords\n```");
+    expect(pick("Three words here\nTwo", shown.indexOf("Three"))).toContain("```\nThree words here\r\nTwo\n```");
+    expect(pick("Two", shown.lastIndexOf("Two"))).toContain("line 4");
+  });
+
   it("uses a longer fence than any backticks inside", () => {
     const inner = "Here is code:\n````ts\nconst x = 1;\n````\nEnd.";
     expect(backtickFence(inner)).toBe("`````");

@@ -93,6 +93,14 @@
       "error": "badBrace"
     },
     {
+      "name": "blank name with vowel signs",
+      "text": "पत्र {नाम} को लिखें, {ชือ}.",
+      "ok": true,
+      "blanks": ["नाम", "ชือ"],
+      "values": { "नाम": "Asha", "ชือ": "Som" },
+      "filled": "पत्र Asha को लिखें, Som."
+    },
+    {
       "name": "lone closing brace stays literal",
       "text": "Done } ok",
       "ok": true,

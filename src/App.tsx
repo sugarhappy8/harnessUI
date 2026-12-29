@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { Workbench } from "./components/Workbench";
@@ -14,6 +14,8 @@ import { StudioView } from "./components/studio/StudioView";
 import { StudioNotice } from "./components/studio/StudioNotice";
 import { QuitWhileMaking } from "./components/studio/QuitWhileMaking";
 import { PanelBoundary } from "./components/CrashNotice";
+import { RoomLight } from "./components/light/RoomLight";
+import { useLight, useRoom, useShare } from "./components/light/useLight";
 import { StudioBoundary } from "./components/studio/StudioBoundary";
 import { VoiceView } from "./components/voice/VoiceView";
 import { VoiceBoundary } from "./components/voice/VoiceBoundary";
@@ -29,9 +31,13 @@ import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import { useHandsFree } from "./store/handsfree";
 import * as ipc from "./lib/ipc";
-import { listFitsBesidePanel, listFitsWindow, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
+import { listFitsBesidePanel, listFitsWindow, pageWidth, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
 import { usePanelCovers } from "./lib/usePanelCovers";
 import { listenInEffect } from "./lib/listen";
+import { useSectionArrival } from "./components/light/useSectionArrival";
+import { sideWidth, useSideMove } from "./components/light/useSideMove";
+import { installMotion } from "./lib/motion";
+import { isMacNow } from "./lib/shortcut";
 
 /** Puts the cursor in Studio's prompt once Studio is shown (the next frame): the chat's message
  *  box it may have been in is hidden now, and the focus would fall to the page. */
@@ -55,7 +61,7 @@ function panelShownNow(): boolean {
  *  with no Panel on screen, "alone". */
 function makeRoomForList(): "alone" | "beside" | "closed" {
   if (!panelShownNow()) return "alone";
-  if (listFitsBesidePanel(window.innerWidth)) return "beside";
+  if (listFitsBesidePanel(pageWidth())) return "beside";
   useApp.getState().closeWorkbench();
   return "closed";
 }
@@ -76,8 +82,8 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   // [0.5.0 B1.2] A window under 800 px starts with the chat list folded and folds a list the app
   // placed when resized narrower (covering E1.1's 616 px threshold too).
-  const [sidebarOpen, setSidebarOpen] = useState(() => listFitsWindow(window.innerWidth));
-  const [foldedForWidth, setFoldedForWidth] = useState(() => !listFitsWindow(window.innerWidth));
+  const [sidebarOpen, setSidebarOpen] = useState(() => listFitsWindow(pageWidth()));
+  const [foldedForWidth, setFoldedForWidth] = useState(() => !listFitsWindow(pageWidth()));
   const [shownByPerson, setShownByPerson] = useState(false);
   const [shownWhenFolded, setShownWhenFolded] = useState(false);
   // Whether the list shows, for the key and event handlers (they keep the first drawing's
@@ -97,6 +103,10 @@ export default function App() {
   // Whether the chat is the section shown. Any other section has its place (Studio, Voice), and
   // the chat is hidden then.
   const chatShown = useStudio((s) => s.view === "chat");
+  // The light in the room (styles/light.css) says what the model is doing.
+  const light = useLight();
+  const share = useShare(light);
+  const room = useRoom();
   // Another chat opened draws the chat again after an error drawing it.
   const activeChatId = useApp((s) => s.activeChatId);
   const [studioMounted, setStudioMounted] = useState(studioShown);
@@ -104,6 +114,13 @@ export default function App() {
   // 0.3.0 Voice: the third section, shown in place of the chat as Studio is, mounted when first
   // opened, then kept.
   const voiceShown = useStudio((s) => s.view === "voice");
+  // The section shown comes in from its side: Chat, Studio and Voice stand in a row.
+  const stageRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const sideAskedRef = useRef<number | null>(null);
+  useSideMove(rowRef, stageRef, sidebarOpen, sideAskedRef);
+  useSectionArrival(stageRef, studioShown ? 1 : voiceShown ? 2 : 0);
+  useEffect(() => installMotion(), []);
   const [voiceMounted, setVoiceMounted] = useState(voiceShown);
   if (voiceShown && !voiceMounted) setVoiceMounted(true);
 
@@ -123,9 +140,9 @@ export default function App() {
   // [0.5.0 B21.1] Whether the window can hold both the chat list and the Panel beside a 360 px
   // column. Kept current by its own resize listener so Show chats can warn when the Panel will
   // close to make room (the existing resize effect below returns early while the list is folded).
-  const [listBeside, setListBeside] = useState(() => listFitsBesidePanel(window.innerWidth));
+  const [listBeside, setListBeside] = useState(() => listFitsBesidePanel(pageWidth()));
   useEffect(() => {
-    const onResize = () => setListBeside(listFitsBesidePanel(window.innerWidth));
+    const onResize = () => setListBeside(listFitsBesidePanel(pageWidth()));
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -140,14 +157,14 @@ export default function App() {
   }
   if (panelShown !== panelWas) {
     setPanelWas(panelShown);
-    if (panelShown && sidebarOpen && !movedBesidePanel && !listFitsBesidePanel(window.innerWidth)) {
+    if (panelShown && sidebarOpen && !movedBesidePanel && !listFitsBesidePanel(pageWidth())) {
       setSidebarOpen(false);
       setFoldedForPanel(true);
       setShownWhenFolded(shownByPerson);
       setShownByPerson(false);
     } else if (!panelShown && foldedForPanel) {
       setFoldedForPanel(false);
-      if (listFitsWindow(window.innerWidth) || shownWhenFolded) {
+      if (listFitsWindow(pageWidth()) || shownWhenFolded) {
         setSidebarOpen(true);
         setShownWhenFolded(false);
       } else {
@@ -162,7 +179,7 @@ export default function App() {
   // a window made narrow while the chat was hidden (no resize is measured then), at once, before
   // the squeezed chat is painted; a list the app placed was folded as the Panel showed (above).
   useLayoutEffect(() => {
-    if (panelShown && sidebarOpen && movedBesidePanel && !listFitsBesidePanel(window.innerWidth)) {
+    if (panelShown && sidebarOpen && movedBesidePanel && !listFitsBesidePanel(pageWidth())) {
       useApp.getState().closeWorkbench();
     }
   }, [panelShown, sidebarOpen, movedBesidePanel]);
@@ -177,7 +194,7 @@ export default function App() {
     const onResize = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        if (listFitsBesidePanel(window.innerWidth)) return;
+        if (listFitsBesidePanel(pageWidth())) return;
         if (movedBesidePanel) {
           useApp.getState().closeWorkbench();
           focusInputIfLost();
@@ -205,7 +222,7 @@ export default function App() {
     const onResize = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        const fits = listFitsWindow(window.innerWidth);
+        const fits = listFitsWindow(pageWidth());
         if (panelShown) {
           if (fits && foldedForWidth) {
             setFoldedForWidth(false);
@@ -236,7 +253,7 @@ export default function App() {
   const [chatWas, setChatWas] = useState(activeChatId);
   if (activeChatId !== chatWas) {
     setChatWas(activeChatId);
-    if (activeChatId !== null && tooNarrowForList(window.innerWidth) && sidebarOpen) {
+    if (activeChatId !== null && tooNarrowForList(pageWidth()) && sidebarOpen) {
       setSidebarOpen(false);
       setShownByPerson(false);
       setFoldedForWidth(true);
@@ -252,6 +269,7 @@ export default function App() {
   /** The person shows or folds the chat list (Ctrl/⌘ B, Studio's and Voice's top bars). */
   const toggleList = () => {
     const shown = listShownRef.current;
+    sideAskedRef.current = sideWidth(rowRef.current);
     setSidebarOpen(!shown);
     setFoldedForPanel(false);
     setFoldedForWidth(false);
@@ -273,6 +291,7 @@ export default function App() {
    *  the list's search takes the keyboard's place (the button goes away with the fold). */
   const showList = () => {
     if (!listShownRef.current) {
+      sideAskedRef.current = sideWidth(rowRef.current);
       setSidebarOpen(true);
       setFoldedForPanel(false);
       setFoldedForWidth(false);
@@ -341,8 +360,14 @@ export default function App() {
     const stopOpen = listenInEffect(() =>
       ipc.onOpenChat((chatId) => {
         useStudio.getState().showChat();
-        void useApp.getState().refreshChats();
-        void useApp.getState().openChat(chatId);
+        // A dialog left open would cover the chat that was asked for.
+        setSettingsOpen(false);
+        setModelsOpen(false);
+        setPaletteOpen(false);
+        setShortcutsOpen(false);
+        const { refreshChats: refresh, openChat, showError: say } = useApp.getState();
+        refresh().catch((e: unknown) => say(toErrorInfo(e)));
+        openChat(chatId).catch((e: unknown) => say(toErrorInfo(e)));
       }),
     );
     const stopSched = listenInEffect(() =>
@@ -445,7 +470,8 @@ export default function App() {
       // A key something on screen already took: Esc that closed a dialog (Radix prevents its
       // default but lets it reach the window) or a popup, never also the reply being written.
       if (event.defaultPrevented) return;
-      const mod = event.metaKey || event.ctrlKey;
+      // On a Mac only ⌘: Control+N, P, F, B and K move and cut in its text boxes.
+      const mod = isMacNow() ? event.metaKey && !event.ctrlKey : event.metaKey || event.ctrlKey;
       if (mod && event.key === ",") {
         event.preventDefault();
         setSettingsTab(undefined);
@@ -534,9 +560,10 @@ export default function App() {
   if (firstRunDone === null) return null;
   if (!firstRunDone) {
     return (
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col" data-light={light}>
         {notices("corner")}
-        <div className="min-h-0 flex-1">
+        <div className="stage min-h-0 flex-1">
+          <RoomLight room="home" />
           <FirstRun
             onDone={() => {
               setFirstRunDone(true);
@@ -555,10 +582,15 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div
+      className="flex h-full flex-col overflow-hidden"
+      data-light={light}
+      data-share={share === null ? undefined : ""}
+      style={{ "--loaded": share ?? 0 } as CSSProperties}
+    >
       <UsingBar />
       {notices(sidebarOpen ? "sidebar" : "below-header")}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div ref={rowRef} className="flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && (
           <Sidebar
             onOpenSettings={() => {
@@ -568,7 +600,8 @@ export default function App() {
             onOpenModels={() => setModelsOpen(true)}
           />
         )}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="stage flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <RoomLight room={room} />
           {/* The app's error notice (a chat that could not be renamed, a model that did not
               load). The chat view draws it itself, so while the chat is hidden it is drawn
               here, above the section shown in its place: never out of sight, never twice. */}
@@ -577,7 +610,7 @@ export default function App() {
               <ErrorBanner error={error} onDismiss={() => showError(null)} />
             </div>
           )}
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div ref={stageRef} className="flex min-h-0 flex-1 overflow-hidden">
             <div className="relative flex min-w-0 flex-1" hidden={!chatShown}>
               {/* Each pane has its own error boundary: one that fails to draw shows a notice with
                   Try again in its place, and the sidebar and the other panes keep working.

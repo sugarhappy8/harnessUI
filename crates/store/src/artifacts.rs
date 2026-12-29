@@ -378,7 +378,63 @@ fn add_version(
     Ok(artifact)
 }
 
+/// See [`Store::copy_artifact`].
+fn copy_artifact(
+    conn: &mut Connection,
+    from: ChatId,
+    id: ArtifactId,
+    to: ChatId,
+    until: Option<i64>,
+) -> Result<Option<ArtifactId>, StoreError> {
+    const WANTED: &str = "artifact_id = ?1 AND (?2 IS NULL OR created_at <= ?2)";
+    ensure_chat(conn, to)?;
+    let tx = conn.transaction()?;
+    let Some(old) = get_artifact(&tx, from, id)? else {
+        return Ok(None);
+    };
+    let newest: Option<i64> = tx.query_row(
+        &format!("SELECT max(created_at) FROM artifact_versions WHERE {WANTED}"),
+        params![id, until],
+        |r| r.get(0),
+    )?;
+    let Some(updated_at) = newest else {
+        return Ok(None);
+    };
+    tx.execute(
+        "INSERT INTO artifacts (chat_id, title, kind, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![to, old.title, old.kind, old.created_at, updated_at],
+    )?;
+    let new = ArtifactId(tx.last_insert_rowid());
+    tx.execute(
+        &format!(
+            "INSERT INTO artifact_versions (artifact_id, version, content, author, note, \
+             created_at, after_outside) \
+             SELECT ?3, version, content, author, note, created_at, after_outside \
+             FROM artifact_versions WHERE {WANTED} ORDER BY version"
+        ),
+        params![id, until, new],
+    )?;
+    tx.commit()?;
+    Ok(Some(new))
+}
+
 impl Store {
+    /// Copies an artifact of `from` into the chat `to` and returns the copy's id. Copied are
+    /// the versions saved up to the time `until` (Unix ms), or all of them. A version keeps its
+    /// number and its [`ArtifactVersion::after_outside`] mark. `None`, with nothing written,
+    /// when `from` has no such artifact or no version of it is that old.
+    pub async fn copy_artifact(
+        &self,
+        from: ChatId,
+        id: ArtifactId,
+        to: ChatId,
+        until: Option<i64>,
+    ) -> Result<Option<ArtifactId>, StoreError> {
+        self.call(move |c| copy_artifact(c, from, id, to, until))
+            .await
+    }
+
     /// Creates an artifact with its first version.
     ///
     /// Fails with [`StoreError::InvalidInput`] for an empty or over-long title, content
@@ -585,6 +641,75 @@ mod tests {
         let infos = store.artifact_versions(c, a.id).await.expect("versions");
         assert_eq!(infos.len(), 1);
         assert_eq!((infos[0].version, infos[0].bytes), (1, 9));
+    }
+
+    /// A copy holds the versions asked for, under the same numbers and with their marks, and
+    /// is an artifact of its own.
+    #[tokio::test]
+    async fn a_copy_in_another_chat_keeps_numbers_and_marks() {
+        let store = Store::open_in_memory().expect("open");
+        let (from, to) = (chat(&store, "from").await, chat(&store, "to").await);
+        let mut first = new(from, "Doc", ArtifactKind::Html, "one");
+        first.after_outside = true;
+        let a = store.create_artifact(first).await.expect("create");
+        for text in ["two", "three"] {
+            store
+                .add_artifact_version(
+                    from,
+                    a.id,
+                    text.into(),
+                    ArtifactAuthor::User,
+                    None,
+                    Provenance::default(),
+                )
+                .await
+                .expect("version");
+        }
+        // The versions were saved at 100, 200 and 300.
+        store
+            .call(|c| {
+                Ok(c.execute(
+                    "UPDATE artifact_versions SET created_at = version * 100",
+                    [],
+                )?)
+            })
+            .await
+            .expect("times");
+
+        let part = store
+            .copy_artifact(from, a.id, to, Some(200))
+            .await
+            .expect("copy")
+            .expect("there");
+        assert_ne!(part, a.id);
+        let copied = store.get_artifact(to, part).await.expect("get");
+        let copied = copied.expect("in the other chat");
+        assert_eq!((copied.latest_version, copied.versions), (2, 2));
+        assert_eq!((copied.title.as_str(), copied.kind), ("Doc", a.kind));
+        let shown = store.artifact_version(to, part, None).await.expect("read");
+        let shown = shown.expect("version 2");
+        assert_eq!((shown.content.as_str(), shown.after_outside), ("two", true));
+
+        let whole = store
+            .copy_artifact(from, a.id, to, None)
+            .await
+            .expect("copy")
+            .expect("there");
+        assert_eq!(
+            store
+                .artifact_versions(to, whole)
+                .await
+                .expect("list")
+                .len(),
+            3
+        );
+
+        // Nothing is written for an artifact of another chat, or with no version to copy.
+        for (chat, until) in [(to, None), (from, Some(99))] {
+            let got = store.copy_artifact(chat, a.id, to, until).await;
+            assert_eq!(got.expect("no error"), None);
+        }
+        assert_eq!(store.list_artifacts(to).await.expect("list").len(), 2);
     }
 
     #[tokio::test]

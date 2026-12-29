@@ -368,6 +368,8 @@ describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
 
     await mod.connectPairCancel();
     expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_cancel");
+    await mod.connectPairCancel(true);
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_cancel", { windowOnly: true });
 
     await mod.connectPairAnswer(true);
     expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_answer", { accept: true });
@@ -552,8 +554,11 @@ describe("Wave 3 commands (0.6.5 C5, C3)", () => {
     expect(core.invoke).toHaveBeenLastCalledWith("list_prompt_tools");
 
     core.invoke.mockResolvedValueOnce({ id: 9 });
-    await mod.startChatWithPrompt("sp_1");
-    expect(core.invoke).toHaveBeenLastCalledWith("start_chat_with_prompt", { id: "sp_1" });
+    await mod.startChatWithPrompt("sp_1", "local:/m.gguf");
+    expect(core.invoke).toHaveBeenLastCalledWith("start_chat_with_prompt", {
+      id: "sp_1",
+      fallbackModelRef: "local:/m.gguf",
+    });
 
     core.invoke.mockResolvedValueOnce([]);
     await mod.listMcpPrompts();
@@ -637,6 +642,8 @@ describe("Wave 4 commands (0.6.5 C1 Ask my folder)", () => {
 
     await mod.libraryStatus(2);
     expect(core.invoke).toHaveBeenLastCalledWith("library_status", { libraryId: 2 });
+    await mod.libraryStatus(undefined, false);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_status", { rescan: false });
 
     await mod.libraryAddFolder(1);
     expect(core.invoke).toHaveBeenLastCalledWith("library_add_folder", { libraryId: 1 });

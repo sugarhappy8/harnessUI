@@ -19,13 +19,13 @@ import {
   TriangleAlert,
   Type,
   Volume2,
-  Wand2,
+  Paintbrush,
   Wrench,
   Zap,
 } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import * as ipc from "../../lib/ipc";
-import type { ErrorInfo } from "../../lib/types";
+import type { ErrorInfo, Verdict as FitVerdict } from "../../lib/types";
 import {
   DOWNLOAD_LOCAL,
   FILE_LABEL,
@@ -48,6 +48,7 @@ import {
   verdictBadgeWords,
 } from "../../lib/words";
 import { canPick, useStudio } from "../../store/studio";
+import { FitGauge } from "../FitBadge";
 import { visiblePath } from "../FolderChip";
 import { Tip } from "../ui/Tip";
 import { FOCUS_RING } from "../ui/styles";
@@ -57,7 +58,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { DownloadState, pickNewModelAndFocus, useModelDownload, useShownDownload } from "./DownloadState";
 import { etaText } from "./eta";
 import { sizeWords, typeLabel } from "./sheetModels";
-import { CARD_BUTTON, CARD_OPEN_BUTTON, MODEL_CARD, PRIMARY_BUTTON, RESULT_CARD } from "./styles";
+import { CARD_BUTTON, CARD_OPEN_BUTTON, MODEL_CARD, PRIMARY_BUTTON, RESULT_CARD, SECONDARY_BUTTON } from "./styles";
 import type {
   InstalledLocal,
   Licence,
@@ -156,28 +157,28 @@ export function useTokenSaved(needed: boolean): boolean | null {
   return saved;
 }
 
-/** A licence badge's or a fit's colour, as a dot. */
+/** A licence badge's colour, as a dot. */
 export const TONE_DOT: Record<"green" | "amber" | "red", string> = {
   green: "bg-success",
   amber: "bg-warning",
   red: "bg-danger",
 };
 
-/** A fit word's colour: green only for "Fits" (critique §6: "Fits" beside an amber dot read as
+/** How many bars of the gauge a fit word lights, and in which colour: green only for "Fits" (critique §6: "Fits" beside an amber dot read as
  *  a contradiction), amber for a condition, red when it may not fit. */
-export const FIT_DOT: Record<LocalFit["word"], string> = {
-  fits: TONE_DOT.green,
-  afterUnload: TONE_DOT.amber,
-  slow: TONE_DOT.amber,
-  notHere: TONE_DOT.red,
+const FIT_VERDICT: Record<LocalFit["word"], FitVerdict> = {
+  fits: "green",
+  afterUnload: "yellow",
+  slow: "yellow",
+  notHere: "red",
 };
 
-/** The colour of a fit dot, wherever one is drawn (the model sheet, a card, a file choice):
- *  by the fit word (`FIT_DOT`). A video made on the processor never reads green, since its
+/** What a fit's gauge shows (`FitGauge`, as in Models), wherever one is drawn (the model sheet, a
+ *  card, a file choice): by the fit word. A video made on the processor never reads green, since its
  *  warning says it is very slow. */
-export function fitDotClass(fit: Pick<LocalFit, "word" | "videoOnProcessor">): string {
-  if (fit.word === "fits" && fit.videoOnProcessor) return TONE_DOT.amber;
-  return FIT_DOT[fit.word] ?? TONE_DOT.amber;
+export function fitVerdict(fit: Pick<LocalFit, "word" | "videoOnProcessor">): FitVerdict {
+  if (fit.word === "fits" && fit.videoOnProcessor) return "yellow";
+  return FIT_VERDICT[fit.word] ?? "yellow";
 }
 
 /** What may go badly on this computer, as the warnings say it: a model that may not fit
@@ -239,16 +240,16 @@ export function FitLine(props: { fit: LocalFit; kind?: MediaKind }) {
   return (
     <div className="flex flex-col gap-0.5 text-xs text-fg-muted">
       <p className={clsx("flex flex-wrap items-center gap-x-1.5", kind !== undefined && "text-sm")}>
-        <span className={`inline-block size-2 shrink-0 rounded-full ${fitDotClass(fit)}`} aria-hidden />
+        <FitGauge verdict={fitVerdict(fit)} />
         <span className="font-medium text-fg">{LOCAL_FIT_WORDS[fit.word] ?? LOCAL_FIT_WORDS.notHere}</span>
       </p>
-      {time !== null && <p className="pl-3.5 text-sm">{time}</p>}
+      {time !== null && <p className="pl-5 text-sm">{time}</p>}
       {more.map((t) => (
-        <p key={t} className="pl-3.5">
+        <p key={t} className="pl-5">
           {t}
         </p>
       ))}
-      <FitWarning fit={fit} className="pl-3.5" />
+      <FitWarning fit={fit} className="pl-5" />
     </div>
   );
 }
@@ -282,11 +283,11 @@ function verdictTone(verdict: Verdict): VerdictTone {
 /** A verdict badge's colours, exact (filled) and as a hint (lighter: drawn dashed), and its icon,
  *  by tone. Voice's verdict badge is drawn with them too (0.3.0 Task W5). */
 export const VERDICT_STYLE: Record<VerdictTone, { exact: string; hint: string; icon: typeof CircleCheck }> = {
-  works: { exact: "border-success/30 bg-success/10 text-success", hint: "border-success/40 text-success", icon: CircleCheck },
-  needsFiles: { exact: "border-warning/30 bg-warning/10 text-warning", hint: "border-warning/40 text-warning", icon: TriangleAlert },
-  lora: { exact: "border-accent/30 bg-accent/10 text-accent", hint: "border-accent/40 text-accent", icon: Layers },
-  cantRun: { exact: "border-danger/30 bg-danger/10 text-danger", hint: "border-danger/40 text-danger", icon: CircleSlash },
-  unknown: { exact: "border-border bg-bg-muted text-fg-muted", hint: "border-border-strong text-fg-muted", icon: CircleHelp },
+  works: { exact: "border-transparent bg-success/10 text-success", hint: "border-success/40 text-success", icon: CircleCheck },
+  needsFiles: { exact: "border-transparent bg-warning/10 text-warning", hint: "border-warning/40 text-warning", icon: TriangleAlert },
+  lora: { exact: "border-transparent bg-accent/10 text-accent", hint: "border-accent/40 text-accent", icon: Layers },
+  cantRun: { exact: "border-transparent bg-danger/10 text-danger", hint: "border-danger/40 text-danger", icon: CircleSlash },
+  unknown: { exact: "border-transparent tint text-fg-muted", hint: "border-border-strong text-fg-muted", icon: CircleHelp },
 };
 
 /** A result's Studio verdict in plain words ("Works in Studio · SDXL", "LoRA for FLUX.1",
@@ -378,7 +379,7 @@ function Pill(props: { children: ReactNode; tone?: "plain" | "warning" | "accent
           ? "bg-warning/10 text-warning"
           : props.tone === "accent"
             ? "bg-accent/10 font-medium text-accent"
-            : "bg-bg-muted text-fg-muted",
+            : "chip text-fg",
       )}
     >
       {props.children}
@@ -387,7 +388,10 @@ function Pill(props: { children: ReactNode; tone?: "plain" | "warning" | "accent
 }
 
 const ACTION = `${CARD_BUTTON} inline-flex items-center gap-1.5 ${FOCUS_RING}`;
+/** The one filled button of the list is the first suggestion's Download: a column of filled buttons
+ *  says that everything is the next step. */
 const PRIMARY = `${PRIMARY_BUTTON} inline-flex items-center gap-1.5 ${FOCUS_RING}`;
+const QUIET = `${SECONDARY_BUTTON} inline-flex h-[1.875rem] items-center gap-1.5 px-3 font-medium`;
 
 /** "Installed", with a check: a catalog model already on this computer. */
 function InstalledMark() {
@@ -405,7 +409,7 @@ function UseItButton(props: { genModelId: string; nameId: string }) {
     <button
       type="button"
       aria-describedby={props.nameId}
-      className={PRIMARY}
+      className={QUIET}
       onClick={() => pickNewModelAndFocus(props.genModelId)}
     >
       {STUDIO_DOWNLOADS.useIt}
@@ -421,7 +425,7 @@ const CAPABILITY_ICON: Record<string, { icon: typeof Layers; highlight?: boolean
   omniRef: { icon: Layers },
   startEndFrames: { icon: Clapperboard },
   audioDriven: { icon: AudioLines, highlight: true },
-  imageEdit: { icon: Wand2 },
+  imageEdit: { icon: Paintbrush },
   typography: { icon: Type },
   fast: { icon: Zap },
 };
@@ -444,7 +448,7 @@ export function CatalogCard(props: { entry: LocalEntry; tokenSaved: boolean | nu
     (c) => c in MODEL_TIERS.capability && !(c === "fast" && entry.qualityTier === "fast"),
   );
   return (
-    <article aria-label={entry.name} data-catalog-card={entry.id} className={MODEL_CARD}>
+    <article aria-label={entry.name} data-catalog-card={entry.id} data-item={entry.id} className={MODEL_CARD}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <h3 id={nameId} className="text-[0.9375rem] leading-snug font-semibold">
@@ -521,7 +525,7 @@ export function CatalogCard(props: { entry: LocalEntry; tokenSaved: boolean | nu
               <button
                 type="button"
                 aria-haspopup="dialog"
-                className={PRIMARY}
+                className={entry.recommended ? PRIMARY : QUIET}
                 onClick={(e) => {
                   // Focused first (WebKit does not focus a pressed button), so focus returns
                   // here as the detail panel closes.
@@ -705,7 +709,7 @@ export function InstalledCard(props: { row: InstalledLocal; apart?: string | nul
   const usable = row.model.usable;
   const type = typeLabel(row);
   return (
-    <article aria-label={name} data-installed-card={row.id} className={MODEL_CARD}>
+    <article aria-label={name} data-installed-card={row.id} data-item={row.id} className={MODEL_CARD}>
       <div className="min-w-0">
         <h3 className="text-[0.9375rem] leading-snug font-semibold">
           {/* Two lines for a long name, so that its end shows: names of one repository differ
@@ -754,7 +758,7 @@ export function LoraCard(props: { lora: Lora; onError: (e: unknown) => void }) {
   const name = visiblePath(lora.name);
   const type = VERDICT.lora(lora.base === null ? null : typeName(lora.base, null));
   return (
-    <article aria-label={name} data-lora-card={lora.id} className={MODEL_CARD}>
+    <article aria-label={name} data-lora-card={lora.id} data-item={lora.id} className={MODEL_CARD}>
       <div className="min-w-0">
         <h3 className="truncate text-[0.9375rem] leading-snug font-semibold">
           <bdi dir="ltr">{name}</bdi>

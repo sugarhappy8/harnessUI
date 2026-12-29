@@ -272,9 +272,10 @@ export function useDroppedPrograms(
   const dismiss = useCallback(() => setNoted(null), []);
 
   /** [0.6.7] One-click **Turn on Reverse engineering** right from the drop note: enables every
-   *  available `reverse` tool for this chat without opening the Tools panel, then clears the note. */
-  const enableReverse = useCallback(async () => {
-    if (chatId === null) return;
+   *  available `reverse` tool for this chat without opening the Tools panel, then clears the note.
+   *  Answers whether it did (a failure is shown). */
+  const enableReverse = useCallback(async (): Promise<boolean> => {
+    if (chatId === null) return false;
     try {
       const tools = await ipc.listChatTools(chatId);
       const next = new Set(tools.filter((t) => t.enabledInChat).map((t) => t.exposed));
@@ -289,8 +290,10 @@ export function useDroppedPrograms(
         await ipc.setChatTools(chatId, [...next]);
       }
       setNoted((old) => (old ? { ...old, notes: old.notes.filter((n) => n.kind !== "turnOn") } : old));
+      return true;
     } catch (e) {
       showError(toErrorInfo(e));
+      return false;
     }
   }, [chatId, showError]);
 

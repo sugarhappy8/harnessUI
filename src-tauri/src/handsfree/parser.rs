@@ -57,13 +57,14 @@ pub struct ParsedStep {
     pub actions: Vec<ParsedAction>,
 }
 
-/// Strips `<think>...</think>`, `<thought>...</thought>`, and `<|thought|>...<|/thought|>`
-/// reasoning blocks (including unclosed trailing tags) so braces inside reasoning never break
-/// JSON extraction.
+/// Strips `<think>...</think>`, `<thinking>...</thinking>`, `<thought>...</thought>`, and
+/// `<|thought|>...<|/thought|>` reasoning blocks (including unclosed trailing tags and orphan
+/// prefilled closing tags) so braces inside reasoning never break JSON extraction.
 fn strip_thinking(raw: &str) -> String {
     let mut s = raw.to_string();
     for (open, close) in [
         ("<think>", "</think>"),
+        ("<thinking>", "</thinking>"),
         ("<thought>", "</thought>"),
         ("<|thought|>", "<|/thought|>"),
     ] {
@@ -81,51 +82,79 @@ fn strip_thinking(raw: &str) -> String {
                 break;
             }
         }
+        // Handle prefilled reasoning where only the closing tag appears in the completion.
+        loop {
+            let lower = s.to_ascii_lowercase();
+            let Some(close_pos) = lower.find(close) else {
+                break;
+            };
+            let end = close_pos + close.len();
+            s.replace_range(0..end, " ");
+        }
     }
     s
 }
 
 /// Extracts all balanced top-level JSON objects `{ ... }` from model output, stripping thinking
-/// tags, markdown code fences, and trailing commas.
+/// tags, markdown code fences, and trailing commas. Recovers past stray unclosed `{` in prose.
 pub fn extract_json_objects(raw: &str) -> Vec<String> {
     let no_think = strip_thinking(raw);
     let stripped = strip_fences(&no_think);
     let mut objects = Vec::new();
-    let mut start = None;
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let mut escape = false;
+    let mut scan_from = 0usize;
 
-    for (idx, ch) in stripped.char_indices() {
-        if start.is_none() {
-            if ch == '{' {
-                start = Some(idx);
-                depth = 1;
-            }
-            continue;
-        }
-        if in_str {
-            if escape {
-                escape = false;
-            } else if ch == '\\' {
-                escape = true;
-            } else if ch == '"' {
-                in_str = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_str = true,
-            '{' => depth += 1,
-            '}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0
-                    && let Some(s) = start.take()
-                {
-                    objects.push(remove_trailing_commas(&stripped[s..=idx]));
+    while scan_from < stripped.len() {
+        let mut start = None;
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut escape = false;
+        let mut progressed = false;
+
+        for (rel_idx, ch) in stripped[scan_from..].char_indices() {
+            let idx = scan_from + rel_idx;
+            if start.is_none() {
+                if ch == '{' {
+                    start = Some(idx);
+                    depth = 1;
                 }
+                continue;
             }
-            _ => {}
+            if in_str {
+                if escape {
+                    escape = false;
+                } else if ch == '\\' {
+                    escape = true;
+                } else if ch == '"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_str = true,
+                '{' => depth += 1,
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0
+                        && let Some(s) = start.take()
+                    {
+                        objects.push(remove_trailing_commas(&stripped[s..=idx]));
+                        scan_from = idx + ch.len_utf8();
+                        progressed = true;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if progressed {
+            continue;
+        }
+        if let Some(unclosed) = start {
+            // Skip past the stray unclosed '{' and keep scanning for valid JSON objects.
+            scan_from = unclosed + '{'.len_utf8();
+        } else {
+            break;
         }
     }
     objects
@@ -611,5 +640,31 @@ Here is the note {not json}.
         let clipped = truncate_words("Opening the settings panel carefully right now", 24);
         assert_eq!(clipped, "Opening the settings");
         assert!(!clipped.ends_with(' '));
+    }
+
+    #[test]
+    fn strips_prefilled_orphan_close_think_and_thinking_blocks() {
+        let orphan = r#"checking button {"type":"click","coord":[1,2]}</think>
+{"type":"click","coord":[200,300]}"#;
+        let step = parse_response(orphan).unwrap();
+        assert!(
+            matches!(&step.actions[0], ParsedAction::Click { coord, .. } if coord == &vec![200.0, 300.0])
+        );
+
+        let thinking = r#"<thinking>draft {"type":"click","coord":[9,9]}</thinking>
+{"type":"click","coord":[510,410]}"#;
+        let step2 = parse_response(thinking).unwrap();
+        assert!(
+            matches!(&step2.actions[0], ParsedAction::Click { coord, .. } if coord == &vec![510.0, 410.0])
+        );
+    }
+
+    #[test]
+    fn recovers_json_after_stray_unclosed_brace_in_prose() {
+        let raw = r#"Note { prefix {"type":"click","coord":[10,20]}"#;
+        let step = parse_response(raw).unwrap();
+        assert!(
+            matches!(&step.actions[0], ParsedAction::Click { coord, .. } if coord == &vec![10.0, 20.0])
+        );
     }
 }

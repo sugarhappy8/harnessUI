@@ -373,6 +373,97 @@ fn posix(root: Node, src: &str) -> Parsed {
     Parsed::Plain(commands)
 }
 
+/// Every simple command in a line that is not plain ([`Parsed::Complex`]), also inside a
+/// loop, a subshell or a substitution: its words with their quotes taken away, and `0` in
+/// place of what the shell puts in (a variable, a substitution). Only for looking for what
+/// asks (`crate::allow_all`), never for what a grant can cover. Nothing for a line that
+/// cannot be read.
+pub(crate) fn posix_commands(line: &str) -> Vec<SimpleCommand> {
+    if line.len() > 16 * 1024 {
+        return Vec::new();
+    }
+    let mut parser = Parser::new();
+    if parser
+        .set_language(&tree_sitter_bash::LANGUAGE.into())
+        .is_err()
+    {
+        return Vec::new();
+    }
+    let Some(tree) = parser
+        .parse(line, None)
+        .filter(|tree| !tree.root_node().has_error())
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut stack = vec![tree.root_node()];
+    while let Some(n) = stack.pop() {
+        let mut c = n.walk();
+        let kids: Vec<Node> = n.named_children(&mut c).collect();
+        if n.kind() == "command" {
+            let mut words = kids
+                .iter()
+                .filter(|k| {
+                    !matches!(
+                        k.kind(),
+                        "variable_assignment"
+                            | "file_redirect"
+                            | "heredoc_redirect"
+                            | "herestring_redirect"
+                    )
+                })
+                .map(|k| word_as_read(*k, line));
+            if let Some(program) = words.next() {
+                out.push(SimpleCommand {
+                    program,
+                    args: words.collect(),
+                });
+            }
+        }
+        stack.extend(kids);
+    }
+    out
+}
+
+/// One word of a command for [`posix_commands`].
+fn word_as_read(n: Node, src: &str) -> String {
+    let unescaped = |t: &str| t.replace("\\\n", "").replace('\\', "");
+    let t = text(n, src);
+    match n.kind() {
+        "command_name" | "concatenation" => {
+            let mut c = n.walk();
+            n.named_children(&mut c)
+                .map(|k| word_as_read(k, src))
+                .collect()
+        }
+        "word" | "number" | "extglob_pattern" => unescaped(t),
+        "raw_string" => t.trim_matches('\'').to_string(),
+        "ansi_c_string" => t.trim_start_matches('$').trim_matches('\'').to_string(),
+        "string" => {
+            let mut out = String::new();
+            let mut at = n.start_byte() + 1;
+            let mut c = n.walk();
+            for k in n.named_children(&mut c) {
+                if k.kind() != "string_content" {
+                    out.push_str(src.get(at..k.start_byte()).unwrap_or_default());
+                    out.push('0');
+                    at = k.end_byte();
+                }
+            }
+            out.push_str(
+                src.get(at..n.end_byte().saturating_sub(1))
+                    .unwrap_or_default(),
+            );
+            // Inside double quotes a backslash only escapes these.
+            for (escaped, plain) in [("\\\"", "\""), ("\\$", "$"), ("\\`", "`")] {
+                out = out.replace(escaped, plain);
+            }
+            out
+        }
+        _ => "0".to_string(),
+    }
+}
+
 fn powershell(root: Node, src: &str, lenient: bool) -> Parsed {
     let checked = if lenient {
         let mut kinds = PS_KINDS.to_vec();
@@ -663,16 +754,25 @@ pub(crate) fn has_inline_flag(name: &str, args: &[String], args_lower: &[String]
     })
 }
 
+/// Whether `arg` is the long option `full` (with or without `=value`), written out or cut
+/// short. GNU programs accept any abbreviation that fits one option only; `min` is the
+/// shortest one that does.
+pub(crate) fn is_long_option(arg: &str, full: &str, min: &str) -> bool {
+    let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+    name.starts_with(min) && full.starts_with(name)
+}
+
 pub(crate) fn sort_runs_program(args_lower: &[String]) -> bool {
     args_lower
         .iter()
         .take_while(|a| *a != "--")
-        .any(|a| a.starts_with("--compress-p"))
+        .any(|a| a.starts_with("--compress-p") || is_long_option(a, "--compress-program", "--co"))
 }
 
 fn sort_writes_output(args_lower: &[String]) -> bool {
     args_lower.iter().take_while(|a| *a != "--").any(|a| {
         a.starts_with("--out")
+            || is_long_option(a, "--output", "--o")
             || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('o'))
     })
 }
@@ -708,11 +808,22 @@ fn uniq_writes_output(args: &[String]) -> bool {
     false
 }
 
+/// Whether `rg` is given a program to run: `--pre` for each file, `--hostname-bin` for the
+/// computer's name.
 pub(crate) fn rg_runs_pre(args_lower: &[String]) -> bool {
-    args_lower
-        .iter()
+    args_lower.iter().take_while(|a| *a != "--").any(|a| {
+        let name = a.split_once('=').map_or(a.as_str(), |(name, _)| name);
+        matches!(name, "--pre" | "--hostname-bin")
+    })
+}
+
+/// Whether `tree` writes a file: `-o FILE`, also in a bundle (`-ao FILE`), or `-R`, which
+/// writes a page into every folder at the deepest level. The values of its options are
+/// always words of their own.
+fn tree_writes_output(args: &[String]) -> bool {
+    args.iter()
         .take_while(|a| *a != "--")
-        .any(|a| a == "--pre" || a.starts_with("--pre="))
+        .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(['o', 'R']))
 }
 
 fn git_writes_output(args_lower: &[String]) -> bool {
@@ -878,7 +989,7 @@ pub fn always_ask(cmd: &SimpleCommand) -> Option<String> {
         }
     }
     if name == "rg" && rg_runs_pre(&args_lower) {
-        return Some("rg --pre runs another command".into());
+        return Some("rg with --pre or --hostname-bin runs another command".into());
     }
     if name == "sort" && sort_runs_program(&args_lower) {
         return Some("sort --compress-program runs another command".into());
@@ -963,6 +1074,9 @@ pub fn is_read_only(cmd: &SimpleCommand) -> bool {
         return false;
     }
     if name == "rg" && rg_runs_pre(&args_lower) {
+        return false;
+    }
+    if name == "tree" && tree_writes_output(&cmd.args) {
         return false;
     }
     READ_ONLY.contains(&name.as_str())
@@ -1372,6 +1486,12 @@ mod tests {
             "sort --output=out.txt in.txt",
             "sort -noout.txt in.txt",
             "sort --compress-program=sh in.txt",
+            // GNU sort takes any abbreviation that fits one option only.
+            "sort --o=out.txt in.txt",
+            "sort --o out.txt in.txt",
+            "sort --outp=out.txt in.txt",
+            "sort --co=./prog in.txt",
+            "sort --comp ./prog in.txt",
             "uniq in.txt out.txt",
             "uniq -f 2 in.txt out.txt",
             "uniq - out.txt",
@@ -1381,6 +1501,11 @@ mod tests {
             "find . -fls out.txt",
             "rg --pre=sh foo",
             "rg --pre sh foo",
+            "rg --hostname-bin=./x.sh foo",
+            "rg --hostname-bin ./x.sh foo .",
+            "tree -o out.txt",
+            "tree -ao out.txt src",
+            "tree -L 2 -R -H . src",
             "git diff --output=patch.txt",
             "git log --output out.txt",
             "git show --output=show.txt HEAD",
@@ -1398,17 +1523,37 @@ mod tests {
             "find . -name '*.rs'",
             "rg foo src",
             "rg -- --pre src",
+            "rg --hostname-binary src",
+            "rg -- --hostname-bin src",
+            "sort --check in.txt",
+            "sort -- --o=x",
+            "tree -a -L 2 src",
+            "tree --noreport -I node_modules",
             "git diff HEAD~1",
             "git log -n 5",
         ] {
             let v = classify(Shell::Posix, line);
             assert!(v.read_only, "expected read_only for {line:?}");
         }
-        assert!(
-            classify(Shell::Posix, "rg --pre=sh foo")
-                .always_ask
-                .is_some()
-        );
+        for line in [
+            "rg --pre=sh foo",
+            "rg --hostname-bin=./x.sh foo",
+            "sort --comp=./prog in.txt",
+        ] {
+            let v = classify(Shell::Posix, line);
+            assert!(v.always_ask.is_some(), "{line:?}");
+            assert!(v.network, "{line:?} hides what it runs");
+        }
+        // A sensitive place is noticed however the option that writes to it is spelled.
+        for line in [
+            "sort --o=/home/u/.ssh/authorized_keys x",
+            "tree -o /home/u/.zshrc",
+        ] {
+            assert!(
+                classify(Shell::Posix, line).keep_asking.is_some(),
+                "{line:?}"
+            );
+        }
         assert!(
             classify(
                 Shell::Posix,

@@ -204,7 +204,7 @@ mod tests {
     }
 
     /// Every command in `commands.list` is granted to the main window and to no other
-    /// (except `overlay_stop` for `indicator` and the five `quickask_*` box commands for `quickask`).
+    /// (except `overlay_stop` for `indicator` and the six `quickask_*` box commands for `quickask`).
     #[test]
     fn commands_list_matches_capabilities() {
         let list = include_str!("../commands.list");
@@ -229,6 +229,7 @@ mod tests {
             serde_json::from_str(include_str!("../capabilities/quickask.json")).unwrap();
         let quickask_perms = perms(&quickask);
         const QUICKASK_ALLOWED: &[&str] = &[
+            "quickask_opened_state",
             "quickask_peek",
             "quickask_ask",
             "quickask_stop",
@@ -255,13 +256,39 @@ mod tests {
                 command == "overlay_stop",
                 "the indicator window may only be granted allow-overlay-stop ({permission})"
             );
-            // The Quick ask window may call exactly its five commands.
+            // The Quick ask window may call exactly its six commands.
             assert_eq!(
                 quickask_perms.contains(&permission),
                 QUICKASK_ALLOWED.contains(&command),
-                "capabilities/quickask.json must grant only the five quickask commands ({permission})"
+                "capabilities/quickask.json must grant only the six quickask commands ({permission})"
             );
         }
+    }
+
+    /// Tauri refuses a command that `commands.list` does not name, so every one that is
+    /// registered is in it.
+    #[test]
+    fn every_registered_command_is_in_commands_list() {
+        // A checkout on Windows ends its lines in "\r\n".
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        let start = "generate_handler![";
+        let from = source.find(start).expect("the handler list") + start.len();
+        let handlers = &source[from..];
+        let handlers = &handlers[..handlers.find("\n        ])").expect("its end")];
+        let mut registered: Vec<&str> = handlers
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with('#'))
+            .map(|l| l.trim_end_matches(',').rsplit("::").next().unwrap())
+            .collect();
+        let mut listed: Vec<&str> = include_str!("../commands.list")
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        registered.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(registered, listed);
     }
 
     /// The webview may open http(s), mailto and tel links, plus exactly the three macOS

@@ -117,6 +117,7 @@ pub(super) struct UpscaleStep {
     pub(super) in_w: u32,
     pub(super) in_h: u32,
     pub(super) target_scale: u8,
+    pub(super) upscaler_id: String,
     pub(super) upscaler_name: String,
     pub(super) upscaler_path: std::path::PathBuf,
     pub(super) net_scale: u8,
@@ -406,6 +407,23 @@ impl StudioManager {
                 .any(|job| job.local_loras().iter().any(|l| l == id))
     }
 
+    /// Whether a local run that makes a picture bigger with upscaler `id` is queued or
+    /// running: the engine opens its file, so *Delete* refuses the upscaler while one is
+    /// (`studio_upscaler_in_use`).
+    pub fn local_uses_upscaler(&self, id: &str) -> bool {
+        let lanes = self.inner.lanes();
+        lanes
+            .running
+            .values()
+            .any(|r| r.local_upscaler.as_deref() == Some(id))
+            || lanes
+                .queues
+                .get(&LaneKey::Local)
+                .into_iter()
+                .flatten()
+                .any(|job| job.local_upscaler() == Some(id))
+    }
+
     /// The answer to "Unload the chat model?" for local run `run_id` under
     /// `GpuPolicy::Ask`: its task asks the lease again with it. A run that is not waiting for
     /// an answer is given as it is.
@@ -626,13 +644,15 @@ impl StudioManager {
         } else {
             Grant::Alongside
         };
-        let opts = job_options(
+        let mut opts = job_options(
             &grant,
             &verdict.fit,
             &prepared.request,
             verdict.description.as_deref(),
             lane.hardware.logical_cores(),
         );
+        // As the run sets it.
+        opts.show_preview = inner.prefs().show_preview;
         // The engine's devices first (once per engine, as a run lists them before it starts),
         // so a first command names the graphics card the run would pass. A listing that takes
         // longer than 5 s goes on for the run, and this command leaves the card out.
@@ -678,6 +698,9 @@ impl Inner {
             return Err(self.not_offered(&model.id).await);
         };
         let mut params = req.params.clone();
+        // A setting of an earlier run, or a saved setup, that is no longer offered: the engine
+        // never took it, so the run is the same without it.
+        params.remove(key::HIGH_NOISE_CFG);
         let seed = pick_seed(&model, &mut params);
         let request = MediaRequest {
             kind: model.kind,
@@ -1472,18 +1495,26 @@ impl Inner {
             .map(|eta| eta_dto(eta, progress.and_then(left_of)));
     }
 
-    /// Executes one queued ESRGAN Make-bigger run on the local lane (0.7.0 C9.4b).
+    /// Executes one queued ESRGAN Make-bigger run on the local lane (0.7.0 C9.4b), then does
+    /// what every local run does at its end ([`Self::run_local`]): its live state is forgotten
+    /// and, once the local queue is empty, the chat model a grant unloaded is loaded again when
+    /// the preferences say so.
     pub(super) async fn run_upscale_step(&self, t: &Task<'_>, step: &UpscaleStep) {
-        let job = t.job;
-        let Some(lane) = &self.deps.local else {
-            self.end_run(
-                job,
-                Ending::failed(errors::no_local_engine(), Some(false)),
-                None,
-            )
-            .await;
+        let Some(lane) = self.deps.local.clone() else {
+            let ending = Ending::failed(errors::no_local_engine(), Some(false));
+            self.end_run(t.job, ending, None).await;
             return;
         };
+        // The hold on the card is dropped when this returns.
+        self.make_bigger(t, step, &lane).await;
+        self.forget_live(&t.job.run_id);
+        self.after_local(&lane);
+    }
+
+    /// Makes the picture bigger: the card, `running`, one upscaler engine job; records how it
+    /// ended (except at a Shutdown).
+    async fn make_bigger(&self, t: &Task<'_>, step: &UpscaleStep, lane: &LocalLane) {
+        let job = t.job;
         let Some(engine) = lane.provider.sd_engine() else {
             self.end_run(
                 job,
@@ -1537,6 +1568,7 @@ impl Inner {
             }
             Card::Shutdown => return,
         };
+        let chat_loaded = lane.hardware.chat_device_bytes().is_some();
         let processor_only = matches!(grant, Grant::UseProcessor { .. });
         let unloaded = match &grant {
             Grant::AfterUnload { unloaded } | Grant::UseProcessor { unloaded } => unloaded.clone(),
@@ -1560,8 +1592,16 @@ impl Inner {
             .store
             .update_creation_run(&job.run_id, running)
             .await;
-        self.with_live(&job.run_id, |live| live.started = Some(clock));
+        self.with_live(&job.run_id, |live| {
+            live.unloaded_chat = unloaded;
+            live.alongside = grant == Grant::Alongside && chat_loaded;
+            live.on_processor = processor_only;
+            live.started = Some(clock);
+        });
         self.emit(&job.run_id).await;
+        if self.root.is_cancelled() {
+            return;
+        }
 
         let ujob = runtime::sd::args::UpscaleJob {
             model: step.upscaler_path.clone(),
@@ -1573,6 +1613,8 @@ impl Inner {
             threads: None,
         };
         let run_id = job.run_id.clone();
+        // Cancelled by Cancel, and by the app closing (below).
+        let stop = t.token.child_token();
         let result = {
             let tick = Notify::new();
             let urgent = std::sync::atomic::AtomicBool::new(false);
@@ -1586,7 +1628,7 @@ impl Inner {
                 &engine,
                 &ujob,
                 runtime::sd::RunLimits::default(),
-                t.token.clone(),
+                stop.clone(),
                 &on_event,
             );
             tokio::pin!(upscale_fut);
@@ -1595,6 +1637,13 @@ impl Inner {
             loop {
                 tokio::select! {
                     res = &mut upscale_fut => break res,
+                    // The app is closing: the engine's whole tree is stopped, and nothing is
+                    // recorded (the next start finds the run and calls it interrupted).
+                    () = self.root.cancelled() => {
+                        stop.cancel();
+                        let _ = upscale_fut.as_mut().await;
+                        return;
+                    }
                     () = tick.notified() => {
                         if urgent.swap(false, Ordering::AcqRel)
                             || last_event.elapsed() >= PROGRESS_EVERY
@@ -1621,10 +1670,10 @@ impl Inner {
                     .await;
                 return;
             }
-            Err(_) => {
+            Err(failure) => {
                 self.end_run(
                     job,
-                    Ending::failed(errors::upscale_failed(), Some(false)),
+                    Ending::failed(errors::upscale_engine_failure(&failure), Some(false)),
                     Some(started),
                 )
                 .await;
@@ -1664,11 +1713,14 @@ impl Inner {
             }
         };
         let output_id = uuid::Uuid::new_v4().to_string();
-        let dest_dir = step
-            .source_path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| t.gallery.root().to_path_buf());
+        // Beside the picture; for one kept in an earlier gallery folder (Settings → Studio
+        // moved the gallery), where this gallery keeps the month's results.
+        let in_gallery = dunce::canonicalize(t.gallery.root())
+            .is_ok_and(|root| step.source_path.starts_with(root));
+        let dest_dir = match step.source_path.parent() {
+            Some(folder) if in_gallery => folder.to_path_buf(),
+            _ => t.gallery.month_dir(job.created_at),
+        };
         let mut final_name = format!("{} ({}x).png", step.source_stem, step.target_scale);
         let mut final_path = dest_dir.join(&final_name);
         if final_path.exists() {
@@ -1708,7 +1760,12 @@ impl Inner {
                 .await;
             return;
         }
-        if let Err(e) = tokio::fs::copy(&out_png, &final_path).await {
+        let saved = async {
+            tokio::fs::create_dir_all(&dest_dir).await?;
+            tokio::fs::copy(&out_png, &final_path).await
+        }
+        .await;
+        if let Err(e) = saved {
             let err = AppError::new(
                 "studio_upscale_failed",
                 "Could not save the enlarged picture.",
@@ -1723,10 +1780,9 @@ impl Inner {
             .await
             .map(|m| m.len())
             .unwrap_or(0);
-        let stored_path = final_path
-            .strip_prefix(t.gallery.root())
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|_| final_path.to_string_lossy().into_owned());
+        let thumb = self
+            .thumbnail(&t.gallery, &output_id, &final_path, "image/png")
+            .await;
         let row = store::NewCreationOutput {
             id: output_id,
             run_id: run_id.clone(),
@@ -1737,13 +1793,16 @@ impl Inner {
             height: Some(final_h),
             duration_ms: None,
             seed: None,
-            path: stored_path,
-            thumb_path: None,
+            path: final_path.display().to_string(),
+            thumb_path: thumb.as_ref().map(|t| t.display().to_string()),
             created_at: self.deps.clock.now_ms(),
         };
         if let Err(e) = self.deps.store.insert_creation_output(row).await {
             tracing::warn!(run = %run_id, "upscaled output row insert failed: {e}");
             let _ = tokio::fs::remove_file(&final_path).await;
+            if let Some(thumb) = &thumb {
+                let _ = tokio::fs::remove_file(thumb).await;
+            }
             self.end_run(
                 job,
                 Ending::failed(errors::upscale_failed(), Some(false)),
@@ -1827,7 +1886,7 @@ impl StudioManager {
             ));
         }
         let gallery = self.inner.gallery();
-        let Some(src_path) = contain_existing_file(gallery.root(), &out.path) else {
+        let Some(src_path) = recorded_picture(&gallery, &out.path) else {
             return Err(AppError::new(
                 "studio_output_missing",
                 "That picture file is no longer on disk.",
@@ -1840,10 +1899,25 @@ impl StudioManager {
             _ => image::image_dimensions(&src_path).map_err(|_| errors::upscale_failed())?,
         };
         let installed = self.inner.deps.store.list_gen_upscalers().await?;
-        let chosen = crate::studio::upscalers::pick_upscaler(&installed, scale, upscaler_id)
+        // Unless one is named, only an upscaler whose file is here is picked.
+        let usable: Vec<_> = installed
+            .iter()
+            .filter(|u| contain_existing_file(models_dir, &u.file).is_some())
+            .cloned()
+            .collect();
+        let pick_from = if upscaler_id.is_some() {
+            &installed
+        } else {
+            &usable
+        };
+        let chosen = crate::studio::upscalers::pick_upscaler(pick_from, scale, upscaler_id)
             .ok_or_else(errors::no_upscaler)?;
         let net_scale = chosen.scale;
-        crate::studio::upscalers::validate_upscale_dimensions(in_w, in_h, scale, net_scale)?;
+        // What *2 times* would use instead, asked for with no upscaler named.
+        let net_for_2x = crate::studio::upscalers::pick_upscaler(&usable, 2, None).map(|u| u.scale);
+        crate::studio::upscalers::validate_upscale_dimensions(
+            in_w, in_h, scale, net_scale, net_for_2x,
+        )?;
         let Some(upscaler_path) = contain_existing_file(models_dir, &chosen.file) else {
             return Err(errors::no_upscaler());
         };
@@ -1872,7 +1946,8 @@ impl StudioManager {
             model: chosen.id.clone(),
             model_label: chosen.name.clone(),
             prompt: format!("Making {source_stem} {scale} times bigger"),
-            params: params.clone(),
+            // The shape every run's settings are recorded in (`run_dto_of`).
+            params: json!({"params": params, "extra": {}, "routing": null}),
             refs: serde_json::Value::Array(Vec::new()),
             estimate_usd: Some(0.0),
             gen_model_id: None,
@@ -1913,6 +1988,7 @@ impl StudioManager {
                 in_w,
                 in_h,
                 target_scale: scale,
+                upscaler_id: chosen.id,
                 upscaler_name: chosen.name,
                 upscaler_path,
                 net_scale,
@@ -1985,6 +2061,22 @@ fn apply_upscale_event(status: &mut LocalRunStatus, ev: runtime::sd::RunEvent) -
     }
 }
 
+/// The picture file a gallery row records as `recorded`, wherever its gallery folder is now: a
+/// result keeps its whole path when Settings → Studio moves the gallery, so its own gallery
+/// folder (`<gallery>/YYYY-MM/<file>`) is the one it must be in ([`contain_existing_file`]).
+fn recorded_picture(gallery: &crate::studio::gallery::Gallery, recorded: &str) -> Option<PathBuf> {
+    let path = Path::new(recorded);
+    let kept_in = if path.is_absolute() {
+        path.parent()?.parent()?
+    } else {
+        gallery.root()
+    };
+    contain_existing_file(kept_in, recorded)
+}
+
+/// The file `raw` names in the folder `root` (a relative one is joined to it), canonical but
+/// never in Windows' `\\?\` form, which the engine and the file manager may refuse; `None`
+/// when it is not a regular file, or leaves the folder.
 fn contain_existing_file(root: &Path, raw: &str) -> Option<PathBuf> {
     if raw.is_empty() || raw.contains('\0') {
         return None;
@@ -2004,8 +2096,8 @@ fn contain_existing_file(root: &Path, raw: &str) -> Option<PathBuf> {
     if !meta.file_type().is_file() {
         return None;
     }
-    let canon_root = std::fs::canonicalize(root).ok()?;
-    let canon_file = std::fs::canonicalize(&candidate).ok()?;
+    let canon_root = dunce::canonicalize(root).ok()?;
+    let canon_file = dunce::canonicalize(&candidate).ok()?;
     if !canon_file.starts_with(&canon_root) {
         return None;
     }

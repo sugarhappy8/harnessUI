@@ -31,6 +31,27 @@ class ArchitectureChecksTest(unittest.TestCase):
         cycles = arch.find_cycles(cyclic)
         self.assertTrue(cycles)
         self.assertEqual(cycles[0][0], cycles[0][-1])
+        self.assertEqual(arch.find_cycles({"a": ["a"]}), [["a", "a"]])
+
+    def test_find_cycles_reports_a_cycle_that_runs_through_another_one(self) -> None:
+        graph = {"app": ["model", "new"], "model": ["app"], "new": ["model"]}
+        self.assertEqual(arch.find_cycles(graph), [["app", "model", "app"], ["app", "new", "model", "app"]])
+
+    def test_a_new_store_cycle_through_an_allowed_one_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "src/store"
+            store.mkdir(parents=True)
+            (store / "app.ts").write_text('import { m } from "./modelChange";\n', encoding="utf-8")
+            (store / "modelChange.ts").write_text('import { a } from "./app";\n', encoding="utf-8")
+            self.assertEqual(arch.check_frontend_boundaries(Path(tmp)), [])
+
+            (store / "app.ts").write_text(
+                'import { m } from "./modelChange";\nimport { n } from "./newSlice";\n', encoding="utf-8"
+            )
+            (store / "newSlice.ts").write_text('import { m } from "./modelChange";\n', encoding="utf-8")
+            errs = arch.check_frontend_boundaries(Path(tmp))
+            self.assertEqual(len(errs), 1, errs)
+            self.assertIn("src/store/newSlice.ts", errs[0])
 
     def test_frontend_boundary_detects_ui_store_import_and_cycle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

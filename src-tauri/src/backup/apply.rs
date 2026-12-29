@@ -13,7 +13,7 @@ use crate::backup::format::{DB_ENTRY_NAME, PlannedFile, RestorePlan};
 use crate::backup::restore::{
     APPLYING_FILE, PENDING_DIR, PENDING_PARTIAL_PREFIX, PLAN_FILE, READY_FILE,
 };
-use crate::backup::{digest_hex, utc_stamp};
+use crate::backup::{BACKUP_COPY_PREFIX, CURRENT_COPY_PREFIX, digest_hex, utc_stamp};
 use crate::set_aside::{self, ReplacedWhy};
 use crate::start_notice::{
     RestoreFailedWhy, ServiceLine, Shortlist, StartNotice, add_notice, clean_notice_name,
@@ -90,6 +90,22 @@ fn remove_stale_folders(data_dir: &Path) {
         };
         if name.starts_with(PENDING_PARTIAL_PREFIX) || name.starts_with(DONE_PREFIX) {
             let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Deletes the temporary copies of the chat database that an interrupted backup or restore
+/// left in `<data>/backups`, with their `.partial`, `-wal` and `-shm` files.
+fn remove_stale_db_copies(data_dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(data_dir.join("backups")) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if name.starts_with(BACKUP_COPY_PREFIX) || name.starts_with(CURRENT_COPY_PREFIX) {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
@@ -326,6 +342,36 @@ fn drop_pending(data_dir: &Path, pending: &Path, stamp: &str) {
     }
 }
 
+/// The database swap failed. Puts the previous database back when it was moved to
+/// `before_name`, and its undo checkpoints, and says that nothing was changed. If the
+/// database can't be put back either, the staged files are kept.
+fn undo_failed_swap(
+    data_dir: &Path,
+    pending: &Path,
+    db_name: &str,
+    before_name: Option<&str>,
+    stamp: &str,
+) -> Applied {
+    let put_back = match before_name {
+        Some(before) => store::copy::move_db_aside(&data_dir.join(before), db_name),
+        None => Ok(()),
+    };
+    let (why, outcome) = match put_back {
+        Ok(()) => {
+            set_aside::put_back_checkpoints(data_dir, stamp);
+            drop_pending(data_dir, pending, stamp);
+            (RestoreFailedWhy::Unreadable, Applied::Dropped)
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "could not roll back previous database after failed swap");
+            move_to_leftover(data_dir, pending, stamp);
+            (RestoreFailedWhy::Partial, Applied::Partial)
+        }
+    };
+    let _ = add_notice(data_dir, StartNotice::RestoreFailed { why });
+    outcome
+}
+
 fn unique_sibling(parent: &Path, base: &str) -> PathBuf {
     let first = parent.join(base);
     if !first.exists() {
@@ -356,6 +402,7 @@ fn apply_pending_restore_inner(
     stop_after: Option<&str>,
 ) -> Applied {
     remove_stale_folders(data_dir);
+    remove_stale_db_copies(data_dir);
     let pending = data_dir.join(PENDING_DIR);
     if !pending.is_dir() {
         return Applied::None;
@@ -540,33 +587,26 @@ fn apply_pending_restore_inner(
             if journal.had_db {
                 if let Err(e) = store::copy::move_db_aside(&db_path, &before_name) {
                     tracing::error!(error = %e, "could not move old database aside during restore");
-                    drop_pending(data_dir, &pending, &journal.stamp);
-                    let _ = add_notice(
+                    // `app.db` itself may have been moved before its `-wal` or `-shm` failed.
+                    return undo_failed_swap(
                         data_dir,
-                        StartNotice::RestoreFailed {
-                            why: RestoreFailedWhy::Unreadable,
-                        },
+                        &pending,
+                        db_name,
+                        Some(&before_name),
+                        &journal.stamp,
                     );
-                    return Applied::Dropped;
                 }
                 moved_aside = true;
             }
             if let Err(e) = std::fs::rename(&pending_db, &db_path) {
                 tracing::error!(error = %e, "could not move restored database into place");
-                if moved_aside {
-                    let before_path = db_path.with_file_name(&before_name);
-                    if let Err(rb) = store::copy::move_db_aside(&before_path, db_name) {
-                        tracing::error!(error = %rb, "could not roll back previous database after failed swap");
-                    }
-                }
-                move_to_leftover(data_dir, &pending, &journal.stamp);
-                let _ = add_notice(
+                return undo_failed_swap(
                     data_dir,
-                    StartNotice::RestoreFailed {
-                        why: RestoreFailedWhy::Partial,
-                    },
+                    &pending,
+                    db_name,
+                    moved_aside.then_some(before_name.as_str()),
+                    &journal.stamp,
                 );
-                return Applied::Partial;
             }
         }
         journal.mark_done("db");
@@ -1025,6 +1065,81 @@ mod tests {
             })
             .collect();
         assert!(before.is_empty(), "must not move newly restored db aside");
+    }
+
+    /// Applies a restore whose swap fails, and expects it to give up with everything as it was
+    /// and a notice that says so.
+    fn assert_swap_gives_up(data: &Path, had_db: bool, stamp: &str) {
+        let pending = data.join(PENDING_DIR);
+        let journal = ApplyJournal {
+            stamp: stamp.into(),
+            had_db,
+            done: Vec::new(),
+        };
+        save_journal(&pending, &journal).unwrap();
+        assert_eq!(
+            apply_pending_restore(data, "app.db", &MemorySecretStore::new()),
+            Applied::Dropped
+        );
+        assert!(!pending.exists());
+        assert!(data.join("checkpoints/1/turn.json").is_file());
+        assert_eq!(
+            take_notices(data),
+            vec![StartNotice::RestoreFailed {
+                why: RestoreFailedWhy::Unreadable
+            }]
+        );
+    }
+
+    /// A `-wal` that can't be renamed: here its new name is too long for the file system,
+    /// while the database's own is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_half_moved_database_is_put_back() {
+        let dir = TempDir::new().unwrap();
+        seed_pending(dir.path(), true);
+        let data = dir.path().join("data");
+        let stamp = "s".repeat(255 - "app.db.before-restore-".len());
+        assert_swap_gives_up(&data, true, &stamp);
+        assert_eq!(std::fs::read(data.join("app.db")).unwrap(), b"old-db");
+        assert_eq!(std::fs::read(data.join("app.db-wal")).unwrap(), b"old-wal");
+        assert!(!data.join(format!("app.db.before-restore-{stamp}")).exists());
+    }
+
+    #[test]
+    fn a_swap_that_fails_says_that_nothing_was_changed() {
+        let dir = TempDir::new().unwrap();
+        seed_pending(dir.path(), false);
+        let data = dir.path().join("data");
+        // A folder with a file in it can't be replaced by a file.
+        std::fs::create_dir_all(data.join("app.db/in-the-way")).unwrap();
+        assert_swap_gives_up(&data, false, "test");
+    }
+
+    #[test]
+    fn database_copies_of_an_interrupted_backup_or_restore_are_removed() {
+        let dir = TempDir::new().unwrap();
+        let backups = dir.path().join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        for name in [
+            ".backup-20261227-000000-12.db",
+            ".backup-20261227-000000-12.db.partial",
+            ".restore-cur-1766793600000-12.db",
+            ".restore-cur-1766793600000-12.db-wal",
+            "app-2026-12-26.db",
+        ] {
+            std::fs::write(backups.join(name), b"x").unwrap();
+        }
+        assert_eq!(
+            apply_pending_restore(dir.path(), "app.db", &MemorySecretStore::new()),
+            Applied::None
+        );
+        let left: Vec<_> = std::fs::read_dir(&backups)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(left, ["app-2026-12-26.db"]);
     }
 
     #[test]

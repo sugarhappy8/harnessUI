@@ -346,11 +346,30 @@ pub fn origin_of_str(url: &str) -> String {
         .unwrap_or_else(|| "null".into())
 }
 
+/// Whether `input` starts with a bare host and a port (`example.com:8443/x`,
+/// `localhost:3000`), which a URL parser reads as a scheme.
+fn host_with_port(input: &str) -> bool {
+    let Some((host, rest)) = input.split_once(':') else {
+        return false;
+    };
+    let hostname = host.eq_ignore_ascii_case("localhost")
+        || (host.contains('.')
+            && host
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_')));
+    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    hostname && after.len() < rest.len() && (after.is_empty() || after.starts_with(['/', '?', '#']))
+}
+
 /// Parses what the model typed as a URL: adds `https://` to a bare host.
 pub fn parse_user_url(input: &str) -> Result<Url, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err("url is empty".into());
+    }
+    if host_with_port(trimmed) {
+        return Url::parse(&format!("https://{trimmed}"))
+            .map_err(|e| format!("{trimmed} is not a valid address ({e})"));
     }
     match Url::parse(trimmed) {
         Ok(url) => Ok(url),
@@ -561,6 +580,25 @@ mod tests {
             "http://a.example/"
         );
         assert_eq!(parse_user_url("file:///x").unwrap().scheme(), "file");
+        // A bare host with a port is not a scheme.
+        for (typed, url) in [
+            ("example.com:8443/app", "https://example.com:8443/app"),
+            ("nas.local:5000", "https://nas.local:5000/"),
+            ("localhost:3000?x=1", "https://localhost:3000/?x=1"),
+            ("192.168.1.5:8080", "https://192.168.1.5:8080/"),
+        ] {
+            assert_eq!(parse_user_url(typed).unwrap().as_str(), url);
+        }
+        for (typed, scheme) in [
+            ("tel:123", "tel"),
+            ("javascript:1", "javascript"),
+            ("data:text/html,1", "data"),
+            ("a.b:80x", "a.b"),
+            ("http://a.example:81/", "http"),
+        ] {
+            assert_eq!(parse_user_url(typed).unwrap().scheme(), scheme);
+        }
+        assert!(parse_user_url("example.com:99999").is_err());
         assert!(parse_user_url("").is_err());
     }
 

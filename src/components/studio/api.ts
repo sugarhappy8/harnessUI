@@ -109,9 +109,10 @@ export const studioOpenFolder = () => invoke<void>("studio_open_folder");
 export const studioAddRef = (image: ImageInput) => invoke<RefItem>("studio_add_ref", { image });
 /** *Drop a picture* through Tauri's native drop (the only one that carries files on Windows):
  *  keeps file `index` of the files last dropped on the window, as `studio_add_ref` keeps a
- *  picture. The backend reads only the paths it recorded; the webview never sends one. */
-export const studioAddDropped = (index: number, role: RefRole | null) =>
-  invoke<RefItem>("studio_add_dropped", { index, role });
+ *  picture. The backend reads only the paths it recorded; the webview never sends one. `drop`
+ *  names the drop, the same for each of its files, so a later drop does not swap them. */
+export const studioAddDropped = (index: number, role: RefRole | null, drop: string) =>
+  invoke<RefItem>("studio_add_dropped", { index, role, drop });
 /** Header telling `studio_add_media_ref` which media family (`video` or `audio`) the bytes must sniff as. */
 export const MEDIA_KIND_HEADER = "x-media-kind";
 /** Keeps a video, audio or image reference clip sent as raw binary bytes in the gallery's `refs/`. */
@@ -321,14 +322,33 @@ export function onEngineProgress(handler: (p: EngineProgress) => void): Promise<
 export function onImportProgress(handler: (p: ImportProgress) => void): Promise<UnlistenFn> {
   return listen<ImportProgress>("studio-import-progress", (e) => handler(e.payload));
 }
+/** How many of the units a native drop's place is given in make one CSS pixel. Windows gives the
+ *  place in the screen's pixels, and its `devicePixelRatio` counts the page's zoom. macOS (AppKit)
+ *  and Linux (GTK) give it in points, whatever Tauri's type for it says, and WebKit leaves the zoom
+ *  out of `devicePixelRatio`: the webview's width in points says how far the page is zoomed. */
+async function dropScale(): Promise<number> {
+  if (/Windows/.test(navigator.userAgent)) return window.devicePixelRatio || 1;
+  try {
+    const [{ getCurrentWebview }, { getCurrentWindow }] = await Promise.all([
+      import("@tauri-apps/api/webview"),
+      import("@tauri-apps/api/window"),
+    ]);
+    const [size, perPoint] = await Promise.all([getCurrentWebview().size(), getCurrentWindow().scaleFactor()]);
+    const zoom = size.width / perPoint / window.innerWidth;
+    return Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  } catch {
+    return 1;
+  }
+}
+
 /** Files dropped on the window (Tauri's native drop): how many, and where, in CSS pixels from
  *  the webview's top left corner. */
 export async function onNativeDrop(handler: (count: number, at: { x: number; y: number }) => void): Promise<UnlistenFn> {
   const { getCurrentWebview } = await import("@tauri-apps/api/webview");
   return getCurrentWebview().onDragDropEvent((e) => {
     if (e.payload.type !== "drop") return;
-    const scale = window.devicePixelRatio || 1;
-    handler(e.payload.paths.length, { x: e.payload.position.x / scale, y: e.payload.position.y / scale });
+    const { paths, position } = e.payload;
+    void dropScale().then((scale) => handler(paths.length, { x: position.x / scale, y: position.y / scale }));
   });
 }
 /** Closing the main window, or quitting, while a local job runs. */

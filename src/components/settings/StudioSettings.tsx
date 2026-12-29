@@ -45,7 +45,7 @@ const DEFAULT_CONFIRM_AT_USD = 1;
 
 const GPU_POLICIES: readonly GpuPolicy[] = ["unload", "ask", "processor"];
 
-const BUTTON = "rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted disabled:opacity-60";
+const BUTTON = "raised rounded-lg px-3 py-1.5 text-sm disabled:opacity-60";
 
 /** Commas between groups of three digits ("1,000", "1,000.00"), which only separate thousands. */
 const THOUSANDS = /^\d{1,3}(,\d{3})+(\.\d*)?$/;
@@ -143,8 +143,8 @@ function OnThisComputer(props: { local: LocalModels | null; prefs: StudioPrefs |
       {/* Read only: it is accepted before the first local download. */}
       <LocalNotice open={notice} readOnly onAccepted={() => setNotice(false)} onClose={() => setNotice(false)} />
       {prefs && (
-        <fieldset className="space-y-3 border-t border-border/60 pt-3">
-          <legend className="mb-1 font-medium">{STUDIO_SETTINGS.gpu}</legend>
+        <fieldset className="space-y-3 pt-1">
+          <legend className="font-medium">{STUDIO_SETTINGS.gpu}</legend>
           <p className="text-xs text-fg-muted">{STUDIO_SETTINGS.gpuHelp}</p>
           <RadioField
             label={STUDIO_SETTINGS.gpu}

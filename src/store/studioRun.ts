@@ -376,6 +376,12 @@ export function seedKey(model: MediaModel | null): string {
   return model?.params.find((p) => p.canonical === "seed" || p.kind.type === "seed")?.key ?? SEED_KEY;
 }
 
+/** Whether `run` is a *Make bigger* run: its model is an upscaler, not a model Studio lists, so it
+ *  is made again with `upscale`, and it has no settings to reuse. */
+export function isUpscaleRun(run: Run): boolean {
+  return run.params.mode === "upscale";
+}
+
 /** What pressing again from `run` sends, as press `clientToken`: its own settings where it ran,
  *  without its seed (the field of `model`, its model as listed, or the usual seed key when it is
  *  no longer listed), so a new seed is picked, unless `keepSeed`; `null` when the endpoint it ran

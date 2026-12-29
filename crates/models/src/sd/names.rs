@@ -112,6 +112,19 @@ const NAME_ROWS: [NameRow; 11] = [
 /// `split_files/text_encoders/`, a diffusers folder's `vae/`.
 const FOLDER_ROWS: [(&str, SlotId); 2] = [("vae", SlotId::Vae), ("text-encoders", SlotId::Llm)];
 
+/// Whether a word names a tiny autoencoder with its family and version (`taesdxl`, `taef1`,
+/// `taehv1.5`, `taew2` of `taew2_1`, `taeltx2` of `taeltx2_3`), beside the plain `taesd` and
+/// `tae` of [`NAME_ROWS`]. A family that other words start with needs its number.
+fn is_tiny_decoder(word: &str) -> bool {
+    ["taesd", "taehv", "taeltx"]
+        .iter()
+        .any(|family| word.starts_with(family))
+        || ["taef", "taew"].iter().any(|family| {
+            word.strip_prefix(family)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+}
+
 fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -160,12 +173,17 @@ pub fn companion_by_name(path: &str) -> Option<SlotId> {
         if let Some(row) = by_name {
             return Some(row.slot);
         }
+        if words.iter().any(|w| is_tiny_decoder(w)) {
+            return Some(SlotId::Tae);
+        }
     }
     let folders: BTreeSet<String> = path.split('/').rev().skip(1).map(normalise).collect();
     FOLDER_ROWS
         .iter()
         .find(|(folder, _)| folders.contains(*folder))
         .map(|(_, slot)| *slot)
+        // LTX's text projection sits beside the language model it is no substitute for.
+        .filter(|slot| *slot != SlotId::Llm || !words.iter().any(|w| w == "projection"))
 }
 
 /// [`companion_by_name`] with the size rule: a VAE by name is under 2 GB.
@@ -472,6 +490,18 @@ mod tests {
             (
                 "split_files/text_encoders/ovis_2.5.safetensors",
                 Some(SlotId::Llm),
+            ),
+            // Tiny decoders and a projection, in the folders of the full parts.
+            ("vae/taeltx2_3.safetensors", Some(SlotId::Tae)),
+            ("vae/taew2_1.safetensors", Some(SlotId::Tae)),
+            ("split_files/vae/taef1.safetensors", Some(SlotId::Tae)),
+            ("vae_approx/taesdxl_decoder.safetensors", Some(SlotId::Tae)),
+            ("taehv1_5.safetensors", Some(SlotId::Tae)),
+            ("taewoo_style.safetensors", None),
+            ("vae/LTX23_video_vae_bf16.safetensors", Some(SlotId::Vae)),
+            (
+                "text_encoders/ltx-2.3_text_projection_bf16.safetensors",
+                None,
             ),
             ("tokenizer.json", Some(SlotId::Tokenizer)),
             ("tokenizer/tokenizer.json", Some(SlotId::Tokenizer)),

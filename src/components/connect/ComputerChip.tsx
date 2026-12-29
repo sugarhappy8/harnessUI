@@ -29,7 +29,7 @@ export function ComputerChip(props: { computer: ChatComputerMark | null | undefi
         data-computer-chip
         tabIndex={0}
         aria-label={tooltip}
-        className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border bg-bg-muted/70 px-2 text-xs font-medium text-fg-muted ${FOCUS_RING}`}
+        className={`inline-flex h-7 shrink-0 items-center gap-1 tint rounded-full px-2 text-xs font-medium text-fg-muted ${FOCUS_RING}`}
       >
         <Monitor size={13} className="shrink-0 text-accent" aria-hidden />
         {!compact && <span className="max-w-[9rem] truncate @max-[28rem]:hidden">{computer.name}</span>}

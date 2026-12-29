@@ -141,3 +141,22 @@ it("leaves the keyboard where it was when it opens beside the chat", () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("moves between the tabs with the arrow keys and Home and End, one of them in the Tab order", () => {
+  useApp.setState({ activeChatId: 1, workbench: { open: true, tab: "artifacts" } });
+  render(<Workbench />);
+  const tab = (name: string) => screen.getByRole("tab", { name });
+  expect(screen.getAllByRole("tab").map((t) => t.tabIndex)).toEqual([0, -1, -1, -1]);
+  tab("Artifacts").focus();
+  const goes = (key: string, name: string) => {
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key });
+    expect(document.activeElement).toBe(tab(name));
+    expect(tab(name).getAttribute("aria-selected")).toBe("true");
+    expect(tab(name).tabIndex).toBe(0);
+  };
+  goes("ArrowRight", "Task");
+  goes("End", "Context");
+  goes("ArrowRight", "Artifacts");
+  goes("ArrowLeft", "Context");
+  goes("Home", "Artifacts");
+});

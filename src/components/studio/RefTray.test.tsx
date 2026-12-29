@@ -6,7 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { LOCAL, MODELS } from "./fixtures/models";
-import type { MediaModel, RefItem, StudioEndpoint, StudioPrefs } from "./types";
+import { STUDIO_REFS } from "../../lib/words";
+import type { MediaModel, ParamSpec, RefItem, StudioEndpoint, StudioPrefs } from "./types";
 
 // Radix positions menus with ResizeObserver, which jsdom does not have.
 globalThis.ResizeObserver ??= class {
@@ -40,6 +41,16 @@ const flareFramed: MediaModel = {
     ...flare.params,
     { ...veo.params.find((p) => p.kind.type === "images" && p.kind.role === "startFrame")! },
   ],
+};
+/** A model that takes a start frame, a control video and driving audio, and no reference picture. */
+const speech: MediaModel = {
+  ...veo,
+  params: (["startFrame", "controlVideo", "drivingAudio"] as const).map((role) => ({
+    ...veo.params.find((p) => p.kind.type === "images")!,
+    key: role,
+    label: role,
+    kind: { type: "images", min: 0, max: 1, role },
+  })),
 };
 /** GPT Image 2.6 Flare taking at most one reference picture. */
 const flareOne: MediaModel = {
@@ -189,6 +200,17 @@ describe("RefTray", () => {
     // A video's pictures go to its frames in the model's order: the start frame, then the end.
     expect(refs("video").map((r) => r.role)).toEqual(["startFrame", "endFrame"]);
     expect(api.studioAddRef).toHaveBeenCalledTimes(2);
+  });
+
+  it("a picture is never placed as a control video or as driving audio", async () => {
+    await renderTray(speech);
+    vi.mocked(api.studioAddRef).mockResolvedValueOnce(kept(1)).mockResolvedValueOnce(kept(2));
+    fireEvent.paste(screen.getByRole("textbox", { name: "Prompt" }), {
+      clipboardData: { files: [pngFile("a.png"), pngFile("b.png")] },
+    });
+    await screen.findByText("This model takes 1 added picture.");
+    expect(refs("video").map((r) => r.role)).toEqual(["startFrame"]);
+    expect(api.studioAddRef).toHaveBeenCalledTimes(1);
   });
 
   it("the role chip moves a picture to another role the model takes, and out of the strip into its zone", async () => {
@@ -448,8 +470,11 @@ describe("a native drop (Windows)", () => {
     await follow(flare);
     vi.mocked(api.studioAddDropped).mockResolvedValueOnce(kept(1)).mockResolvedValueOnce(kept(2));
     await nativeDrop(screen.getByRole("textbox", { name: "Prompt" }), 2);
-    expect(api.studioAddDropped).toHaveBeenNthCalledWith(1, 0, null);
-    expect(api.studioAddDropped).toHaveBeenNthCalledWith(2, 1, null);
+    // Under one name, so a drop made meanwhile does not swap its files.
+    const drop = vi.mocked(api.studioAddDropped).mock.calls[0]![2];
+    expect(drop).toMatch(/\S/);
+    expect(api.studioAddDropped).toHaveBeenNthCalledWith(1, 0, null, drop);
+    expect(api.studioAddDropped).toHaveBeenNthCalledWith(2, 1, null, drop);
     expect(refs().map((r) => r.sha256)).toEqual([kept(1).sha256, kept(2).sha256]);
     expect(api.studioAddRef).not.toHaveBeenCalled();
   });
@@ -491,5 +516,54 @@ describe("a native drop (Windows)", () => {
     await follow(flare);
     await nativeDrop(document.body, 1);
     expect(api.studioAddDropped).not.toHaveBeenCalled();
+  });
+
+  describe("on a zone of clips", () => {
+    const clipSpec = (max: number): ParamSpec => {
+      const spec = veo.params.find((p) => p.kind.type === "images" && p.kind.role === "startFrame")!;
+      return { ...spec, key: "ref_video", label: "Reference clip", kind: { type: "images", min: 0, max, role: "refVideo" } } as ParamSpec;
+    };
+    const clips = (max: number): MediaModel => ({ ...veo, params: [...veo.params, clipSpec(max)] });
+    const clip: RefItem = { ...kept(4), mime: "video/mp4", role: "refVideo" };
+
+    // Well after the webview's own drop of a test above, too.
+    beforeEach(() => void vi.setSystemTime(Date.now() + 60_000));
+
+    async function followClips(max: number) {
+      const m = clips(max);
+      await follow(m);
+      cleanup();
+      function Clips() {
+        useNativePictureDrops(true);
+        return (
+          <UiProviders>
+            <div data-studio-view>
+              <InputZone tab="video" spec={clipSpec(max)} />
+            </div>
+          </UiProviders>
+        );
+      }
+      await act(async () => {
+        render(<Clips />);
+      });
+      await flush();
+    }
+
+    it.each([1, 3])("a clip is kept for the zone's role (a zone of at most %i)", async (max) => {
+      await followClips(max);
+      vi.mocked(api.studioAddDropped).mockResolvedValue(clip);
+      await nativeDrop(document.querySelector("[data-input-zone]")!, 1);
+      expect(api.studioAddDropped).toHaveBeenCalledTimes(1);
+      expect(api.studioAddDropped).toHaveBeenCalledWith(0, "refVideo", expect.any(String));
+      expect(refs("video")).toEqual([clip]);
+    });
+
+    it("a picture is refused with why, and not kept there", async () => {
+      await followClips(1);
+      vi.mocked(api.studioAddDropped).mockResolvedValue(kept(5));
+      await nativeDrop(document.querySelector("[data-input-zone]")!, 1);
+      screen.getByText(STUDIO_REFS.notMedia.video);
+      expect(refs("video")).toEqual([]);
+    });
   });
 });

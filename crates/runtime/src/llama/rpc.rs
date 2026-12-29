@@ -5,11 +5,14 @@
 //! authentication, so it is only ever started on `127.0.0.1`; `crates/connect`'s RPC door
 //! carries its TCP streams inside the paired, encrypted QUIC connection.
 //!
-//! - [`rpc_server_args`]: `-H 127.0.0.1 -p <port> -c`. `-c` keeps uploaded tensors in a local
-//!   cache so the next load of the same model sends far less; the cache lives in the app's own
-//!   folder through `LLAMA_CACHE` (`<LLAMA_CACHE>/rpc`), never `~/.cache/llama.cpp`.
+//! - [`rpc_server_args`]: `-H 127.0.0.1 -p <port> -c [-d <device>]`. `-c` keeps uploaded
+//!   tensors in a local cache so the next load of the same model sends far less; the cache
+//!   lives in the app's own folder through `LLAMA_CACHE` (`<LLAMA_CACHE>/rpc`), never
+//!   `~/.cache/llama.cpp`. `-d` names the one device to lend: without it the helper serves
+//!   every device it finds and the borrower uses the first, which can be the integrated GPU.
 //! - [`rpc_server_env`]: the backend's scrubbed environment plus `LLAMA_CACHE`; nothing else of
 //!   the app's environment (`LLAMA_ARG_*`, other `GGML_*`) reaches it.
+//!   `HIP_VISIBLE_DEVICES` for ROCm, as for llama-server.
 //! - [`RpcServer::start`]: starts it through [`crate::spawn`] (killed with the app, reaped) and
 //!   waits until its port answers.
 //! - [`cache_bytes`], [`trim_cache`], [`clear_cache`]: the cache folder, kept under the user's
@@ -21,6 +24,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::backend::Backend;
+use super::launch::HIP_VISIBLE_DEVICES_ENV;
+use super::server::Candidate;
 use crate::spawn::{EnvSpec, ManagedChild, SpawnSpec, StdioMode};
 
 /// The folder inside `LLAMA_CACHE` the pinned build keeps RPC tensors in
@@ -49,22 +54,36 @@ pub fn rpc_server_path(backend: &Backend) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// The arguments: loopback only, the given port, the tensor cache on.
-pub fn rpc_server_args(port: u16) -> Vec<String> {
-    vec![
+/// The arguments: loopback only, the given port, the tensor cache on, and only `device` lent
+/// when one is named.
+pub fn rpc_server_args(port: u16, device: Option<&str>) -> Vec<String> {
+    let mut args = vec![
         "-H".to_owned(),
         Ipv4Addr::LOCALHOST.to_string(),
         "-p".to_owned(),
         port.to_string(),
         "-c".to_owned(),
-    ]
+    ];
+    if let Some(device) = device {
+        args.extend(["-d".to_owned(), device.to_owned()]);
+    }
+    args
 }
 
-/// The environment: `backend`'s scrubbed base plus `LLAMA_CACHE=<cache_root>`.
-pub fn rpc_server_env(backend: &Backend, cache_root: &Path) -> EnvSpec {
-    backend
+/// The environment: `backend`'s scrubbed base plus `LLAMA_CACHE=<cache_root>`, and
+/// `HIP_VISIBLE_DEVICES` when given.
+pub fn rpc_server_env(
+    backend: &Backend,
+    cache_root: &Path,
+    hip_visible_devices: Option<&str>,
+) -> EnvSpec {
+    let env = backend
         .base_env()
-        .set(LLAMA_CACHE_ENV, cache_root.to_string_lossy().into_owned())
+        .set(LLAMA_CACHE_ENV, cache_root.to_string_lossy().into_owned());
+    match hip_visible_devices {
+        Some(devices) => env.set(HIP_VISIBLE_DEVICES_ENV, devices.to_owned()),
+        None => env,
+    }
 }
 
 /// The folder the helper writes its tensors to under `cache_root`.
@@ -82,7 +101,8 @@ pub struct RpcServer {
 impl RpcServer {
     /// Starts `program` (the memory helper of `backend`) on `127.0.0.1:<port>` with its cache
     /// under `cache_root`, and waits up to `ready` for the port to accept a connection. Fails
-    /// when it exits first or never answers.
+    /// when it exits first or never answers. It lends whichever device it finds first; use
+    /// [`start_on`](Self::start_on) to choose.
     pub async fn start(
         backend: &Backend,
         program: &Path,
@@ -90,10 +110,29 @@ impl RpcServer {
         cache_root: &Path,
         ready: Duration,
     ) -> io::Result<Self> {
+        let lent = Candidate {
+            backend: backend.clone(),
+            device: None,
+            hip_visible_devices: None,
+        };
+        Self::start_on(&lent, program, port, cache_root, ready).await
+    }
+
+    /// [`start`](Self::start), lending exactly the device of `lent` (named as for
+    /// llama-server's `--device`, with the same `HIP_VISIBLE_DEVICES`), or the first one the
+    /// helper finds when it names none.
+    pub async fn start_on(
+        lent: &Candidate,
+        program: &Path,
+        port: u16,
+        cache_root: &Path,
+        ready: Duration,
+    ) -> io::Result<Self> {
+        let hip = lent.hip_visible_devices.as_deref();
         std::fs::create_dir_all(rpc_cache_dir(cache_root))?;
-        let spec = SpawnSpec::new(program, &backend.dir)
-            .args(rpc_server_args(port))
-            .env(rpc_server_env(backend, cache_root))
+        let spec = SpawnSpec::new(program, &lent.backend.dir)
+            .args(rpc_server_args(port, lent.device.as_deref()))
+            .env(rpc_server_env(&lent.backend, cache_root, hip))
             .stdin(StdioMode::Null)
             .stdout(StdioMode::Null)
             .stderr(StdioMode::Null);
@@ -216,16 +255,35 @@ mod tests {
     #[test]
     fn the_helper_only_ever_listens_on_loopback() {
         assert_eq!(
-            rpc_server_args(50_052),
+            rpc_server_args(50_052, None),
             vec!["-H", "127.0.0.1", "-p", "50052", "-c"]
         );
+    }
+
+    /// Without `-d` the helper serves every device and the borrower uses the first one.
+    #[test]
+    fn only_the_chosen_device_is_lent() {
+        assert_eq!(
+            rpc_server_args(50_052, Some("Vulkan1")),
+            vec!["-H", "127.0.0.1", "-p", "50052", "-c", "-d", "Vulkan1"]
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let hip = |devices: Option<&str>| {
+            rpc_server_env(&backend(dir.path()), dir.path(), devices)
+                .resolve_from(Vec::new())
+                .iter()
+                .find(|(key, _)| key == HIP_VISIBLE_DEVICES_ENV)
+                .map(|(_, v)| v.to_string_lossy().into_owned())
+        };
+        assert_eq!(hip(Some("1")), Some("1".to_owned()));
+        assert_eq!(hip(None), None);
     }
 
     #[test]
     fn the_cache_lives_in_the_apps_folder_and_nothing_else_leaks() {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("connect-rpc");
-        let env = rpc_server_env(&backend(dir.path()), &cache);
+        let env = rpc_server_env(&backend(dir.path()), &cache, None);
         let resolved = env.resolve_from(vec![
             ("LLAMA_ARG_HOST".into(), "0.0.0.0".into()),
             ("GGML_RPC_DEBUG".into(), "1".into()),

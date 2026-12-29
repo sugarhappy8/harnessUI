@@ -805,6 +805,17 @@ def family_map(tarball: Path, names: set[str]) -> dict[str, str]:
     return out
 
 
+def accepted_versions(version: str, previous: dict | None) -> list[dict]:
+    """The rea versions the app may run: this pin and the one before it (R15). Pinning the
+    same rea again, to move only another part, keeps the earlier one the lock already had."""
+    accepted = [{"version": version, "schema_fixture": f"rea-{version}-catalog.json"}]
+    if previous and previous.get("version") != version:
+        accepted.append({"version": previous["version"], "schema_fixture": f"rea-{previous['version']}-catalog.json"})
+    elif previous:
+        accepted += [a for a in previous.get("accepted_rea_versions", []) if a.get("version") != version]
+    return accepted[:2]
+
+
 def pin_rea(version: str, scratch: Path, previous: dict | None) -> tuple[dict, dict]:
     meta = http_json("https://registry.npmjs.org/rea-agents")
     info = meta["versions"].get(version)  # type: ignore[index]
@@ -858,9 +869,6 @@ def pin_rea(version: str, scratch: Path, previous: dict | None) -> tuple[dict, d
     s = survey(path, "package/", "all", programs)
     if s["links"]:
         fail("the rea tarball holds links; the app's unpacker refuses them on Windows")
-    accepted = [{"version": version, "schema_fixture": f"rea-{version}-catalog.json"}]
-    if previous and previous.get("version") != version:
-        accepted.append({"version": previous["version"], "schema_fixture": f"rea-{previous['version']}-catalog.json"})
     build = {
         "upstream_asset": asset,
         "file": {"name": asset, "url": url, "size": path.stat().st_size, "sha256": sha256_file(path)},
@@ -875,7 +883,7 @@ def pin_rea(version: str, scratch: Path, previous: dict | None) -> tuple[dict, d
     part = {
         "name": "rea",
         "entry": "scripts/rea.mjs",
-        "accepted_rea_versions": accepted[:2],
+        "accepted_rea_versions": accepted_versions(version, previous),
         "builds": [{"platform": p, **build} for p in PLATFORMS],
     }
     return part, {"fixture": fixture, "facts": facts}
@@ -1491,6 +1499,8 @@ def cmd_download_to(target: str) -> None:
         f = build["file"]
         path = dest / f["name"]
         if not (path.is_file() and path.stat().st_size == f["size"] and sha256_file(path) == f["sha256"]):
+            # download() keeps a file of the right size, so a damaged one has to go first.
+            path.unlink(missing_ok=True)
             path = download(f["url"], dest, f["name"], f["size"])
         if sha256_file(path) != f["sha256"]:
             path.unlink()

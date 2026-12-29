@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog, Tabs } from "radix-ui";
 import { Download, HardDrive, Scale, Search, X } from "lucide-react";
 import { Browse } from "./models/Browse";
@@ -7,6 +7,8 @@ import { Downloads } from "./models/Downloads";
 import { Installed } from "./models/Installed";
 import { useDownloads } from "../store/downloads";
 import { useTalk } from "../store/talk";
+import { Changing } from "./light/Changing";
+import { MovingLight } from "./light/MovingLight";
 import { FOCUS_RING } from "./ui/styles";
 
 // The Models dialog: the shell and its tabs. Each tab is its own file in ./models/ (0.0.5:
@@ -15,7 +17,7 @@ import { FOCUS_RING } from "./ui/styles";
 
 const tabClass =
   "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-fg-muted " +
-  "hover:text-fg data-[state=active]:bg-surface data-[state=active]:font-medium data-[state=active]:text-fg data-[state=active]:shadow-soft " +
+  "hover:text-fg data-[state=active]:font-medium data-[state=active]:text-fg " +
   FOCUS_RING;
 
 /** The tabs a component elsewhere may ask for when it opens the dialog (`app:open-models`). */
@@ -55,6 +57,16 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
     setAsked(null);
   }
 
+  // A search handed over by the model menu fills Browse once: when Browse is left (another tab, or
+  // the dialog closed) it is spent, so coming back does not search for it again.
+  const sections = useRef<HTMLDivElement>(null);
+  const browsing = props.open && tab === "browse";
+  const [wasBrowsing, setWasBrowsing] = useState(browsing);
+  if (browsing !== wasBrowsing) {
+    setWasBrowsing(browsing);
+    if (!browsing) setBrowseSeed(null);
+  }
+
   // [0.0.7 P2] "Learn more" after a load without the image file opens the dialog on Installed:
   // the event's detail names the tab (or `{ tab, query }` to pre-fill Browse search).
   useEffect(() => {
@@ -83,9 +95,9 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 flex h-[38rem] max-h-[calc(100vh-9rem)] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] w-[54rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
-          <div className="flex items-center justify-between border-b border-border px-5 py-3">
-            <Dialog.Title className="text-base font-semibold">Models</Dialog.Title>
+        <Dialog.Content className="fixed top-1/2 left-1/2 flex h-[44rem] max-h-[86vh] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] w-[54rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
+          <div className="dialog-bar flex items-center justify-between rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="text-title">Models</Dialog.Title>
             <Dialog.Close
               className={`rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
               aria-label="Close models"
@@ -97,9 +109,11 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
           <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
             <div className="border-b border-border px-5 py-2.5">
               <Tabs.List
-                className="inline-flex flex-wrap gap-1 rounded-xl bg-bg-muted/80 p-1"
+                ref={sections}
+                className="niche relative isolate inline-flex flex-wrap gap-1 rounded-xl p-1"
                 aria-label="Model sections"
               >
+                <MovingLight within={sections} watch={tab} />
                 <Tabs.Trigger value="installed" className={tabClass}>
                   <HardDrive size={14} className="shrink-0" aria-hidden />
                   Installed
@@ -118,15 +132,15 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
                   {activeDownloads > 0 && (
                     <span
                       aria-hidden
-                      className="ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-accent/15 px-1.5 text-xs font-medium text-accent tabular-nums"
+                      className="pop-on ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-accent/15 px-1.5 text-xs font-medium text-accent tabular-nums"
                     >
-                      {activeDownloads}
+                      <Changing value={activeDownloads} />
                     </span>
                   )}
                 </Tabs.Trigger>
               </Tabs.List>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-5">
+            <div className="min-h-0 flex-1 overflow-y-auto fade-foot p-5 pb-7">
               <Tabs.Content value="installed" className="tab-enter">
                 <Installed onClose={() => props.onOpenChange(false)} onBrowse={() => setTab("browse")} />
               </Tabs.Content>
@@ -141,7 +155,7 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
                 <Compare onOpen={setTab} />
               </Tabs.Content>
               <Tabs.Content value="downloads" className="tab-enter">
-                <Downloads />
+                <Downloads onBrowse={() => setTab("browse")} />
               </Tabs.Content>
             </div>
           </Tabs.Root>

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use policy::path::{Flavor, PathSandbox, RealFs, volume_case};
+use policy::path::{Flavor, Fs, PathError, PathSandbox, RealFs, volume_case};
 use store::{LibraryDocKind, LibrarySkipReason};
 
 /// Maximum directory nesting depth below a library folder root.
@@ -139,8 +139,12 @@ pub struct ScanReport {
     /// True if the folder root itself is currently missing or unreadable (keep existing docs!).
     pub root_missing: bool,
     /// Relative paths of directories that were successfully listed (`""` for the root).
-    /// Only documents directly under these directories are pruned when missing.
+    /// Only documents below these directories are pruned when missing.
     pub listed_dirs: Vec<String>,
+    /// Relative paths of what is there but could not be looked at, or not to the end (an
+    /// unreadable subfolder, the rest after the file limit): what is known of them, or below
+    /// them, is kept.
+    pub unlisted: Vec<String>,
     /// Supported files found.
     pub files: Vec<ScannedFile>,
     /// True if the library's 100,000-file scan ceiling was reached.
@@ -214,6 +218,16 @@ fn mtime_ms(meta: &std::fs::Metadata) -> i64 {
 /// Scans `root` breadth-first without following symlinks or junctions, enforcing `PathSandbox`,
 /// depth cap (32), file cap (`remaining_budget`), skip rules, and online-only detection.
 pub fn scan_folder(root: &Path, forbidden: &[PathBuf], remaining_budget: usize) -> ScanReport {
+    scan_folder_with(root, forbidden, remaining_budget, &RealFs)
+}
+
+/// [`scan_folder`], with paths resolved by `fs`.
+fn scan_folder_with(
+    root: &Path,
+    forbidden: &[PathBuf],
+    remaining_budget: usize,
+    fs: &dyn Fs,
+) -> ScanReport {
     let mut report = ScanReport::default();
     let Ok(root_meta) = std::fs::symlink_metadata(root) else {
         report.root_missing = true;
@@ -228,19 +242,19 @@ pub fn scan_folder(root: &Path, forbidden: &[PathBuf], remaining_budget: usize) 
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
-    let (sandbox, _skipped) = PathSandbox::new(Flavor::native(), &approved, &forb, &RealFs, &|p| {
-        volume_case(p)
-    });
-    let check_existing = |p: &Path| -> Option<PathBuf> {
-        let s = p.to_str()?;
-        let checked = sandbox.check(s, None, &RealFs).ok()?;
-        if !checked.exists {
-            return None;
+    let (sandbox, _skipped) =
+        PathSandbox::new(Flavor::native(), &approved, &forb, fs, &|p| volume_case(p));
+    let check_existing = |p: &Path| -> Result<bool, PathError> {
+        let Some(s) = p.to_str() else {
+            return Ok(false);
+        };
+        let checked = sandbox.check(s, None, fs)?;
+        if checked.exists {
+            sandbox.recheck(&checked, fs)?;
         }
-        sandbox.recheck(&checked, &RealFs).ok()?;
-        Some(PathBuf::from(checked.canonical))
+        Ok(checked.exists)
     };
-    if check_existing(root).is_none() {
+    if !matches!(check_existing(root), Ok(true)) {
         report.root_missing = true;
         return report;
     }
@@ -250,9 +264,11 @@ pub fn scan_folder(root: &Path, forbidden: &[PathBuf], remaining_budget: usize) 
 
     while let Some((dir_path, rel_dir, depth)) = queue.pop_front() {
         let Ok(entries) = std::fs::read_dir(&dir_path) else {
-            // Unreadable subfolder: do NOT add to `listed_dirs` so its existing docs are kept.
+            // Unreadable subfolder: its existing docs are kept.
             if depth == 0 {
                 report.root_missing = true;
+            } else {
+                report.unlisted.push(rel_dir);
             }
             continue;
         };
@@ -260,6 +276,8 @@ pub fn scan_folder(root: &Path, forbidden: &[PathBuf], remaining_budget: usize) 
 
         for entry_res in entries {
             let Ok(entry) = entry_res else {
+                // The listing broke off, so what else is in there is not known.
+                report.unlisted.push(rel_dir.clone());
                 continue;
             };
             let os_name = entry.file_name();
@@ -270,21 +288,33 @@ pub fn scan_folder(root: &Path, forbidden: &[PathBuf], remaining_budget: usize) 
                 continue;
             }
             let path = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if metadata_hidden_or_system(&meta) || metadata_is_reparse_or_symlink(&meta) {
-                continue;
-            }
             let rel = if rel_dir.is_empty() {
                 name.to_owned()
             } else {
                 format!("{rel_dir}/{name}")
             };
+            let meta = match std::fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(e) => {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        report.unlisted.push(rel);
+                    }
+                    continue;
+                }
+            };
+            if metadata_hidden_or_system(&meta) || metadata_is_reparse_or_symlink(&meta) {
+                continue;
+            }
 
             if meta.is_dir() {
-                if depth < MAX_SCAN_DEPTH && check_existing(&path).is_some() {
-                    queue.push_back((path, rel, depth + 1));
+                if depth < MAX_SCAN_DEPTH {
+                    match check_existing(&path) {
+                        Ok(true) => queue.push_back((path, rel, depth + 1)),
+                        // Windows resolves no folder that it does not let the user open.
+                        Err(PathError::Io(_)) => report.unlisted.push(rel),
+                        // Gone, or outside what may be read.
+                        Ok(false) | Err(_) => {}
+                    }
                 }
                 continue;
             }
@@ -297,12 +327,24 @@ pub fn scan_folder(root: &Path, forbidden: &[PathBuf], remaining_budget: usize) 
             };
             if report.files.len() >= remaining_budget {
                 report.hit_file_limit = true;
+                // The rest of this folder and the folders still to come were not looked at.
+                report.unlisted.push(rel_dir);
+                report
+                    .unlisted
+                    .extend(queue.into_iter().map(|(_, rel, _)| rel));
                 return report;
             }
 
             let online_only = metadata_online_only(&meta);
-            if !online_only && check_existing(&path).is_none() {
-                continue;
+            if !online_only {
+                match check_existing(&path) {
+                    Ok(true) => {}
+                    Err(PathError::Io(_)) => {
+                        report.unlisted.push(rel);
+                        continue;
+                    }
+                    Ok(false) | Err(_) => continue,
+                }
             }
             report.files.push(ScannedFile {
                 rel_path: rel,
@@ -340,7 +382,7 @@ pub trait Reader: Send + Sync {
     ) -> ReadOutcome;
 }
 
-/// Production [`Reader`] using `PathSandbox`, `tools::pdf::extract_text`, and
+/// Production [`Reader`] using `PathSandbox`, `tools::pdf::extract_pages`, and
 /// `tools::docx::extract_text`.
 pub struct AppReader {
     app_exe: PathBuf,
@@ -350,6 +392,28 @@ pub struct AppReader {
 impl AppReader {
     pub fn new(app_exe: PathBuf, forbidden: Vec<PathBuf>) -> Self {
         Self { app_exe, forbidden }
+    }
+}
+
+/// What the text of a PDF's `pages` comes to: joined by form feeds, from which
+/// `index::chunk_document` numbers the pages, or the reason to skip the file.
+fn pdf_outcome(pages: &[String]) -> ReadOutcome {
+    // Not even the first page could be read.
+    if pages.is_empty() {
+        return ReadOutcome::Skip(LibrarySkipReason::Unreadable);
+    }
+    let text = pages
+        .iter()
+        .map(|page| page.replace('\x0c', "\n"))
+        .collect::<Vec<_>>()
+        .join("\x0c");
+    if is_scanned_pdf(&text) {
+        ReadOutcome::Skip(LibrarySkipReason::Scanned)
+    } else {
+        ReadOutcome::Text {
+            text,
+            paginated: true,
+        }
     }
 }
 
@@ -454,17 +518,8 @@ impl Reader for AppReader {
 
         match kind {
             LibraryDocKind::Pdf => {
-                match tools::pdf::extract_text(&self.app_exe, &safe_path, WORKER_TIMEOUT).await {
-                    Ok(text) => {
-                        if is_scanned_pdf(&text) {
-                            ReadOutcome::Skip(LibrarySkipReason::Scanned)
-                        } else {
-                            ReadOutcome::Text {
-                                text,
-                                paginated: true,
-                            }
-                        }
-                    }
+                match tools::pdf::extract_pages(&self.app_exe, &safe_path, WORKER_TIMEOUT).await {
+                    Ok(pdf) => pdf_outcome(&pdf.pages),
                     Err(e) => ReadOutcome::Skip(map_pdf_error(&e)),
                 }
             }
@@ -568,5 +623,110 @@ mod tests {
         assert!(!is_scanned_pdf(
             "This contract states the notice period is thirty days."
         ));
+    }
+
+    #[test]
+    fn the_pages_of_a_pdf_keep_their_numbers() {
+        let pages = |texts: &[&str]| texts.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        let contract = "This contract states the notice period is thirty days.".to_owned();
+        let ReadOutcome::Text { text, paginated } = pdf_outcome(&pages(&["", &contract])) else {
+            panic!("it has text");
+        };
+        let passages = super::super::index::chunk_document(&text, paginated, false);
+        assert_eq!(passages.len(), 1);
+        assert_eq!(passages[0].page, Some(2));
+
+        // A page break inside a page's own text starts no page.
+        let ReadOutcome::Text { text, .. } =
+            pdf_outcome(&pages(&["A cover with a title\x0cand a line", &contract]))
+        else {
+            panic!("it has text");
+        };
+        assert_eq!(text.matches('\x0c').count(), 1);
+
+        // The letters are counted per page: a stamp on a long scan is not its text.
+        let mut scan = vec![String::new(); 300];
+        scan[0] = "Received by the registry office".into();
+        assert_eq!(
+            pdf_outcome(&scan),
+            ReadOutcome::Skip(LibrarySkipReason::Scanned)
+        );
+        assert_eq!(
+            pdf_outcome(&[]),
+            ReadOutcome::Skip(LibrarySkipReason::Unreadable)
+        );
+    }
+
+    #[test]
+    fn what_the_file_limit_left_out_is_reported() {
+        let dir = TempDir::new().unwrap();
+        for sub in ["a", "b/c"] {
+            std::fs::create_dir_all(dir.path().join(sub)).unwrap();
+        }
+        for file in ["one.txt", "a/two.txt", "b/three.txt", "b/c/four.txt"] {
+            std::fs::write(dir.path().join(file), "x").unwrap();
+        }
+        let scan = |limit| scan_folder(dir.path(), &[], limit);
+
+        assert!(!scan(4).hit_file_limit && scan(4).unlisted.is_empty());
+        let none = scan(0);
+        assert!(none.hit_file_limit && none.unlisted.contains(&String::new()));
+        // The two subfolders come in any order; whichever is second was not looked at.
+        let two = scan(2);
+        assert!(two.hit_file_limit);
+        assert!(two.unlisted.contains(&"a".into()) ^ two.unlisted.contains(&"b".into()));
+        assert!(!two.unlisted.contains(&String::new()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_subfolder_is_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("a.txt"), "x").unwrap();
+        let mode = |m| std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o000);
+        // Root reads it all the same.
+        let readable = std::fs::read_dir(&sub).is_ok();
+        let report = scan_folder(dir.path(), &[], MAX_SCAN_FILES);
+        mode(0o700);
+        if !readable {
+            assert_eq!(report.listed_dirs, [""]);
+            assert_eq!(report.unlisted, ["sub"]);
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_resolved_is_reported() {
+        struct Denies;
+        impl Fs for Denies {
+            fn canonicalize(&self, path: &str) -> Result<Option<String>, String> {
+                if path.ends_with("denied") || path.ends_with("denied.txt") {
+                    return Err("access is denied".into());
+                }
+                RealFs.canonicalize(path)
+            }
+            fn is_symlink(&self, path: &str) -> Option<bool> {
+                RealFs.is_symlink(path)
+            }
+        }
+        let dir = TempDir::new().unwrap();
+        for sub in ["denied", "own"] {
+            std::fs::create_dir(dir.path().join(sub)).unwrap();
+            std::fs::write(dir.path().join(sub).join("a.txt"), "x").unwrap();
+        }
+        for file in ["b.txt", "denied.txt"] {
+            std::fs::write(dir.path().join(file), "x").unwrap();
+        }
+        // A folder that may not be read at all is not one that could not be looked at.
+        let forbidden = [dir.path().join("own")];
+        let mut report = scan_folder_with(dir.path(), &forbidden, MAX_SCAN_FILES, &Denies);
+        report.unlisted.sort();
+        assert_eq!(report.unlisted, ["denied", "denied.txt"]);
+        assert_eq!(report.listed_dirs, [""]);
+        assert_eq!(report.files.len(), 1);
+        assert_eq!(report.files[0].rel_path, "b.txt");
     }
 }

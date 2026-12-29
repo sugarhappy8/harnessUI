@@ -1,8 +1,22 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Boxes, Check, ChevronDown, ChevronRight, Cloud, FolderOpen, HardDrive, Monitor, Network, Search, Settings2, Sparkles, X } from "lucide-react";
+import {
+  Boxes,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Cloud,
+  Download,
+  FolderOpen,
+  HardDrive,
+  Monitor,
+  Network,
+  Search,
+  Settings2,
+  X,
+} from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { refreshModelsAfterDownloads, useApp } from "../store/app";
+import { refreshModelsAfterDownloads, toErrorInfo, useApp } from "../store/app";
 import { useConnect } from "../store/connect";
 import { holdsModel } from "../store/modelChange";
 import type { ModelOption, Verdict } from "../lib/types";
@@ -21,20 +35,13 @@ import { localModelName, modelRefName } from "../lib/modelName";
 import { openVoiceModels } from "../lib/openVoice";
 import { FitPip } from "./FitBadge";
 import { visiblePath } from "./FolderChip";
+import { Scene } from "./light/Scene";
 import { openModelSettings } from "./ModelSettings";
+import { FIT_CACHE_MS, fitCache } from "./models/fitCache";
 import { CutName, useCutNames } from "./studio/CutName";
 import { SplitLoadPickerBar } from "./connect/SplitLoadControl";
 import { FOCUS_RING } from "./ui/styles";
 import { Tip } from "./ui/Tip";
-
-/** [0.6.0 B11.2] Module-level fit cache so reopening the menu within 60 s reuses known fits. */
-const FIT_CACHE_MS = 60_000;
-const fitCache = new Map<string, { verdict: Verdict; at: number }>();
-
-/** Clears the cached model fits (for tests). */
-export function clearModelFitCache(): void {
-  fitCache.clear();
-}
 
 function freshFits(paths: readonly string[]): Record<string, Verdict> {
   const now = Date.now();
@@ -68,8 +75,29 @@ function optionMatchesFilter(o: ModelOption, fullName: string, query: string): b
   return terms.every((t) => hay.includes(t));
 }
 
+/** Loads a model on a paired computer; a refusal, or a computer that can't be reached, is said in
+ *  the app's error notice (the menu has closed by then). */
+async function loadOnComputer(deviceId: string, key: string, computer: string): Promise<void> {
+  const { showError } = useApp.getState();
+  try {
+    const answer = await useConnect.getState().loadOn(deviceId, key);
+    if (answer.ok) return;
+    showError({
+      code: "computer_load",
+      message: CONNECT.loadOnComputerFailed(computer),
+      nextStep: CONNECT.loadOnComputerWhy(computer, answer.reason),
+      details: "",
+    });
+  } catch (err) {
+    showError(toErrorInfo(err));
+  }
+}
+
 /** Show the inline filter bar inside the dropdown once a user has this many models. */
 const FILTER_THRESHOLD = 4;
+
+/** How long the pointer rests on a row before its submenu opens (the menu's own time). */
+const SUBMENU_REST_MS = 100;
 
 export function ModelPicker() {
   const { detail, modelOptions, refreshModelOptions, pickModel, openModelFile, runtime } = useApp();
@@ -216,6 +244,32 @@ export function ModelPicker() {
   const shownTitle = visiblePath(named.title);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  /** The rows the arrow keys reach, in order. */
+  const menuRows = () =>
+    Array.from(contentRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([data-disabled])') ?? []);
+  // The menu moves the focus to the row under the pointer, and to itself as the pointer leaves
+  // one. While the filter is being typed in, the focus stays there.
+  // A row that opens a submenu is told of no pointer then, so it would not open either: resting on
+  // it opens it here, as the menu does, and the focus goes there with it.
+  const resting = useRef<{ on: HTMLElement; timer: number } | null>(null);
+  const stopResting = () => {
+    if (resting.current) window.clearTimeout(resting.current.timer);
+    resting.current = null;
+  };
+  useEffect(() => stopResting, []);
+  const keepTyping = (e: PointerEvent) => {
+    const typing = filterRef.current !== null && document.activeElement === filterRef.current;
+    if (typing) e.preventDefault();
+    const at = e.type === "pointermove" ? e.target : e.relatedTarget;
+    const opens = at instanceof Element ? at.closest<HTMLElement>('[role="menuitem"][aria-haspopup="menu"]') : null;
+    if (!typing || opens !== resting.current?.on) stopResting();
+    if (!typing || !opens || resting.current || e.type !== "pointermove" || e.pointerType !== "mouse") return;
+    const timer = window.setTimeout(() => {
+      resting.current = null;
+      if (opens.isConnected) opens.click();
+    }, SUBMENU_REST_MS);
+    resting.current = { on: opens, timer };
+  };
   const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
   const setMenuRef = useCallback((el: HTMLDivElement | null) => {
     contentRef.current = el;
@@ -274,7 +328,9 @@ export function ModelPicker() {
         ? "bg-accent"
         : holdsModel(runtime, localPath) && runtime?.state === "ready"
           ? "bg-success"
-          : "bg-fg-muted/75";
+          : holdsModel(runtime, localPath) && runtime?.state === "failed"
+            ? "bg-danger"
+            : "bg-fg-muted/75";
 
   return (
     <DropdownMenu.Root
@@ -304,8 +360,7 @@ export function ModelPicker() {
               // [0.3.0 C4 fix 1] A hairline in the border colour for its edge: its ground alone stood
               // about 1.06 to 1 on Studio's grey; the surface with the soft shadow would have added
               // nothing in the dark theme.
-              "group flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full border border-border bg-bg-muted/70 pr-1.5 text-left text-sm font-medium " +
-              "hover:bg-bg-muted aria-expanded:bg-bg-muted data-[state=open]:bg-bg-muted " +
+              "chip group flex h-8 max-w-[18rem] min-w-[7rem] items-center gap-1.5 rounded-full border border-border pr-2 text-left text-sm font-medium " +
               (dot ? "pl-2 " : "pl-3 ") +
               FOCUS_RING
             }
@@ -329,7 +384,23 @@ export function ModelPicker() {
           collisionPadding={8}
           // [0.0.6 item 8; 0.6.0 B11.3] Fixed 360 px width (capped to viewport less 16 px) so long
           // names cut cleanly in the middle instead of widening the menu; scrolls at window edge.
-          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] w-[22.5rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-pop"
+          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] w-[22.5rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-pop [&:has([data-model-picker-filter]:focus)_[role=menuitem]:not([data-disabled]):hover]:bg-bg-muted"
+          onPointerMoveCapture={keepTyping}
+          onPointerOutCapture={keepTyping}
+          onKeyDown={(e) => {
+            // Up from the first row goes to the filter: the menu takes Tab, so this is its way in.
+            if (e.key === "ArrowUp" && filterRef.current && e.target === menuRows()[0]) {
+              e.preventDefault();
+              filterRef.current.focus();
+            }
+          }}
+          // Escape in a filter with words in it clears them; a second Escape closes the menu.
+          onEscapeKeyDown={(e) => {
+            if (filter && filterRef.current && document.activeElement === filterRef.current) {
+              e.preventDefault();
+              setFilter("");
+            }
+          }}
           onCloseAutoFocus={(e) => {
             if (openingSettings.current) {
               openingSettings.current = false;
@@ -348,21 +419,17 @@ export function ModelPicker() {
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      if (filter) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setFilter("");
-                      }
-                      return;
-                    }
-                    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Tab") {
-                      e.stopPropagation();
+                    if (e.key === "Escape" || e.key === "Tab") return;
+                    // The other keys are the text's, not the menu's (its rows by first letter).
+                    e.stopPropagation();
+                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                      e.preventDefault();
+                      menuRows().at(e.key === "ArrowDown" ? 0 : -1)?.focus();
                     }
                   }}
                   placeholder={MODEL_MENU.filterPlaceholder}
                   aria-label={MODEL_MENU.filterLabel}
-                  className={`w-full rounded-lg border border-border bg-bg py-1.5 pr-7 pl-8 text-xs placeholder:text-fg-muted focus:border-border-strong ${FOCUS_RING}`}
+                  className={`niche w-full rounded-lg py-1.5 pr-7 pl-8 text-xs placeholder:text-fg-muted ${FOCUS_RING}`}
                 />
                 {filter && (
                   <button
@@ -388,12 +455,13 @@ export function ModelPicker() {
           )}
           {modelOptions.length === 0 && (
             <div className="px-2.5 py-2 text-xs text-fg-muted">
+              <Scene name="downloads" size="sm" className="mx-auto mb-1" />
               <p>{MODEL_MENU.emptyHint}</p>
               <DropdownMenu.Item
                 onSelect={() => window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))}
                 className="mt-2 flex cursor-default items-center gap-2 rounded-lg bg-accent/10 px-2.5 py-1.5 text-sm font-medium text-accent outline-none data-[highlighted]:bg-accent/15"
               >
-                <Sparkles size={14} aria-hidden />
+                <Download size={14} aria-hidden />
                 <span>{MODEL_MENU.browseModels}</span>
               </DropdownMenu.Item>
             </div>
@@ -616,7 +684,7 @@ export function ModelPicker() {
                             <DropdownMenu.Item
                               key={m.key}
                               onSelect={() => {
-                                void useConnect.getState().loadOn(device.id, m.key).catch(() => undefined);
+                                void loadOnComputer(device.id, m.key, hostName);
                               }}
                               className="flex cursor-default items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-bg-muted"
                             >

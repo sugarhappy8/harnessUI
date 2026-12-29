@@ -3,7 +3,7 @@
 // (PanelBoundary, around Studio, Voice, the chat, the workbench, a model's page in Get models,
 // the model sheet and each page of Settings), which keeps the sidebar and the rest working.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { RotateCcw, TriangleAlert } from "lucide-react";
+import { ChevronRight, RotateCcw, TriangleAlert } from "lucide-react";
 import clsx from "clsx";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { ErrorBoundary, type FallbackProps, type ResetCause } from "./ErrorBoundary";
@@ -11,15 +11,18 @@ import { crashSummary } from "../lib/crash";
 import { isTauri } from "../lib/ipc";
 import { APP_NAME } from "../lib/app";
 import { COPY_DETAILS, CRASH } from "../lib/words";
+import { IconTile } from "./light/IconTile";
+import { RoomLight } from "./light/RoomLight";
+import { Scene } from "./light/Scene";
 import { FOCUS_RING } from "./ui/styles";
 
 const SECONDARY =
-  "inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm hover:border-border-strong hover:bg-bg-muted " +
+  "inline-flex items-center gap-1.5 raised rounded-lg px-3 py-1.5 text-sm " +
   FOCUS_RING;
 const PRIMARY = "btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium " + FOCUS_RING;
 // Full-strength text: the Details around it are muted, and a muted button looks switched off.
 const COPY_BUTTON =
-  "mt-2 inline-flex w-fit items-center rounded-lg border border-border bg-surface px-2.5 py-1 text-sm text-fg hover:border-border-strong hover:bg-bg-muted " +
+  "mt-2 inline-flex w-fit items-center raised rounded-lg px-2.5 py-1 text-sm text-fg " +
   FOCUS_RING;
 
 /** Copy details under the Details: the text goes to the clipboard the way the error banner's does
@@ -55,13 +58,14 @@ function Details(props: { error: Error; place: string }) {
   const { name, message } = crashSummary(props.error);
   const text = message ? `${name}: ${message}` : name;
   return (
-    <details className="group text-xs text-fg-muted">
-      <summary className={clsx("w-fit cursor-pointer rounded select-none hover:text-fg", FOCUS_RING)}>
+    <details className="group/fold text-xs text-fg-muted">
+      <summary className={clsx("flex w-fit cursor-pointer list-none items-center gap-1 rounded select-none hover:text-fg [&::-webkit-details-marker]:hidden", FOCUS_RING)}>
+        <ChevronRight size={13} aria-hidden className="shrink-0 transition-transform group-open/fold:rotate-90" />
         {CRASH.details}
       </summary>
       <p
         data-crash-details
-        className="mt-2 rounded-lg border border-border bg-bg-subtle px-3 py-2 font-mono break-words whitespace-pre-wrap text-fg"
+        className="niche mt-2 rounded-lg px-3 py-2 font-mono break-words whitespace-pre-wrap text-fg"
       >
         {text}
       </p>
@@ -82,18 +86,17 @@ export function AppCrash(props: NoticeProps) {
   // Keyboard users land on the way out, not on the page that went away.
   useEffect(() => again.current?.focus(), []);
   return (
-    <div data-app-crash className="flex h-full min-h-0 w-full overflow-y-auto bg-bg text-fg">
+    <div data-app-crash className="stage flex h-full min-h-0 w-full overflow-y-auto text-fg">
+      <RoomLight room="home" />
       <div
         role="alert"
         aria-labelledby={titleId}
-        className="m-auto flex w-full max-w-md flex-col gap-4 rounded-2xl border border-border bg-surface p-6 shadow-pop max-sm:mx-4 max-sm:p-5"
+        className="m-auto flex w-full max-w-md flex-col gap-4 slab rounded-2xl p-6 max-sm:mx-4 max-sm:p-5"
       >
-        <div className="flex items-start gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-danger/12 text-danger" aria-hidden>
-            <TriangleAlert className="size-5" />
-          </span>
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Scene name="error" size="md" still />
           <div className="flex min-w-0 flex-col gap-1.5">
-            <h1 id={titleId} className="text-base font-semibold text-balance">
+            <h1 id={titleId} className="text-title text-balance">
               {CRASH.title}
             </h1>
             <p className="text-sm text-fg-muted">
@@ -101,7 +104,7 @@ export function AppCrash(props: NoticeProps) {
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap justify-center gap-2">
           <button ref={again} type="button" className={PRIMARY} onClick={props.reset}>
             <RotateCcw className="size-4" aria-hidden />
             {CRASH.tryAgain}
@@ -152,18 +155,18 @@ export function PanelCrash(props: NoticeProps & { where: CrashWhere; fill?: bool
         role="alert"
         aria-labelledby={titleId}
         data-panel-crash={props.where}
-        className="flex w-full max-w-md flex-col gap-3 rounded-xl border border-danger/40 bg-danger/10 px-4 py-3.5 text-sm"
+        className="flex w-full max-w-md flex-col gap-3 slab rounded-2xl p-4 text-sm"
       >
-        <div className="flex items-start gap-2.5">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden />
-          <div className="flex min-w-0 flex-col gap-0.5">
+        <div className="flex items-start gap-3">
+          <IconTile icon={TriangleAlert} size="sm" tone="danger" />
+          <div className="flex min-w-0 flex-col gap-0.5 pt-1.5">
             <p id={titleId} className="font-medium">
               {CRASH.panel(CRASH.where[props.where])}
             </p>
             <p className="text-fg-muted">{props.again ? CRASH.panelAgain : CRASH.panelNext}</p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pl-6.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pl-11">
           <button ref={again} type="button" className={SECONDARY} onClick={props.reset}>
             <RotateCcw className="size-4" aria-hidden />
             {CRASH.tryAgain}
@@ -179,7 +182,7 @@ export function PanelCrash(props: NoticeProps & { where: CrashWhere; fill?: bool
             </button>
           )}
         </div>
-        <div className="pl-6.5">
+        <div className="pl-11">
           <Details error={props.error} place={CRASH.where[props.where]} />
         </div>
       </div>

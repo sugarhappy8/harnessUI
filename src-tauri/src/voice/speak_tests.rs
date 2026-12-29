@@ -269,3 +269,37 @@ async fn the_engine_stopping_while_reading_aloud_says_to_try_again() {
     );
     assert_eq!(failed.details, "the engine's last lines");
 }
+
+/// A request read by a paired computer is cancelled as any other: what it waits for is dropped,
+/// which closes the connection and ends the job there.
+#[tokio::test]
+async fn cancelling_a_request_read_elsewhere_drops_its_work() {
+    let s = setup().await;
+    let reading = reading(&s);
+    let (held, dropped) = tokio::sync::oneshot::channel::<()>();
+    let far = {
+        let reading = reading.clone();
+        tokio::spawn(async move {
+            reading
+                .while_wanted("r1", async move {
+                    let _held = held;
+                    std::future::pending::<AppResult<Vec<u8>>>().await
+                })
+                .await
+        })
+    };
+    while reading.live().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    reading.cancel(Some("r9"));
+    tokio::task::yield_now().await;
+    assert!(!far.is_finished());
+    reading.cancel(Some("r1"));
+    let cancelled = soon(far).await.unwrap().unwrap_err();
+    assert_eq!(cancelled.code, "voice_cancelled");
+    assert!(soon(dropped).await.is_err(), "the work was dropped");
+    assert!(reading.live().is_empty());
+
+    let done = reading.while_wanted("r1", async { Ok(7) }).await;
+    assert_eq!(done.unwrap(), 7);
+}

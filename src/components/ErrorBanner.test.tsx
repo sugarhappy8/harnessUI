@@ -127,7 +127,7 @@ describe("ErrorBanner", () => {
       render(<ErrorBanner error={error} tone="notice" action={{ label: "Continue", onClick, delayMs: 700, secondary: true }} />);
       const button = screen.getByRole("button", { name: "Continue" });
       expect(button.classList.contains("btn-primary")).toBe(false);
-      expect(button.classList.contains("border")).toBe(true);
+      expect(button.classList.contains("raised")).toBe(true);
       expect(button.getAttribute("aria-disabled")).toBe("true");
       fireEvent.click(button);
       expect(onClick).not.toHaveBeenCalled();

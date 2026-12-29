@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Gauge, GitBranch, Pencil, RotateCcw, Scale, Check, Sparkles, X } from "lucide-react";
+import { AtSign, ChevronLeft, ChevronRight, FileText, Gauge, GitBranch, Palette, Pencil, RotateCcw, Scale, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
 import { CHAT_WORDS, COMPARE_ANSWERS, STUDIO_CHAT_LINK, THINKING_HEADER, TOOL_CARD, VOICE_POLISH } from "../lib/words";
@@ -19,6 +19,9 @@ import { BOX, ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/sty
 import { FOCUS_RING } from "./ui/styles";
 import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
 import { Tip } from "./ui/Tip";
+import { CopyMark, useCopied } from "./light/Copied";
+import { SoundBars } from "./light/Marks";
+import { Skeleton } from "./light/Skeleton";
 
 // How a message is drawn (0.3.0 Task C2), on the section's grey page with Studio's look. The
 // person's message is a bubble at the right, at most 80% of the column, with its pictures, files
@@ -74,16 +77,22 @@ function AttachedImage(props: { id: number; small?: boolean; studio?: OpenInStud
       alive = false;
     };
   }, [props.id]);
-  if (!src) return <div className={(props.small ? "size-16" : "size-24") + " rounded-xl bg-bg-muted"} aria-label="Image" />;
+  if (!src) {
+    return (
+      <div aria-label="Image">
+        <Skeleton rests className={props.small ? "size-16 rounded-xl" : "size-24 rounded-xl"} />
+      </div>
+    );
+  }
   if (props.small) {
-    return <img src={src} alt="Attached image" className="size-16 rounded-xl border border-border object-cover" />;
+    return <img src={src} alt="Attached image" className="enter-fade size-16 rounded-xl border border-border object-cover" />;
   }
   // Never wider than the message's own width, however narrow the chat is.
   const picture = (
     <img
       src={src}
       alt="Attached image"
-      className="max-h-48 max-w-[min(20rem,100%)] rounded-xl border border-border object-contain shadow-soft"
+      className="enter-fade max-h-48 max-w-[min(20rem,100%)] rounded-xl border border-border object-contain shadow-soft"
     />
   );
   const studio = props.studio;
@@ -100,7 +109,7 @@ function AttachedImage(props: { id: number; small?: boolean; studio?: OpenInStud
           onClick={() => studio.open(src)}
           className={`absolute right-1.5 bottom-1.5 grid size-7 place-items-center rounded-lg bg-black/55 text-white backdrop-blur-sm hover:bg-black/75 disabled:opacity-40 ${FOCUS_RING}`}
         >
-          <Sparkles size={14} aria-hidden />
+          <Palette size={14} aria-hidden />
         </button>
       </Tip>
     </div>
@@ -109,6 +118,8 @@ function AttachedImage(props: { id: number; small?: boolean; studio?: OpenInStud
 
 interface Props {
   message: MessageDto;
+  /** It came while its chat was open: it comes in. */
+  fresh?: boolean;
   isLastAssistant: boolean;
   busy: boolean;
   onRegenerate: (id: number) => void;
@@ -198,7 +209,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
   const documents = m.documents ?? [];
   const mentions = m.mentions ?? [];
   const [kept, setKept] = useState<number[]>([]);
-  const [copied, setCopied] = useState(false);
+  const [copiedNow, flashCopied] = useCopied();
+  const copied = copiedNow !== null;
   // [0.1.0 B11] *Open in Studio* on its way, and why the last one did not add the picture.
   const [opening, setOpening] = useState(false);
   const [notInStudio, setNotInStudio] = useState<{ why: string; nextStep: string } | null>(null);
@@ -249,10 +261,9 @@ export const MessageItem = memo(function MessageItem(props: Props) {
     try {
       if (isTauri()) await writeText(m.text);
       else await navigator.clipboard.writeText(m.text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
+      flashCopied("message");
     } catch {
-      setCopied(false);
+      flashCopied(null);
     }
   }
 
@@ -262,11 +273,11 @@ export const MessageItem = memo(function MessageItem(props: Props) {
       // buttons, each further from it than the one before. In the page they come after the
       // message in that order, which is the order the keyboard reaches them in. Where the column
       // is too narrow for both, they go under the message instead of squeezing it.
-      <div className="group enter flex flex-row-reverse flex-wrap items-end gap-1">
+      <div className={`group flex flex-row-reverse flex-wrap items-end gap-1${props.fresh ? " enter" : ""}`}>
         {editing ? (
           <form
             // A card, as Studio's: the message's attachments, its text in a field, then the buttons.
-            className="flex w-full max-w-[80%] min-w-0 flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-soft"
+            className="flex w-full max-w-[80%] min-w-0 flex-col gap-3 slab enter rounded-2xl p-4"
             onSubmit={(e) => {
               e.preventDefault();
               // [0.0.7 P6a review] A box opened before a reply started stays open: it sends once
@@ -417,7 +428,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               // Its direction from its own first letters: Arabic or Hebrew reads from the right.
               <div
                 dir="auto"
-                className="chat-text max-w-full rounded-2xl rounded-br-md border border-accent/25 bg-accent/10 px-4 py-2.5 shadow-soft whitespace-pre-wrap"
+                className="said chat-text max-w-full rounded-2xl rounded-br-[0.3rem] px-4 py-2.5 whitespace-pre-wrap"
               >
                 {m.text}
               </div>
@@ -479,11 +490,12 @@ export const MessageItem = memo(function MessageItem(props: Props) {
   const canRead = m.text !== "" && m.status !== "streaming";
 
   return (
-    <div className="group enter">
+    // No entrance: the words were here a moment ago, as they were written, or long before.
+    <div className="group">
       {m.reasoning && (
         // The model's thinking, kept with its reply: a quiet card that opens. The same look as
         // the thinking of a reply being written (ChatView.tsx).
-        <details className="group/thinking mb-2 rounded-xl border border-border bg-surface text-sm">
+        <details className="niche group/thinking mb-2 rounded-lg text-sm">
           <summary
             className={`flex cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 py-1.5 text-fg-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}
           >
@@ -521,7 +533,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
           )}
         </div>
       )}
-      <div className="mt-1 flex items-center gap-2 text-meta">
+      {/* What comes under a reply as it ends fades in: the words above it stay as they are. */}
+      <div className={`mt-1 flex items-center gap-2 text-meta${props.fresh ? " enter-fade" : ""}`}>
         <BranchSwitcher message={m} onSwitch={props.onSwitchBranch} busy={props.busy} />
         {m.status === "stopped" && <span>Stopped</span>}
         {m.tokensPerSecond !== null && m.status !== "streaming" && (
@@ -549,7 +562,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                 onClick={() => void copy()}
                 className={`${ACTION}${copied ? " text-success" : ""}`}
               >
-                {copied ? <Check size={14} aria-hidden className="text-success" /> : <Copy size={14} aria-hidden />}
+                <CopyMark copied={copied} />
               </button>
             )}
             {canRead && <ReadAloudButton messageId={m.id} text={m.text} className={ACTION} />}
@@ -577,6 +590,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               </button>
             )}
             {canRead && <SaveAsClipButton text={m.text} className={ACTION} onResult={setClipNote} />}
+            {/* Last in its row, so nothing beside it moves. */}
+            {readAloud === "playing" && <SoundBars className="ml-1.5" />}
           </div>
         )}
       </div>

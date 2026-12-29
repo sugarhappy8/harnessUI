@@ -30,6 +30,28 @@ describe("cleanMessage", () => {
     }
   });
 
+  // The same cases are in src-tauri/src/logging.rs.
+  it("leaves out a path with spaces whole", () => {
+    for (const path of [
+      "C:\\Users\\John Smith\\Documents\\Tax 2025\\notes.txt",
+      "C:\\\\Users\\\\John Smith\\\\Documents\\\\Tax 2025\\\\notes.txt",
+      "C:\\Users\\John Smith\\Tax return 2025.pdf",
+      "\\\\server\\John Smith\\Tax 2025\\notes.txt",
+      "/Users/john/Library/Application Support/Tax 2025/notes.txt",
+      "/Volumes/John Smith/Tax 2025/my notes.txt",
+      "~/John Smith/Tax 2025/notes.txt",
+      "/home/john:smith/Tax 2025/notes.txt",
+    ]) {
+      expect(cleanMessage(`could not open ${path} now`), path).toBe("could not open … now");
+      expect(cleanMessage(`could not open ${path}: No such file, or/and folder`), path).toBe(
+        "could not open … No such file, or/and folder",
+      );
+    }
+    for (const text of ["read / write / delete", "half/half and 3 / 4", "a\\b and c\\d"]) {
+      expect(cleanMessage(text)).toBe(text);
+    }
+  });
+
   it("leaves out addresses and anything shaped like a key", () => {
     const out = cleanMessage(
       "GET https://huggingface.co/api/models?token=abc failed; key sk-or-v1-0123456789abcdef, hf_AbCdEfGhIjKlMnOp, ghp_0123456789abcdefghij, a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6",

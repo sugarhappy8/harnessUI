@@ -86,7 +86,7 @@ pub fn export_chapters_to_folder(
             return Err(AppError::new(
                 "io_error",
                 "A chapter's audio file is missing.",
-                "Rebuild that chapter before exporting.",
+                "Choose Resume to read that chapter aloud again, then export.",
                 "chapter wav missing",
             ));
         }

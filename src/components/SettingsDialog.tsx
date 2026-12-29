@@ -1,36 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog, Tabs } from "radix-ui";
-import {
-  Activity,
-  AppWindow,
-  BookOpen,
-  CalendarClock,
-  Cpu,
-  Download,
-  Eye,
-  FileSearch,
-  GitBranch,
-  Globe,
-  HardDrive,
-  Image,
-  Keyboard,
-  MessageSquareText,
-  Mic,
-  Monitor,
-  MousePointerClick,
-  Network,
-  Plug,
-  RefreshCw,
-  ScrollText,
-  Search,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  Wrench,
-  X,
-} from "lucide-react";
+import { RefreshCw, Search, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { applyTheme, loadTheme, type ThemeChoice } from "../lib/theme";
+import { loadTheme, type ThemeChoice } from "../lib/theme";
+import { switchTheme } from "../lib/themeSwitch";
 import { applyTextSize, loadTextSize, TEXT_SIZES, type TextSize } from "../lib/textSize";
 import * as ipc from "../lib/ipc";
 import type { AppInfo } from "../lib/ipc";
@@ -80,12 +53,18 @@ import {
   SETTINGS_SECTIONS,
   type SettingsSection,
 } from "./settings/sections";
-import { SECONDARY_BUTTON } from "./studio/styles";
+import { DIALOG_CLOSE, SECONDARY_BUTTON } from "./studio/styles";
+import { MovingLight } from "./light/MovingLight";
 import { ChipGroup } from "./ui/ChipGroup";
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
 import { FOCUS_RING } from "./ui/styles";
+import { DoneMark, useJustHappened } from "./light/Marks";
+import { Progress } from "./light/Progress";
+import { SECTION_ICONS } from "./settings/icons";
+import { StatusPill } from "./settings/parts";
 import { SettingsCard, SettingsPage } from "./settings/SettingsPage";
+import { LINE_BUTTON } from "./settings/styles";
 import type { DiagnosticsReport, ErrorInfo } from "../lib/types";
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
@@ -94,36 +73,8 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
-const SECTION_ICONS: Record<SettingsSection, typeof SlidersHorizontal> = {
-  general: SlidersHorizontal,
-  prompts: MessageSquareText,
-  schedules: CalendarClock,
-  quickAsk: Keyboard,
-  handsFree: Eye,
-  runtime: Cpu,
-  endpoints: Plug,
-  myComputers: Monitor,
-  huggingface: Download,
-  studio: Image,
-  voice: Mic,
-  disk: HardDrive,
-  permissions: ShieldCheck,
-  browser: Globe,
-  computer: MousePointerClick,
-  git: GitBranch,
-  search: Search,
-  library: BookOpen,
-  mcp: Wrench,
-  skills: Sparkles,
-  reverse: FileSearch,
-  otherApps: AppWindow,
-  audit: ScrollText,
-  network: Network,
-  diagnostics: Activity,
-};
-
 const tabClass =
-  "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-fg-muted transition-colors data-[state=active]:bg-bg-muted data-[state=active]:font-medium data-[state=active]:text-fg hover:bg-bg-muted/70 hover:text-fg";
+  "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-fg-muted transition-colors data-[state=active]:font-medium data-[state=active]:text-fg hover:bg-bg-muted/70 hover:text-fg";
 
 /** The section list's ref: when the list appears (the dialog opens, or opens on another
  * section), it scrolls so the chosen section's row is in view, centred. In a short window the
@@ -162,11 +113,12 @@ function General() {
               label="Theme"
               labelledBy={themeId}
               size="md"
+              look="tabs"
               value={theme}
               options={THEMES}
               onChange={(next) => {
                 setTheme(next);
-                applyTheme(next);
+                switchTheme(next);
               }}
             />
           </div>
@@ -178,6 +130,7 @@ function General() {
               label={TEXT_SIZE.label}
               labelledBy={textSizeId}
               size="md"
+              look="tabs"
               value={String(textSize)}
               options={TEXT_SIZES.map((pct) => ({ value: String(pct), label: TEXT_SIZE.choice(pct) }))}
               onChange={(v) => {
@@ -194,13 +147,13 @@ function General() {
         <SettingsCard title="Chat and agent limits" description="Defaults for replies, tool limits, and notifications.">
           <div className="space-y-4">
             <StepsPerTurn />
-            <div className="border-t border-border/60 pt-4">
+            <div className="groove pt-4">
               <SameCallLimit />
             </div>
-            <div className="border-t border-border/60 pt-4">
+            <div className="groove pt-4">
               <Notifications />
             </div>
-            <div className="border-t border-border/60 pt-4">
+            <div className="groove pt-4">
               <DefaultSystemPrompt />
             </div>
           </div>
@@ -226,9 +179,9 @@ function General() {
           </p>
         </section>
         {ipc.isTauri() && (
-          <div className="space-y-4 border-t border-border/60 pt-4">
+          <div className="space-y-4 groove pt-4">
             <Updates />
-            <div className="border-t border-border/60 pt-4">
+            <div className="groove pt-4">
               <ModelCatalog />
             </div>
           </div>
@@ -271,6 +224,7 @@ function YourChatsAndData() {
             {EXPORT_WORDS.exportingAll(progress.done, progress.total)}
           </p>
         )}
+        {running && progress && <Progress value={progress.total > 0 ? progress.done / progress.total : null} />}
         {!running && report && (
           <div role="status" className="space-y-1 text-xs text-fg-muted break-words">
             <p>
@@ -333,6 +287,7 @@ export function StepsPerTurn() {
         Steps per turn
       </p>
       <ChipGroup
+        look="tabs"
         label="Steps per turn"
         labelledBy={stepsId}
         size="md"
@@ -393,12 +348,12 @@ function DefaultSystemPrompt() {
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={5}
-        className="w-full rounded-md border border-border bg-bg-subtle p-2 font-mono text-xs"
+        className="w-full niche rounded-lg px-2.5 py-2 font-mono text-xs"
       />
       <button
         type="button"
         onClick={() => void save()}
-        className="mt-1 rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted"
+        className="mt-1 raised rounded-lg px-3 py-1.5 text-sm"
       >
         {saved ? "Saved" : "Save"}
       </button>
@@ -455,7 +410,7 @@ function ModelCatalog() {
           disabled={busy || !info || info.disabledReason !== null}
           aria-describedby={info?.disabledReason ? "catalog-refresh-reason" : undefined}
           onClick={() => void refresh()}
-          className="flex items-center gap-1 rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-40"
+          className="raised rounded-lg flex items-center gap-1 px-3 py-1.5 disabled:opacity-60"
         >
           <RefreshCw size={12} aria-hidden className={busy ? "animate-spin" : ""} /> Refresh catalog
         </button>
@@ -540,7 +495,7 @@ export function Updates() {
         <h3 className="mb-1 text-sm font-medium">Updates</h3>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-fg-muted">Couldn&apos;t check for updates.</span>
-          <button type="button" onClick={readAgain} className="rounded-md border border-border px-3 py-1">
+          <button type="button" onClick={readAgain} className="raised rounded-lg px-3 py-1.5">
             Try again
           </button>
         </div>
@@ -613,7 +568,7 @@ export function Updates() {
               type="button"
               disabled={working || installing}
               onClick={() => void checkNow()}
-              className="rounded-md border border-border px-3 py-1 disabled:opacity-40"
+              className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
             >
               Check now
             </button>
@@ -623,19 +578,20 @@ export function Updates() {
                 type="button"
                 disabled={installing || busy}
                 onClick={() => void install()}
-                className="rounded-md bg-accent px-3 py-1 text-accent-fg disabled:opacity-40"
+                className="rounded-lg btn-primary px-3 py-1.5 font-medium"
               >
                 {installing ? "Updating…" : "Restart and update"}
               </button>
             )}
           </div>
+          {(installing || status.downloading !== null) && <Progress value={null} />}
           {status.ready && replying && <p className="text-xs text-fg-muted">Updating stops the current reply.</p>}
           {notes && (
             <div
               role="region"
               aria-label="Release notes"
               tabIndex={0}
-              className="max-h-40 overflow-y-auto text-xs break-words whitespace-pre-wrap text-fg-muted"
+              className="niche max-h-40 overflow-y-auto rounded-lg p-2.5 text-xs break-words whitespace-pre-wrap text-fg-muted"
             >
               {notes}
             </div>
@@ -657,6 +613,8 @@ function HuggingFace() {
   const [saved, setSaved] = useState<boolean | null>(null);
   const [token, setToken] = useState("");
   const [account, setAccount] = useState<string | null>(null);
+  // Only a token saved here and now is drawn: `account` comes from saving one.
+  const savedNow = useJustHappened(account !== null);
   const [mirror, setMirror] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -690,9 +648,14 @@ function HuggingFace() {
   }
 
   async function clearToken() {
-    await ipc.hubClearToken();
-    setSaved(false);
-    setAccount(null);
+    setError(null);
+    try {
+      await ipc.hubClearToken();
+      setSaved(false);
+      setAccount(null);
+    } catch (err) {
+      setError(toErrorInfo(err));
+    }
   }
 
   async function saveMirror() {
@@ -712,10 +675,11 @@ function HuggingFace() {
       >
         {saved ? (
           <div className="flex flex-wrap items-center gap-3">
-            <span className="rounded-full bg-success/15 px-2.5 py-0.5 text-xs font-medium text-success">
+            <StatusPill tone="success">
+              <DoneMark size={12} draw={savedNow} />
               {account ? `Saved (signed in as ${account})` : "A token is saved."}
-            </span>
-            <button type="button" className="text-xs text-fg-muted underline hover:text-fg" onClick={() => void clearToken()}>
+            </StatusPill>
+            <button type="button" className={LINE_BUTTON} onClick={() => void clearToken()}>
               Remove
             </button>
           </div>
@@ -737,12 +701,12 @@ function HuggingFace() {
               value={token}
               placeholder="hf_…"
               onChange={(e) => setToken(e.target.value)}
-              className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2.5 py-1.5"
+              className="min-w-0 flex-1 niche rounded-lg px-2.5 py-1.5"
             />
             <button
               type="submit"
               disabled={busy || !token.trim()}
-              className="btn-primary rounded-md px-3.5 py-1.5 text-sm font-medium disabled:opacity-40"
+              className="btn-primary rounded-lg px-3 py-1.5 text-sm font-medium"
             >
               {busy ? "Checking…" : "Save"}
             </button>
@@ -762,12 +726,12 @@ function HuggingFace() {
             value={mirror}
             placeholder="https://huggingface.co (default)"
             onChange={(e) => setMirror(e.target.value)}
-            className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
+            className="min-w-0 flex-1 niche rounded-lg px-2.5 py-1.5 font-mono text-xs"
           />
           <button
             type="button"
             onClick={() => void saveMirror()}
-            className="rounded-md border border-border px-3.5 py-1.5 hover:bg-bg-muted"
+            className="raised rounded-lg px-3 py-1.5"
           >
             Save
           </button>
@@ -829,14 +793,14 @@ export function Diagnostics() {
             type="button"
             onClick={() => void run()}
             disabled={busy}
-            className="btn-primary rounded-md px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+            className="btn-primary rounded-lg px-3 py-1.5 text-sm font-medium"
           >
             {busy ? "Running… (this can take a few minutes)" : "Run backend check"}
           </button>
           <button
             type="button"
             onClick={() => void ipc.openLogsFolder().catch((err) => setError(toErrorInfo(err)))}
-            className="rounded-md border border-border px-3.5 py-1.5 text-sm hover:bg-bg-muted"
+            className="raised rounded-lg px-3 py-1.5 text-sm"
           >
             Open logs folder
           </button>
@@ -857,11 +821,11 @@ export function Diagnostics() {
         <>
           {/* The report names the loaded model's path: hidden and direction-changing characters
               show as codes, its lines stay. Copy report copies it as it was written. */}
-          <pre className="max-h-72 overflow-auto rounded-md bg-bg-muted p-3 text-xs whitespace-pre-wrap">
+          <pre className="niche enter-fade max-h-72 overflow-auto rounded-lg p-3 text-xs whitespace-pre-wrap">
             {visibleLines(report)}
           </pre>
-          <div className="flex gap-3 text-xs">
-            <button type="button" className="underline" onClick={() => void writeText(report)}>
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <button type="button" className={LINE_BUTTON} onClick={() => void writeText(report)}>
               Copy report
             </button>
             {savedTo && (
@@ -893,7 +857,25 @@ function SettingsBody(props: {
   onQuery: (q: string) => void;
 }) {
   const [section, setSection] = useState<SettingsSection>(props.initial);
+  const { onQuery } = props;
+  // A page's link to another page (Voice's and Studio's "see all" on the disk). The app opens
+  // Settings on that page, which changes nothing when Settings was last opened on it: the page
+  // is shown here then, with the whole list, as when it opens.
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const asked: unknown = (event as CustomEvent<unknown>).detail;
+      setSection(typeof asked === "string" && isSettingsSection(asked) ? asked : "general");
+      onQuery("");
+    };
+    window.addEventListener("app:open-settings", onOpen);
+    return () => window.removeEventListener("app:open-settings", onOpen);
+  }, [onQuery]);
   const tablistId = useId();
+  const sections = useRef<HTMLDivElement | null>(null);
+  const sectionList = useCallback((list: HTMLDivElement | null) => {
+    sections.current = list;
+    showChosenSection(list);
+  }, []);
   const matches = useMemo(() => matchSections(props.query), [props.query]);
   const matchSet = useMemo(() => new Set<SettingsSection>(matches), [matches]);
   const trimmed = props.query.trim();
@@ -936,7 +918,7 @@ function SettingsBody(props: {
       orientation="vertical"
       className="flex min-h-0 flex-1 max-[800px]:flex-col"
     >
-      <div className="flex min-h-0 w-56 shrink-0 flex-col border-r border-border max-[800px]:w-auto max-[800px]:flex-row max-[800px]:flex-wrap max-[800px]:items-center max-[800px]:gap-2 max-[800px]:border-r-0 max-[800px]:border-b max-[800px]:px-3 max-[800px]:py-2">
+      <div className="side-wall flex min-h-0 w-56 shrink-0 flex-col rounded-bl-2xl max-[800px]:rounded-none max-[800px]:w-auto max-[800px]:flex-row max-[800px]:flex-wrap max-[800px]:items-center max-[800px]:gap-2 max-[800px]:px-3 max-[800px]:py-2">
         <div className="p-3 pb-2 max-[800px]:min-w-0 max-[800px]:flex-1 max-[800px]:p-0">
           <div className="relative flex items-center">
             <Search size={13} className="pointer-events-none absolute left-2 text-fg-muted" aria-hidden />
@@ -954,7 +936,7 @@ function SettingsBody(props: {
                   setSection(matches[0]!);
                 }
               }}
-              className={`no-native-clear w-full rounded-lg border border-border bg-bg py-1.5 pr-6 pl-7 text-xs placeholder:text-fg-muted ${FOCUS_RING}`}
+              className={`no-native-clear w-full niche rounded-lg py-1.5 pr-6 pl-7 text-xs placeholder:text-fg-muted ${FOCUS_RING}`}
             />
             {props.query !== "" && (
               <button
@@ -991,10 +973,11 @@ function SettingsBody(props: {
         ) : null}
         <Tabs.List
           id={tablistId}
-          ref={showChosenSection}
-          className="flex min-h-0 w-56 flex-1 flex-col gap-0.5 overflow-y-auto scroll-py-3 p-3 pt-1 max-[800px]:hidden"
+          ref={sectionList}
+          className="relative isolate flex min-h-0 w-56 flex-1 flex-col gap-0.5 overflow-y-auto fade-foot scroll-py-6 p-3 pt-1 pb-6 max-[800px]:hidden"
           aria-label="Settings sections"
         >
+          <MovingLight within={sections} watch={`${section} ${props.query}`} className="lit-row" />
           {grouped.map((g, gi) => (
             <div key={g.id} className="contents">
               <p
@@ -1009,7 +992,7 @@ function SettingsBody(props: {
                 const dot = s.value === "myComputers" ? connectDot : null;
                 return (
                   <Tabs.Trigger key={s.value} value={s.value} className={tabClass}>
-                    <Icon size={15} className="shrink-0 opacity-80" aria-hidden />
+                    <Icon size={15} className="icon-glass shrink-0 opacity-80" aria-hidden />
                     <span className="min-w-0 flex-1 truncate">{s.label}</span>
                     {dot && (
                       <span
@@ -1025,7 +1008,7 @@ function SettingsBody(props: {
           ))}
         </Tabs.List>
       </div>
-      <div className="min-w-0 flex-1 overflow-y-auto p-6">
+      <div className="min-w-0 flex-1 overflow-y-auto fade-foot px-7 py-6">
         <Tabs.Content value="general" className="tab-enter"><Page section="general"><General /></Page></Tabs.Content>
         <Tabs.Content value="prompts" className="tab-enter"><Page section="prompts"><SavedPrompts /></Page></Tabs.Content>
         <Tabs.Content value="schedules" className="tab-enter"><Page section="schedules"><ScheduleSettings /></Page></Tabs.Content>
@@ -1084,29 +1067,32 @@ export function SettingsDialog(props: {
     queryRef.current = value;
     setQueryState({ key: initial, value });
   };
+  // However it was closed (its button, Escape, or a page's link that leaves Settings), it opens
+  // again with the whole list.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) setQueryState({ key: initial, value: "" });
+  }
 
   // A page that opens Studio (Settings → Studio's Get models) leaves Settings: Studio is
-  // shown under it.
+  // shown under it. So does one that opens Voice, Models or a chat.
   useEffect(() => {
     if (!open) return;
     const close = () => onOpenChange(false);
     window.addEventListener("app:open-studio", close);
+    window.addEventListener("app:open-voice", close);
     window.addEventListener("app:open-models", close);
     window.addEventListener("app:open-chat", close);
     return () => {
       window.removeEventListener("app:open-studio", close);
+      window.removeEventListener("app:open-voice", close);
       window.removeEventListener("app:open-models", close);
       window.removeEventListener("app:open-chat", close);
     };
   }, [open, onOpenChange]);
   return (
-    <Dialog.Root
-      open={props.open}
-      onOpenChange={(next) => {
-        if (!next) setQuery("");
-        props.onOpenChange(next);
-      }}
-    >
+    <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content
@@ -1123,11 +1109,11 @@ export function SettingsDialog(props: {
               setQuery("");
             }
           }}
-          className="fixed top-1/2 left-1/2 flex h-[41rem] max-h-[calc(100vh-9rem)] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] max-[800px]:h-[calc(100vh-1.5rem)] max-[800px]:max-h-[calc(100vh-1.5rem)] [@media(max-height:559px)]:h-[calc(100vh-1.5rem)] [@media(max-height:559px)]:max-h-[calc(100vh-1.5rem)] w-[56rem] max-w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
+          className="fixed top-1/2 left-1/2 flex h-[48rem] max-h-[86vh] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] max-[800px]:h-[calc(100vh-1.5rem)] max-[800px]:max-h-[calc(100vh-1.5rem)] [@media(max-height:559px)]:h-[calc(100vh-1.5rem)] [@media(max-height:559px)]:max-h-[calc(100vh-1.5rem)] w-[56rem] max-w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
         >
-          <div className="flex items-center justify-between border-b border-border px-5 py-3">
-            <Dialog.Title className="text-base font-semibold">Settings</Dialog.Title>
-            <Dialog.Close className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg" aria-label="Close settings">
+          <div className="dialog-bar flex items-center justify-between rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="text-title">Settings</Dialog.Title>
+            <Dialog.Close className={DIALOG_CLOSE} aria-label="Close settings">
               <X size={16} aria-hidden />
             </Dialog.Close>
           </div>

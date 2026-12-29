@@ -82,6 +82,11 @@ impl LoadTracker {
         seq
     }
 
+    /// The number of the newest load that was started, 0 before the first.
+    pub fn newest(&self) -> u64 {
+        self.state.lock().map(|s| s.newest).unwrap_or_default()
+    }
+
     /// Whether no newer load has started since load `seq`.
     pub fn is_current(&self, seq: u64) -> bool {
         self.state.lock().is_ok_and(|s| s.newest == seq)

@@ -81,12 +81,13 @@ import { toErrorInfo } from "./app";
 import { followDownloads, useDownloads } from "./downloads";
 import { createLocal, type StudioLocalState } from "./studioLocal";
 import { createResults, type StudioResultsState } from "./studioResults";
-import { createRun, targetOf, type StudioRunState } from "./studioRun";
+import { createRun, isUpscaleRun, targetOf, type StudioRunState } from "./studioRun";
 
 // Studio's estimate and Create live in ./studioRun; they are used from here.
 export {
   currentEstimate,
   ESTIMATE_DELAY_MS,
+  isUpscaleRun,
   PROMPT_BOUNDS,
   promptProblems,
   requestFromRun,
@@ -627,6 +628,13 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
     });
   };
 
+  /** The installed upscalers read again; a failure leaves them as they were, and a trace. */
+  const rereadUpscalers = () => {
+    get()
+      .loadUpscalers()
+      .catch((e: unknown) => console.warn("Studio: the upscalers could not be read", e));
+  };
+
   /** Reads today's spending again (a cloud run was accepted, or ended): the top bar and the
    *  daily limit follow it. A failure leaves the figure as it was, and a trace. */
   const rereadUsage = () => {
@@ -785,6 +793,12 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
       }
     },
     again: async (run) => {
+      // A Make bigger run: the same picture, as many times bigger, with the same upscaler.
+      if (isUpscaleRun(run)) {
+        const { sourceOutput, scale, upscaler } = run.params;
+        await get().upscale(String(sourceOutput), scale === 4 ? 4 : 2, typeof upscaler === "string" ? upscaler : null);
+        return;
+      }
       await get().start(run.kind, false, run);
     },
 
@@ -844,6 +858,7 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
           if (get().filter === filter) set({ runs: page.runs, next: page.next });
           for (const run of live) get().applyProgress(run);
           fillDrafts();
+          rereadUpscalers();
         } finally {
           loading = null;
         }
@@ -861,6 +876,7 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
       set({ endpoints: newestLists(models.endpoints, since), local, loras: local.loras, prefs, usage });
       forgetFits();
       fillDrafts();
+      rereadUpscalers();
     },
     refreshModels: async (providerId) => {
       const since = ++listsTick;
@@ -1244,7 +1260,13 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
       if (!row || !canPick(s.local, genModelId)) return;
       const tab = row.kind;
       const its = new Set(useDownloads.getState().groups.filter((g) => g.genModelId === genModelId).map((g) => g.id));
-      set((st) => ({ tab, sheetOpen: false, doneDownloads: st.doneDownloads.filter((id) => !its.has(id)) }));
+      // Remix has no such composer: opened from there, Get models does not go back to it.
+      set((st) => ({
+        tab,
+        sheetOpen: false,
+        remixView: false,
+        doneDownloads: st.doneDownloads.filter((id) => !its.has(id)),
+      }));
       get().chooseModel(tab, "thisComputer", row.model.id);
       // Get models closes with its detail panel: back at the results, with the composer.
       get().showLocalModels(false);
@@ -1498,7 +1520,8 @@ export function followStudio(): () => void {
 /** Follows the app's downloads for Studio (Task U7): each `download-progress` event keeps the
  *  download groups up, which a model's card, the detail panel and the top bar's indicator read,
  *  and a picture or video model's, or a LoRA's, download that is done joins `doneDownloads` and
- *  reads the local models (`refreshLocal`) or the LoRAs (`loadLoras`) again. StudioView starts
+ *  reads the local models (`refreshLocal`) or the LoRAs (`loadLoras`) again; the upscalers are
+ *  read again after any download that is done. StudioView starts
  *  it as Studio first opens and keeps it while the app runs (App keeps Studio mounted), whatever
  *  Studio shows: 0.1.2 read the local models again only while Get models was open, so a
  *  model finished after Back was not listed (critique §2.7 and §6). Before Studio has read
@@ -1506,14 +1529,18 @@ export function followStudio(): () => void {
  *  following; outside the app it follows nothing. */
 export function followStudioDownloads(): () => void {
   return followDownloads((group) => {
-    if (group.status !== "done" || !(group.genModelId || group.loraId)) return;
+    if (group.status !== "done") return;
     const s = useStudio.getState();
+    // An upscaler's group carries neither id below, so the upscalers are read again after any.
+    if (s.loaded) {
+      s.loadUpscalers().catch((e: unknown) => console.warn("Studio: the upscalers could not be read again", e));
+    }
+    if (!(group.genModelId || group.loraId)) return;
     if (!s.doneDownloads.includes(group.id)) useStudio.setState({ doneDownloads: [group.id, ...s.doneDownloads] });
     if (group.genModelId && s.loaded) {
       s.refreshLocal().catch((e: unknown) => console.warn("Studio: the local models could not be read again", e));
     }
     if (group.loraId) s.loadLoras().catch((e: unknown) => console.warn("Studio: the LoRAs could not be read again", e));
-    if (s.loaded) s.loadUpscalers().catch(() => {});
   });
 }
 
@@ -1575,8 +1602,16 @@ export function pictureRoles(model: MediaModel | null): { role: RefRole; max: nu
   return model?.params.flatMap((p) => (p.kind.type === "images" ? [{ role: p.kind.role, max: p.kind.max }] : [])) ?? [];
 }
 
+/** The roles that take a video or a sound file, never a picture. */
+const CLIP_ROLES: ReadonlySet<RefRole> = new Set<RefRole>(["refVideo", "refAudio", "controlVideo", "drivingAudio"]);
+
+/** `pictureRoles`, those a picture can have. */
+export function stillRoles(model: MediaModel | null): { role: RefRole; max: number }[] {
+  return pictureRoles(model).filter((r) => !CLIP_ROLES.has(r.role));
+}
+
 /** Where a picture goes among `refs`: as `role`, or without one as the first of the model's
- *  roles with room; else why it cannot be added (the most the model takes of that role, or of
+ *  roles for a picture with room; else why it cannot be added (the most the model takes of that role, or of
  *  all of them together). A picture recorded without a role counts as a reference. */
 export function placeRef(
   model: MediaModel | null,
@@ -1589,9 +1624,10 @@ export function placeRef(
     const max = roles.find((r) => r.role === role)?.max ?? 0;
     return count(role) < max ? { role } : { refused: STUDIO_REFS.takes(max, role) };
   }
-  const open = roles.find((r) => count(r.role) < r.max);
+  const still = stillRoles(model);
+  const open = still.find((r) => count(r.role) < r.max);
   if (open) return { role: open.role };
-  return { refused: STUDIO_REFS.takes(roles.reduce((n, r) => n + r.max, 0), null) };
+  return { refused: STUDIO_REFS.takes(still.reduce((n, r) => n + r.max, 0), null) };
 }
 
 /** Where a local fit is kept in `localFits`: the model, the size and the clip's length. */

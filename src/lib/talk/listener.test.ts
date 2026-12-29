@@ -412,4 +412,48 @@ describe("makeListener", () => {
     expect(chunks.length).toBe(afterEnd);
     listener.close();
   });
+
+  /** `chunks` one after the other. */
+  const whole = (chunks: Int16Array[]) => chunks.flatMap((c) => Array.from(c));
+
+  it.each([
+    ["Talk's", {}],
+    ["Hands Free's", { startMs: 200, minSpeechMs: 220 }],
+  ])("streams the utterance from its very beginning, with %s start", async (_name, vad) => {
+    const audio = fakeMicrophone({ rate: RATE });
+    const events: VadEvent[] = [];
+    const chunks: Int16Array[] = [];
+    const listener = await createListener((e) => events.push(e), { vad, onSpeechChunk: (pcm) => chunks.push(pcm) });
+    play(audio, SPOKEN());
+    const end = events.find((e) => e.type === "end");
+    const heard = end?.type === "end" ? Array.from(end.audio) : [];
+    expect(heard.length).toBeGreaterThan(PCM_RATE);
+    // The pre-roll and the speech before the `start` too; then the pause that ended it.
+    const streamed = whole(chunks);
+    expect(streamed.length).toBeGreaterThanOrEqual(heard.length);
+    expect(streamed.slice(0, heard.length)).toEqual(heard);
+    listener.close();
+  });
+
+  it("streams an utterance the limit cuts to its last sample and no further, and one held in a single block whole", async () => {
+    const audio = fakeMicrophone({ rate: PCM_RATE });
+    const events: VadEvent[] = [];
+    const chunks: Int16Array[] = [];
+    const listener = await createListener((e) => events.push(e), { vad: { limitMs: 1000 }, onSpeechChunk: (pcm) => chunks.push(pcm) });
+    play(audio, join(quiet(0.5, PCM_RATE), tone(0.8, PCM_RATE)));
+    const limit = events.find((e) => e.type === "limit");
+    const cut = limit?.type === "limit" ? Array.from(limit.audio) : [];
+    expect(cut).toHaveLength(PCM_RATE);
+    expect(whole(chunks).slice(0, cut.length)).toEqual(cut);
+    listener.close();
+
+    const at = chunks.length;
+    const again: VadEvent[] = [];
+    const second = fakeMicrophone({ rate: PCM_RATE });
+    const other = await createListener((e) => again.push(e), { onSpeechChunk: (pcm) => chunks.push(pcm) });
+    second.feed(join(quiet(0.5, PCM_RATE), tone(1, PCM_RATE), quiet(1.2, PCM_RATE)));
+    const end = again.find((e) => e.type === "end");
+    expect(whole(chunks.slice(at))).toEqual(end?.type === "end" ? Array.from(end.audio) : null);
+    other.close();
+  });
 });

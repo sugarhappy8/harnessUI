@@ -395,6 +395,28 @@ describe("TalkPanel", () => {
     expect(screen.queryByRole("button", { name: `${TALK.download}: ${VOICE.line}` })).toBeNull();
   });
 
+  it.each([
+    ["paused", null, DICTATE.resume],
+    ["error", { code: "network", message: "The connection dropped.", nextStep: "Check it.", details: "" }, DICTATE.tryAgain],
+  ] as const)("offers to go on with a voice model's download that is %s", (status, error, word) => {
+    show("needs", TALK.needs, [VOICE]);
+    act(() => {
+      useVoice.setState({
+        models: {
+          installed: [],
+          suggested: [{ catalogId: "kokoro-82m", installedId: null, downloadGroup: "g-voice", sizeBytes: 330_000_000 }],
+        } as never,
+      });
+      useDownloads.setState({
+        groups: [{ id: "g-voice", status, error, bytesDone: 1, bytesTotal: 330_000_000, bytesPerSecond: 0 } as unknown as DownloadGroup],
+      });
+    });
+    render(<TalkPanel />);
+    fireEvent.click(screen.getByRole("button", { name: `${word}: ${VOICE.line}` }));
+    expect(getNeed).toHaveBeenCalledWith("voice");
+    expect(screen.queryByText(/The connection dropped/) !== null).toBe(error !== null);
+  });
+
   it("offers Voice when no voice model can be suggested", () => {
     show("needs", TALK.needs, [{ need: "voice", sizeBytes: null, catalogId: null, line: TALK.noVoiceOffer }]);
     render(<TalkPanel />);

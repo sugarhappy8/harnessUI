@@ -81,7 +81,54 @@ describe("the theme's colours (0.3.0 P1)", () => {
     }
   });
 
+  it("sets every coloured word at 4.5:1 or more on the shaded walls too: the sidebar, a cut, a chosen row", () => {
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      for (const ground of ["side", "side-near", "wall", "bg-muted", "row-lit", "niche", "pop"]) {
+        for (const name of ["fg-muted", "accent", "warning", "danger", "success"]) {
+          const words = rgb(token(decls, name));
+          const on = rgb(token(decls, ground));
+          expect(ratio(words, on), `${theme} --${name} on --${ground}`).toBeGreaterThanOrEqual(4.5);
+          expect(ratio(words, over(words, 0.1, on)), `${theme} --${name} on its 10 % ground on --${ground}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
+  it("draws a pill on a slab so that it is seen, and its words at 4.5:1 or more, also under the pointer", () => {
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      const slab = rgb(token(decls, "surface"));
+      const chip = rgb(token(decls, "chip"));
+      expect(ratio(chip, slab), `${theme} --chip on --surface`).toBeGreaterThanOrEqual(1.2);
+      for (const ground of ["chip", "chip-hover"]) {
+        for (const name of ["fg", "fg-muted"]) {
+          expect(ratio(rgb(token(decls, name)), rgb(token(decls, ground))), `${theme} --${name} on --${ground}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
+  it("sets the primary button's words at 4.5:1 or more from its bright end to its dark one", () => {
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      for (const end of ["action-hi", "action-lo"]) {
+        expect(ratio(rgb(token(decls, "action-fg")), rgb(token(decls, end))), `${theme} --${end}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("draws a clip's sound and an unlit part at 3:1 or more on the wall", () => {
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      for (const ground of ["bg", "wall", "surface", "pop"]) {
+        for (const name of ["wave", "lit-ink"]) {
+          expect(ratio(rgb(token(decls, name)), rgb(token(decls, ground))), `${theme} --${name} on --${ground}`).toBeGreaterThanOrEqual(3);
+        }
+      }
+    }
+  });
+
   it("keeps the dark theme the same whether the system or the person picked it", () => {
+    // Every colour of it, not only those named below: a token changed in one of the two shows here.
+    const all = (decls: string) => Object.fromEntries([...decls.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]!.replace(/\s+/g, " ")]));
+    expect(all(DARK_BY_SYSTEM)).toEqual(all(DARK));
     for (const name of ["warning", "danger", "focus", "bg", "bg-subtle", "surface", "border", "border-strong"]) {
       expect(token(DARK_BY_SYSTEM, name), name).toBe(token(DARK, name));
     }
@@ -139,6 +186,23 @@ describe("the primary button's focus mark (0.3.0 P1)", () => {
     const rule = css.slice(at, css.indexOf("}", at));
     expect(rule).toMatch(/outline:\s*2px solid var\(--focus\);/);
     expect(rule).toMatch(/outline-offset:\s*2px;/);
+  });
+
+  // The same holds for every surface of the kit: a button, a field or a card with a shadow of its
+  // own would show no focus at all.
+  it("is an outline on every surface a control can be, whose own shadow hides the ring", () => {
+    const kit = readFileSync(resolve(__dirname, "styles/light.css"), "utf8") + css;
+    const rule = /:is\(([^)]*)\):focus-visible,[^{]*\{([^}]*)\}/.exec(kit)!;
+    expect(rule[2]).toMatch(/outline:\s*2px solid var\(--focus-ring\);/);
+    const marked = rule[1]!.split(",").map((name) => name.trim());
+    // Drawn round what holds controls, never a control itself.
+    const boxes = ["sill", "side-wall", "dialog-bar", "groove", "said", "composer", "brand-tile", "hf-capsule", "hf-edge", "hf-spot", "hf-label"];
+    const withShadow = [...kit.matchAll(/^\.([a-z-]+)(?:,[^{]*)? \{([^}]*)\}/gm)]
+      .filter(([, name, body]) => /box-shadow:/.test(body!) && !boxes.includes(name!))
+      .map(([, name]) => `.${name}`);
+    for (const surface of [".raised", ".slab", ".niche", ".choice-lit", ".row-lit"]) expect(withShadow).toContain(surface);
+    const others = withShadow.filter((name) => !marked.includes(name) && name !== ".btn-primary");
+    expect(others).toEqual([]);
   });
 });
 
@@ -332,5 +396,36 @@ describe("no fixed px font sizes (0.5.0 E1.2)", () => {
         expect(ratio(rgb(token(decls, name)), surface), `${theme} --${name} on --surface`).toBeGreaterThanOrEqual(4.5);
       }
     }
+  });
+});
+
+describe("Hands Free's capsule and ripple", () => {
+  it("shows its state in both themes: its colours are tokens, with no rule of its own for the dark ones", () => {
+    expect(css).not.toMatch(/(\.dark|data-theme="dark"\])[^{]*\.hf-/);
+    const from = css.indexOf("\n.voice-orb {");
+    const own = css.slice(from, css.indexOf(".hf-ripple {", from));
+    expect(own).toContain('.hf-capsule[class*="hf-capsule--"] {');
+    expect(own.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+  });
+
+  it("blurs nothing: the window behind is another program's", () => {
+    expect(css).not.toMatch(/\.hf-[^{}]*\{[^}]*(backdrop-filter|filter: blur)/);
+  });
+
+  it("keeps the ripple on its point under Reduce motion, where the animation that centres it is off", () => {
+    const still = css.slice(css.lastIndexOf("  .hf-ripple {"));
+    expect(still.slice(0, still.indexOf("}"))).toContain("transform: translate(-50%, -50%);");
+  });
+});
+
+describe("what a small change costs", () => {
+  it("keeps the wall's light out of a layer of its own: all over it would be put together again at every change", () => {
+    const light = readFileSync(resolve(__dirname, "styles/light.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(light).not.toMatch(/will-change|translate3d|translateZ|rotate3d|matrix3d|perspective|backface-visibility/);
+  });
+
+  it("keeps a new figure in the chat's top bar from laying out the window", () => {
+    const chat = readFileSync(resolve(__dirname, "components/ChatView.tsx"), "utf8");
+    expect(chat).toMatch(/group\/header h-\[3\.25rem\][^`]*contain-strict/);
   });
 });

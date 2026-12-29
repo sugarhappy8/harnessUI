@@ -248,6 +248,9 @@ struct Block {
     calls: Result<Vec<RawCall>, String>,
     /// False when the format has a closing marker and it is missing.
     closed: bool,
+    /// The call itself is written to its end (its JSON is complete, or its `</function>` is
+    /// there), whether or not the closing marker follows.
+    whole: bool,
 }
 
 /// Recovers tool calls written as text (module documentation). `tools` are the enabled
@@ -502,59 +505,88 @@ fn without_reasoning(lower: &str) -> String {
     String::from_utf8(bytes).unwrap_or_default()
 }
 
-/// A tool call written as text that the output limit cut off: an opening marker (outside
-/// code) at the end of the message whose closing marker is missing or whose call cannot be
-/// read.
+/// A tool call written as text that was cut off (by the output limit, or by a connection that
+/// closed early): an opening marker (outside code) at the end of the message whose closing
+/// marker is missing or whose call cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CutOffCall {
     /// The tool name, when it was written before the cut.
     pub name: Option<String>,
-    /// The text before the marker.
+    /// The text before the calls.
     pub text_before: String,
+    /// The whole calls of the same format written directly before the cut one, as written
+    /// (for [`recover_tool_calls`]); empty when there are none.
+    pub calls_before: String,
 }
 
 /// Finds a text-form tool call cut off by the output limit (used when a reply ends with
 /// `finish_reason: length`).
 pub fn cut_off_call(text: &str) -> Option<CutOffCall> {
+    find_cut_off_call(text, |_| false)
+}
+
+/// Finds a text-form tool call cut off by a connection that closed early (used when a reply
+/// ends without a finish reason). Like [`cut_off_call`], but a call that was written to its
+/// end is not cut off when only the closing marker is missing: the model may have stopped
+/// there.
+pub fn unfinished_call(text: &str) -> Option<CutOffCall> {
+    find_cut_off_call(text, |block| block.whole)
+}
+
+fn find_cut_off_call(text: &str, runs: impl Fn(&Block) -> bool) -> Option<CutOffCall> {
     let code = CodeMap::new(text);
     let end = content_end(text);
     let blocks = find_blocks(text, &code, &[]);
-    let last = blocks.iter().max_by_key(|block| block.start)?;
-    if last.end < end || (last.calls.is_ok() && last.closed) {
+    let group = trailing_group(text, &blocks, end)?;
+    let (first, last) = (group.first()?, group.last()?);
+    if last.calls.is_ok() && (last.closed || runs(last)) {
         return None;
     }
     Some(CutOffCall {
-        name: guess_name(&text[last.start..last.end]),
-        text_before: text[..last.start].trim_end().to_owned(),
+        name: guess_name(last.format, &text[last.start..last.end]),
+        text_before: text[..first.start].trim_end().to_owned(),
+        calls_before: text[first.start..last.start].trim().to_owned(),
     })
 }
 
-/// The tool name in a partial call: a JSON `"name": "…"`, `<function=…>`, or the text before
-/// `[ARGS]`.
-fn guess_name(partial: &str) -> Option<String> {
+/// The tool name in a partial call of `format` (`partial` starts with its opening marker):
+/// from `<function=…>`, the text before `[ARGS]` or `<arg_key>`, or a JSON `"name": "…"`
+/// written before the arguments. What the arguments hold is never a name.
+fn guess_name(format: &MarkerFormat, partial: &str) -> Option<String> {
     let valid = |name: &str| {
         let name = name.trim();
         (!name.is_empty() && name.len() <= 128 && name.chars().all(is_name_char))
             .then(|| name.to_owned())
     };
-    if let Some(pos) = partial.find("\"name\"") {
-        let rest = partial[pos + 6..]
-            .trim_start()
-            .strip_prefix(':')?
-            .trim_start();
-        let rest = rest.strip_prefix('"')?;
-        return valid(&rest[..rest.find('"')?]);
-    }
-    if let Some(pos) = partial.find("<function=") {
-        let rest = &partial[pos + 10..];
+    let body = partial.strip_prefix(format.open)?.trim_start();
+    let function = if format.bodies.contains(&BodyKind::FunctionTag) {
+        Some(body)
+    } else {
+        body.strip_prefix("<function=")
+    };
+    if let Some(rest) = function {
         return valid(&rest[..rest.find('>').unwrap_or(rest.len())]);
     }
-    if let Some(pos) = partial.find("[ARGS]") {
-        let before = &partial[..pos];
-        let name = before.rsplit(']').next().unwrap_or(before);
-        return valid(name);
+    let before_json = &body[..body.find('{').unwrap_or(body.len())];
+    if let Some(name_end) = ["[CALL_ID]", "[ARGS]", "<arg_key>"]
+        .iter()
+        .filter_map(|marker| before_json.find(marker))
+        .min()
+    {
+        return valid(&body[..name_end]);
     }
-    None
+    let before_arguments = ["\"arguments\"", "\"parameters\""]
+        .iter()
+        .filter_map(|key| body.find(key))
+        .min()
+        .unwrap_or(body.len());
+    let head = &body[..before_arguments];
+    let rest = head[head.find("\"name\"")? + 6..]
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
+    valid(&rest[..rest.find('"')?])
 }
 
 fn is_name_char(c: char) -> bool {
@@ -630,6 +662,7 @@ fn parse_block(
                     format,
                     calls: json_calls(&value, false),
                     closed,
+                    whole: true,
                 });
             }
         }
@@ -642,6 +675,7 @@ fn parse_block(
         None => (next_open, next_open, true),
     };
     let body = &text[body_start..body_end];
+    let whole = closed || body.trim_end().ends_with("</function>");
     let mut first_error = None;
     for kind in format.bodies {
         match parse_body(*kind, body, tools) {
@@ -652,6 +686,7 @@ fn parse_block(
                     format,
                     calls: Ok(calls),
                     closed,
+                    whole,
                 });
             }
             Ok(_) => {}
@@ -666,6 +701,7 @@ fn parse_block(
         format,
         calls: Err(first_error.unwrap_or_else(|| "the tool call could not be read".to_owned())),
         closed,
+        whole: false,
     })
 }
 
@@ -1091,9 +1127,9 @@ fn parse_python_call(body: &str, tools: &[ToolInfo]) -> Result<RawCall, String> 
         parser.expect('=')?;
         parser.skip_ws();
         let value = parser.literal()?;
-        let value = match (value, property_schema(schema, &key).and_then(type_of)) {
+        let value = match (value, property_schema(schema, &key).and_then(text_only)) {
             // `path=5` for a string parameter: keep the model's text.
-            (Value::Number(n), Some("string")) => Value::String(n.to_string()),
+            (Value::Number(n), Some(_)) => Value::String(n.to_string()),
             (value, _) => value,
         };
         map.insert(key, value);
@@ -1201,18 +1237,51 @@ fn property_schema<'s>(schema: Option<&'s Value>, key: &str) -> Option<&'s Value
     schema?.get("properties")?.get(key)
 }
 
-fn type_of(schema: &Value) -> Option<&str> {
-    schema.get("type").and_then(Value::as_str)
+/// Whether text is all a schema accepts besides null: `{"type": "string"}`, a list of types
+/// with only `string` and `null`, or an `anyOf`/`oneOf` of such schemas (an optional text
+/// parameter, as many MCP servers write it). `Some(true)` when null is accepted too, `None`
+/// when anything else is.
+fn text_only(schema: &Value) -> Option<bool> {
+    let kinds: Vec<Option<bool>> = match schema.get("type") {
+        Some(Value::String(kind)) => return (kind == "string").then_some(false),
+        Some(Value::Array(kinds)) => kinds
+            .iter()
+            .map(|kind| match kind.as_str() {
+                Some("string") => Some(false),
+                Some("null") => Some(true),
+                _ => None,
+            })
+            .collect(),
+        Some(_) => return None,
+        None => ["anyOf", "oneOf"]
+            .iter()
+            .find_map(|key| schema.get(*key))?
+            .as_array()?
+            .iter()
+            .map(|branch| match branch.get("type").and_then(Value::as_str) {
+                Some("null") => Some(true),
+                _ => text_only(branch),
+            })
+            .collect(),
+    };
+    let kinds: Vec<bool> = kinds.into_iter().collect::<Option<_>>()?;
+    // Null alone is not text.
+    kinds.contains(&false).then(|| kinds.contains(&true))
 }
 
-/// A parameter value written as text: kept as text for a string parameter, otherwise read as
-/// JSON when it is JSON. One newline right after the opening tag and one right before the
-/// closing tag belong to the format, not to the value.
+/// A parameter value written as text: kept as text for a string parameter (`null` is null
+/// when the parameter may be null), otherwise read as JSON when it is JSON. One newline right
+/// after the opening tag and one right before the closing tag belong to the format, not to
+/// the value.
 fn param_value(raw: &str, schema: Option<&Value>) -> Value {
     let raw = raw.strip_prefix('\n').unwrap_or(raw);
     let raw = raw.strip_suffix('\n').unwrap_or(raw);
-    if schema.and_then(type_of) == Some("string") {
-        return Value::String(raw.to_owned());
+    if let Some(nullable) = schema.and_then(text_only) {
+        return if nullable && raw.trim() == "null" {
+            Value::Null
+        } else {
+            Value::String(raw.to_owned())
+        };
     }
     serde_json::from_str::<Value>(raw.trim()).unwrap_or_else(|_| Value::String(raw.to_owned()))
 }

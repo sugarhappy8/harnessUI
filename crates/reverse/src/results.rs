@@ -538,6 +538,19 @@ pub fn evidence_ids(output: &ToolOutput) -> Vec<String> {
     out
 }
 
+/// The id of the whole result behind a summary (`"parent_evidence_id": "ev_…"`), if the
+/// output names one. Found by its text, so app notes around rea's JSON or a cut result do not
+/// matter; the same words inside a string of a binary have escaped quotes and do not count.
+pub fn parent_evidence_id(output: &ToolOutput) -> Option<String> {
+    const KEY: &str = "\"parent_evidence_id\"";
+    let text = all_text(output);
+    text.match_indices(KEY).find_map(|(at, _)| {
+        let value = text[at + KEY.len()..].trim_start().strip_prefix(':')?;
+        let id = value.trim_start().strip_prefix('"')?.split('"').next()?;
+        is_evidence_id(id).then(|| id.to_owned())
+    })
+}
+
 /// Whether `id` has the form of a result id (`^ev_[a-f0-9]{64}$`).
 pub fn is_evidence_id(id: &str) -> bool {
     id.len() == ID_LEN
@@ -922,6 +935,25 @@ mod tests {
         o.ui = Some(json!({"structuredContent": {"s": "\u{200b}".repeat(20_000)}}));
         let c = clean_with(o, &win(), Platform::LinuxX64, &[]);
         assert!(c.ui.is_none());
+    }
+
+    #[test]
+    fn the_parent_of_a_summary_is_found_by_its_key() {
+        let a = format!("ev_{}", "a".repeat(64));
+        let b = format!("ev_{}", "b".repeat(64));
+        let found = |text: &str| parent_evidence_id(&output(text, false));
+        assert_eq!(
+            found(&format!(
+                "a note\n{{\"evidence_id\":\"{a}\",\n \"parent_evidence_id\" : \"{b}\", cut"
+            )),
+            Some(b.clone())
+        );
+        assert_eq!(found(&format!("{{\"evidence_id\":\"{a}\"}}")), None);
+        assert_eq!(found("{\"parent_evidence_id\":null}"), None);
+        assert_eq!(found("{\"parent_evidence_id\":\"ev_short\"}"), None);
+        // A string of the binary that looks like one is escaped in rea's JSON.
+        let hostile = json!({"value": format!("\"parent_evidence_id\":\"{a}\"")}).to_string();
+        assert_eq!(found(&hostile), None);
     }
 
     #[test]

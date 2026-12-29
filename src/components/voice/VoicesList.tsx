@@ -1,4 +1,4 @@
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 import clsx from "clsx";
 import { AudioLines, Pencil, Plus, Trash2, X } from "lucide-react";
@@ -9,6 +9,10 @@ import { toErrorInfo } from "../../store/app";
 import { nameProblem, useVoice } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { GHOST_BUTTON, PANEL_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { IconTile } from "../light/IconTile";
+import { ListMotion } from "../light/ListMotion";
+import { SoundBars } from "../light/Marks";
+import { Scene } from "../light/Scene";
 import { FOCUS_RING } from "../ui/styles";
 import { lengthWords } from "./Player";
 import { ProblemNote, SoundToggle, useSound } from "./Sound";
@@ -36,6 +40,7 @@ export function languageName(code: string): string {
 export function VoicesList() {
   const voices = useVoice((s) => s.voices);
   const [gone, setGone] = useState<ErrorInfo | null>(null);
+  const list = useRef<HTMLUListElement>(null);
   const note = gone && (
     <ErrorBanner error={gone} onDismiss={() => setGone(null)} />
   );
@@ -50,7 +55,8 @@ export function VoicesList() {
   return (
     <div className="flex flex-col gap-2">
       {note}
-      <ul aria-label={VOICE.voices.title} className="flex flex-col gap-2">
+      <ListMotion list={list} items={voices.map((v) => v.id)} />
+      <ul ref={list} aria-label={VOICE.voices.title} className="relative flex flex-col gap-2">
         {voices.map((voice) => (
           <VoiceRow
             key={voice.id}
@@ -67,10 +73,8 @@ export function VoicesList() {
 /** No voice of the person's yet. */
 function NoVoices() {
   return (
-    <div className="flex items-center gap-3.5 rounded-xl border border-border bg-bg-subtle/60 p-4">
-      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
-        <AudioLines size={20} aria-hidden />
-      </span>
+    <div className="niche flex items-center gap-4 rounded-xl p-4">
+      <Scene name="voice" size="sm" />
       <div className="flex min-w-0 flex-col gap-0.5">
         <p className="text-sm font-medium">{VOICE.voices.none}</p>
         <p className="text-sm text-fg-muted">{VOICE.voices.noneHint}</p>
@@ -156,10 +160,20 @@ function VoiceRow(props: {
     : lengthWords(voice.seconds);
 
   return (
-    <li className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-surface px-3.5 py-3">
+    <li
+      data-item={voice.id}
+      className="slab flex min-w-0 flex-col gap-2 rounded-xl px-3.5 py-3"
+    >
       {sound.element}
       {renaming === null ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          {sound.playing ? (
+            <span aria-hidden className="icon-tile icon-tile-sm" data-tone="lamp">
+              <SoundBars />
+            </span>
+          ) : (
+            <IconTile icon={AudioLines} size="sm" tone="plain" />
+          )}
           <div className="flex min-w-0 flex-1 flex-col">
             <span
               id={nameId}
@@ -174,6 +188,7 @@ function VoiceRow(props: {
             <SoundToggle
               sound={sound}
               label={VOICE.voices.play}
+              bars={false}
               describedBy={nameId}
             />
             <button
@@ -222,7 +237,7 @@ function VoiceRow(props: {
                 }
               }}
               className={clsx(
-                "h-8 min-w-40 flex-1 rounded-lg border bg-surface px-2.5 text-sm hover:border-border-strong",
+                "h-8 min-w-40 flex-1 rounded-lg border bg-bg px-2.5 text-sm hover:border-border-strong",
                 problemWords !== null ? "border-danger/60" : "border-border",
                 FOCUS_RING,
               )}
@@ -231,7 +246,7 @@ function VoiceRow(props: {
               type="button"
               disabled={problem !== null || busy}
               onClick={saveName}
-              className={`btn-primary h-8 rounded-full px-3.5 text-sm font-medium disabled:opacity-60 ${FOCUS_RING}`}
+              className={`btn-primary h-8 rounded-lg px-3.5 text-sm font-medium disabled:opacity-60 ${FOCUS_RING}`}
             >
               {VOICE.voices.save}
             </button>
@@ -287,7 +302,7 @@ export function VoicesDialog() {
           }}
           className="fixed top-1/2 left-1/2 flex max-h-[min(40rem,92vh)] w-[34rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface text-fg shadow-pop"
         >
-          <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
+          <div className="dialog-bar mb-4 flex items-center justify-between gap-3 rounded-t-2xl px-5 py-3">
             <Dialog.Title className="text-title">
               {VOICE.voices.title}
             </Dialog.Title>

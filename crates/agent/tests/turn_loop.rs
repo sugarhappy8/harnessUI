@@ -1614,6 +1614,92 @@ async fn a_call_identical_to_a_denied_one_is_refused_without_asking() {
     assert!(results[1].notes[0].contains("never write there"));
 }
 
+/// A model that keeps making the call the user denied is stopped at the repeat limit, not at
+/// the step cap.
+#[tokio::test]
+async fn a_denied_call_made_again_and_again_ends_the_turn() {
+    let write = || {
+        reply_text(sse::tool_call(
+            "c",
+            "write_file",
+            json!({"path": "/p/x", "content": "y"}),
+        ))
+    };
+    let h = Harness::new(vec![
+        write(),
+        write(),
+        write(),
+        write(),
+        write(),
+        reply_text(sse::text("Stopping.")),
+    ])
+    .await;
+    h.answers(vec![Approval::Deny { note: None }]);
+    let outcome = h.run(input("Write x")).await;
+    assert_eq!(outcome.status, TurnStatus::LoopDetected);
+    assert_eq!(h.asked().len(), 1);
+    assert!(h.tools.executed().is_empty());
+    assert_eq!(h.chats().len(), 6);
+    let results = results(&outcome);
+    assert_eq!(results[1].notes.len(), 1, "{:?}", results[1].notes);
+    assert_eq!(results[2].status, CallStatus::Refused);
+    assert!(results[2].notes[0].contains("earlier in this turn"));
+    assert!(
+        results[2].notes[1].contains("3 times in a row"),
+        "{:?}",
+        results[2].notes
+    );
+    assert_eq!(results[4].status, CallStatus::NotRun);
+}
+
+/// A whole call written as text before the one the output limit cut runs; its markup is not
+/// shown as the answer.
+#[tokio::test]
+async fn whole_text_calls_before_a_cut_off_one_run() {
+    let text = "On it.\n<tool_call>{\"name\":\"read_file\",\"arguments\":{\"path\":\"/p/a\"}}</tool_call>\n<tool_call>{\"name\":\"write_file\",\"argum";
+    let h = Harness::new(vec![
+        reply_text(reply_ending(text, "length")),
+        reply_text(sse::text("Done.")),
+    ])
+    .await;
+    h.answers(vec![Approval::AllowOnce]);
+    let outcome = h.run(input("Read a, then write")).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    let executed: Vec<String> = h.tools.executed().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(executed, ["read_file"]);
+    assert_eq!(outcome.messages[0].text(), "On it.");
+    let results = results(&outcome);
+    assert_eq!(results[0].status, CallStatus::Ok);
+    assert_eq!(results[1].name, "write_file");
+    assert!(results[1].notes[0].contains("cut off after"));
+}
+
+/// A call written as text whose connection closed in the middle is not run with the part of
+/// its arguments that arrived.
+#[tokio::test]
+async fn a_text_call_cut_by_a_closed_connection_is_not_run() {
+    let text = "<tool_call><function=write_file><parameter=path>/p/n.md</parameter><parameter=content>first half of the fi";
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
+    let h = Harness::new(vec![
+        reply_text(raw_stream(&[chunk], false)),
+        reply_text(sse::text("I will try again.")),
+    ])
+    .await;
+    h.grant_files();
+    let outcome = h.run(input("Write n.md")).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert!(h.tools.executed().is_empty());
+    assert!(h.asked().is_empty());
+    let result = &results(&outcome)[0];
+    assert_eq!(result.name, "write_file");
+    assert_eq!(result.status, CallStatus::Error);
+    assert!(
+        result.notes[0].contains("closed the connection"),
+        "{:?}",
+        result.notes
+    );
+}
+
 #[tokio::test]
 async fn a_cut_off_call_is_not_run_and_a_second_one_ends_the_turn() {
     let cut = || {
@@ -3346,6 +3432,29 @@ async fn a_reply_whose_stream_never_finished_is_kept_with_a_note() {
     assert_eq!(last_text(&outcome), "Half an ans");
     let notes = unfinished_notes(&h);
     assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+/// An answer that ran into the output limit is kept, and the user is told, also in the
+/// wrap-up of a turn that ended early.
+#[tokio::test]
+async fn an_answer_at_the_output_limit_is_kept_with_a_note() {
+    let h = Harness::new(vec![reply_text(reply_ending("Half an ans", "length"))]).await;
+    let outcome = h.run(input("Hi")).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert_eq!(last_text(&outcome), "Half an ans");
+    assert_eq!(unfinished_notes(&h), [agent::turn::REPLY_AT_LIMIT_NOTE]);
+
+    let h = Harness::new(vec![
+        reply_text(sse::tool_call("c", "read_file", json!({"path": "/p/a"}))),
+        reply_text(reply_ending("So far I", "length")),
+    ])
+    .await;
+    let mut capped = input("Read a");
+    capped.step_cap = 1;
+    let outcome = h.run(capped).await;
+    assert_eq!(outcome.status, TurnStatus::StepCapReached);
+    assert_eq!(last_text(&outcome), "So far I");
+    assert_eq!(unfinished_notes(&h), [agent::turn::REPLY_AT_LIMIT_NOTE]);
 }
 
 /// No note when the server said it finished, in either of the two usual ways.
@@ -5587,6 +5696,72 @@ async fn summarise_chat_summarises_everything_even_when_it_would_fit() {
         "{sent}"
     );
     assert!(!sent.contains("Fold in everything the earlier summary"));
+}
+
+/// One turn whose tool results are too long for the window together: they are shortened, as
+/// the loop does before it summarises.
+#[tokio::test]
+async fn summarise_chat_shortens_tool_results_that_do_not_fit() {
+    let (server, seen) = memory_server(Writes::Summary, 0).await;
+    let h = Harness::on_server(server, ProviderKind::Generic);
+    let mut history = vec![HistoryMessage::user("Read them all")];
+    for n in 0..6 {
+        history.push(HistoryMessage::assistant_calls(
+            "",
+            vec![agent::CallRecord {
+                id: format!("c{n}"),
+                name: "read_file".into(),
+                arguments: json!({"path": "/p/a.txt"}).as_object().cloned().unwrap(),
+                recovered: false,
+            }],
+        ));
+        history.push(HistoryMessage::tool_result(agent::ResultRecord {
+            call_id: format!("c{n}"),
+            name: "read_file".into(),
+            status: CallStatus::Ok,
+            text: "x".repeat(5_500),
+            images: vec![],
+            source: None,
+            notes: vec![],
+        }));
+    }
+    history.push(HistoryMessage::assistant("I have read them."));
+    let mut input = input("unused");
+    input.history = history;
+    input.caps.n_ctx = 8_192;
+    let text = summarise(&h, input.clone(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(text, NEW_SUMMARY);
+    let sent = requests_of(&seen, "summary");
+    assert_eq!(sent.len(), 1);
+    assert!(!all_text(&sent[0]).contains(&"x".repeat(1_000)));
+    assert!(all_text(&sent[0]).contains("I have read them."));
+
+    // With room for them, the results are summarised whole.
+    input.caps.n_ctx = 65_536;
+    summarise(&h, input, CancellationToken::new())
+        .await
+        .unwrap();
+    let sent = requests_of(&seen, "summary");
+    assert!(all_text(&sent[1]).contains(&"x".repeat(5_500)));
+}
+
+/// A chat much longer than the window takes as many rounds as it needs.
+#[tokio::test]
+async fn summarise_chat_covers_a_chat_of_many_windows() {
+    let (server, seen) = memory_server(Writes::Summary, 0).await;
+    let h = Harness::on_server(server, ProviderKind::Generic);
+    let mut input = input("unused");
+    input.history = earlier_turns(40, 150, 100);
+    input.caps.n_ctx = 4_096;
+    let text = summarise(&h, input, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(text, NEW_SUMMARY);
+    let sent = requests_of(&seen, "summary");
+    assert!(sent.len() > 4, "{}", sent.len());
+    assert!(all_text(sent.last().unwrap()).contains("Question 39:"));
 }
 
 #[tokio::test]

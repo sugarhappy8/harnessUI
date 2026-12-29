@@ -1,7 +1,7 @@
 // [0.7.0 C14] Dialog to create or edit a scheduled task from a chat or Settings -> Scheduled tasks.
 import { useState } from "react";
 import { Dialog } from "radix-ui";
-import { CalendarClock, X } from "lucide-react";
+import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { ErrorInfo, ScheduleRuleKind, ScheduleSummary } from "../lib/types";
 import { SCHEDULES } from "../lib/words";
@@ -28,22 +28,26 @@ export function RepeatDialog(props: {
   onSaved?: (saved: ScheduleSummary) => void;
 }) {
   const { open, onOpenChange, existing } = props;
-  const formKey = existing ? `edit-${existing.id}` : `new-${props.sourceChatId ?? "none"}-${props.defaultName ?? ""}`;
+  const [saving, setSaving] = useState(false);
+  const formKey = existing ? `edit-${existing.id}` : `new-${props.sourceChatId ?? "none"}`;
+
+  function handleOpenChange(next: boolean) {
+    if (!next && saving) return;
+    onOpenChange(next);
+  }
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content className="fixed top-1/2 left-1/2 w-[30rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <CalendarClock size={16} className="text-accent" aria-hidden />
-              <Dialog.Title className="text-base font-semibold">
-                {existing ? SCHEDULES.dialogEditTitle : SCHEDULES.dialogTitle}
-              </Dialog.Title>
-            </div>
+          <div className="dialog-bar -mx-5 -mt-5 mb-4 flex items-center justify-between rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="text-title">
+              {existing ? SCHEDULES.dialogEditTitle : SCHEDULES.dialogTitle}
+            </Dialog.Title>
             <Dialog.Close
-              className={`rounded-lg p-1 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+              disabled={saving}
+              className={`rounded-lg p-1 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40 ${FOCUS_RING}`}
               aria-label="Close"
             >
               <X size={16} aria-hidden />
@@ -52,7 +56,14 @@ export function RepeatDialog(props: {
           <Dialog.Description className="mb-3 text-xs text-fg-muted">
             {SCHEDULES.onlyWhileOpen}
           </Dialog.Description>
-          {open && <RepeatDialogForm key={formKey} {...props} />}
+          {open && (
+            <RepeatDialogForm
+              key={formKey}
+              {...props}
+              saving={saving}
+              onSavingChange={setSaving}
+            />
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -66,16 +77,15 @@ function RepeatDialogForm(props: {
   defaultPrompt?: string;
   existing?: ScheduleSummary | null;
   onSaved?: (saved: ScheduleSummary) => void;
+  saving: boolean;
+  onSavingChange: (saving: boolean) => void;
 }) {
-  const { onOpenChange, existing } = props;
+  const { onOpenChange, existing, saving, onSavingChange } = props;
   const [name, setName] = useState(existing ? existing.name : (props.defaultName ?? ""));
   const [prompt, setPrompt] = useState(existing ? existing.prompt : (props.defaultPrompt ?? ""));
   const [kind, setKind] = useState<ScheduleRuleKind>(existing ? existing.rule.kind : "daily");
   const [weekday, setWeekday] = useState<number>(existing ? (existing.rule.weekday ?? 0) : 0);
-  const [time, setTime] = useState(
-    existing ? `${pad2(existing.rule.hour)}:${pad2(existing.rule.minute)}` : "09:00",
-  );
-  const [saving, setSaving] = useState(false);
+  const [time, setTime] = useState(existing ? existing.rule.time : "09:00");
   const [error, setError] = useState<ErrorInfo | null>(null);
 
   async function submit() {
@@ -83,7 +93,8 @@ function RepeatDialogForm(props: {
     const hour = Number.parseInt(hRaw ?? "9", 10);
     const minute = Number.parseInt(mRaw ?? "0", 10);
     if (!Number.isFinite(hour) || !Number.isFinite(minute)) return;
-    setSaving(true);
+    const normalizedTime = `${pad2(Math.max(0, Math.min(23, hour)))}:${pad2(Math.max(0, Math.min(59, minute)))}`;
+    onSavingChange(true);
     setError(null);
     try {
       const saved = await ipc.scheduleSave({
@@ -94,8 +105,7 @@ function RepeatDialogForm(props: {
         rule: {
           kind,
           weekday: kind === "weekly" ? weekday : null,
-          hour: Math.max(0, Math.min(23, hour)),
-          minute: Math.max(0, Math.min(59, minute)),
+          time: normalizedTime,
         },
       });
       props.onSaved?.(saved);
@@ -103,7 +113,7 @@ function RepeatDialogForm(props: {
     } catch (err) {
       setError(toErrorInfo(err));
     } finally {
-      setSaving(false);
+      onSavingChange(false);
     }
   }
 
@@ -183,7 +193,12 @@ function RepeatDialogForm(props: {
             {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" onClick={() => onOpenChange(false)} className={SECONDARY_BUTTON}>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => onOpenChange(false)}
+                className={`${SECONDARY_BUTTON} disabled:opacity-40`}
+              >
                 {SCHEDULES.cancel}
               </button>
               <button

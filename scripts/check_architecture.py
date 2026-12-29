@@ -184,30 +184,35 @@ def check_index_and_features(root: Path = ROOT) -> list[str]:
 
 
 def find_cycles(graph: dict[str, list[str]]) -> list[list[str]]:
-    visited: set[str] = set()
-    stack: list[str] = []
-    in_stack: set[str] = set()
-    cycles: list[list[str]] = []
-
-    def dfs(node: str) -> None:
-        visited.add(node)
-        stack.append(node)
-        in_stack.add(node)
-        for nxt in graph.get(node, []):
-            if nxt not in graph:
+    """For every import that is part of a cycle, the shortest cycle through it (each cycle once,
+    starting at its first name). A depth-first search's back edges are not enough: they miss a
+    new cycle that runs through an already visited one, such as an allow-listed one."""
+    cycles: set[tuple[str, ...]] = set()
+    for src in sorted(graph):
+        for first in sorted(set(graph[src])):
+            if first not in graph:
                 continue
-            if nxt in in_stack:
-                idx = stack.index(nxt)
-                cycles.append(stack[idx:] + [nxt])
-            elif nxt not in visited:
-                dfs(nxt)
-        stack.pop()
-        in_stack.remove(node)
-
-    for node in sorted(graph):
-        if node not in visited:
-            dfs(node)
-    return cycles
+            # Breadth-first from the imported module back to the importing one.
+            came_from: dict[str, str | None] = {first: None}
+            queue = [first]
+            for node in queue:
+                if node == src:
+                    break
+                for nxt in sorted(graph[node]):
+                    if nxt in graph and nxt not in came_from:
+                        came_from[nxt] = node
+                        queue.append(nxt)
+            if src not in came_from:
+                continue
+            path: list[str] = []
+            step: str | None = src
+            while step is not None:
+                path.append(step)
+                step = came_from[step]
+            path.reverse()
+            start = path.index(min(path))
+            cycles.add(tuple(path[start:] + path[:start]))
+    return [[*cyc, cyc[0]] for cyc in sorted(cycles)]
 
 
 def check_rust_crate_boundaries(root: Path = ROOT) -> list[str]:

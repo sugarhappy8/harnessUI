@@ -11,11 +11,13 @@ import {
   VolumeX,
 } from "lucide-react";
 import { STUDIO_REMIX } from "../../../lib/words";
-import { useRemix } from "../../../store/remix";
+import { clipText, useRemix } from "../../../store/remix";
+import { useStudio } from "../../../store/studio";
+import { EmptyPanel } from "../../light/Scene";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
 import * as api from "../api";
-import { useOutputUrl } from "../results";
+import { detectMediaMime, useOutputUrl } from "../results";
 import { CARD_BUTTON, SECONDARY_BUTTON } from "../styles";
 import type { ImageInput, RefItem, RemixClip } from "../types";
 
@@ -38,18 +40,36 @@ export async function captureVideoFrame(video: HTMLVideoElement, fileName = "cap
 /** Captures the last frame (or frame near `trimEndMs`) of an output video offscreen for Extend / Jump To. */
 export async function captureLastFrameFromOutput(clip: RemixClip): Promise<RefItem> {
   const bytes = await api.studioOutputBytes(clip.outputId, false);
-  const blob = new Blob([bytes], { type: "video/webm" });
+  const mime = detectMediaMime(bytes, "video/webm");
+  const blob = new Blob([bytes], { type: mime });
   const url = URL.createObjectURL(blob);
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  video.src = url;
   try {
-    const video = document.createElement("video");
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = "auto";
-    video.src = url;
-    await new Promise<void>((resolve, reject) => {
-      video.onloadedmetadata = () => resolve();
-      video.onerror = () => reject(new Error("Could not decode clip video."));
-    });
+    if (video.readyState < 2) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          cleanup();
+          reject(new Error("Timed out loading clip video."));
+        }, 10_000);
+        const cleanup = () => {
+          window.clearTimeout(timer);
+          video.onloadeddata = null;
+          video.onerror = null;
+        };
+        video.onloadeddata = () => {
+          cleanup();
+          resolve();
+        };
+        video.onerror = () => {
+          cleanup();
+          reject(new Error("Could not decode clip video."));
+        };
+      });
+    }
     const endSec =
       clip.trimEndMs !== null && Number.isFinite(clip.trimEndMs)
         ? Math.max(0, clip.trimEndMs / 1000 - 0.05)
@@ -57,21 +77,20 @@ export async function captureLastFrameFromOutput(clip: RemixClip): Promise<RefIt
     if (Number.isFinite(endSec) && endSec > 0) {
       await new Promise<void>((resolve, reject) => {
         const timer = window.setTimeout(() => {
-          video.onseeked = null;
-          video.onerror = null;
+          cleanup();
           reject(new Error("Timed out seeking clip video."));
         }, 10_000);
-        const done = () => {
+        const cleanup = () => {
           window.clearTimeout(timer);
           video.onseeked = null;
           video.onerror = null;
         };
         video.onseeked = () => {
-          done();
+          cleanup();
           resolve();
         };
         video.onerror = () => {
-          done();
+          cleanup();
           reject(new Error("Could not seek clip video."));
         };
         video.currentTime = endSec;
@@ -80,6 +99,10 @@ export async function captureLastFrameFromOutput(clip: RemixClip): Promise<RefIt
     const image = await captureVideoFrame(video, `${clip.label || "shot"}-last-frame.jpg`);
     return await api.studioAddRef(image);
   } finally {
+    video.onloadeddata = null;
+    video.onseeked = null;
+    video.onerror = null;
+    video.src = "";
     URL.revokeObjectURL(url);
   }
 }
@@ -100,9 +123,19 @@ export function ScenePlayer(props: {
   const safeIndex = props.clips.length === 0 ? 0 : Math.min(Math.max(0, activeIndex), props.clips.length - 1);
   const clip = props.clips[safeIndex] ?? null;
   const clipId = clip?.id ?? null;
+  const clipOutputId = clip?.outputId ?? "";
   const clipTrimStartMs = clip?.trimStartMs ?? 0;
-  const { url } = useOutputUrl(clip?.outputId ?? "", false, "video/webm");
-  const { url: posterUrl } = useOutputUrl(clip?.outputId ?? "", true, "image/jpeg");
+  const clipMime = useStudio((s) => {
+    if (!clipOutputId) return "";
+    for (const run of s.runs) {
+      const match = run.outputs.find((o) => o.id === clipOutputId);
+      if (match?.mime) return match.mime;
+    }
+    return "";
+  });
+  const hasOutput = Boolean(clipOutputId);
+  const { url, error: readError } = useOutputUrl(clipOutputId, false, clipMime, hasOutput);
+  const { url: posterUrl } = useOutputUrl(clipOutputId, true, "image/jpeg", hasOutput);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const playingRef = useRef(false);
@@ -110,6 +143,15 @@ export function ScenePlayer(props: {
   const [progress, setProgress] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const advancePending = useRef(false);
+
+  // Another shot starts from its beginning, however it was chosen.
+  const [seenClipId, setSeenClipId] = useState(clipId);
+  if (seenClipId !== clipId) {
+    setSeenClipId(clipId);
+    setProgress(0);
+  }
+  // A shot that cannot be read ends the playing: there is nothing to pause.
+  if (readError && playing) setPlaying(false);
 
   useEffect(() => {
     playingRef.current = playing;
@@ -136,13 +178,14 @@ export function ScenePlayer(props: {
 
   function togglePlay() {
     const v = videoRef.current;
-    if (!v || !clip) return;
     if (playing) {
-      v.pause();
+      // Also while the shot is still being read.
+      v?.pause();
       setPlaying(false);
-    } else {
+    } else if (v && clip) {
+      advancePending.current = false;
       const startSec = Math.max(0, clip.trimStartMs / 1000);
-      if (clip.trimEndMs !== null && v.currentTime >= clip.trimEndMs / 1000) {
+      if (v.ended || (clip.trimEndMs !== null && v.currentTime >= clip.trimEndMs / 1000)) {
         v.currentTime = startSec;
       }
       setPlaying(true);
@@ -152,11 +195,11 @@ export function ScenePlayer(props: {
 
   function advanceToNext() {
     if (advancePending.current) return;
-    advancePending.current = true;
     if (safeIndex + 1 < props.clips.length) {
+      advancePending.current = true;
       setActiveIndex(safeIndex + 1);
-      setProgress(0);
     } else {
+      advancePending.current = false;
       setPlaying(false);
       videoRef.current?.pause();
     }
@@ -185,7 +228,7 @@ export function ScenePlayer(props: {
         await addIngredient({
           kind: "image",
           role: "location",
-          name: `${clip.label || `Shot ${safeIndex + 1}`} frame`.slice(0, 48),
+          name: clipText(`${clip.label || `Shot ${safeIndex + 1}`} frame`, 48),
           refSha256: stored.sha256,
           mime: stored.mime,
         });
@@ -206,23 +249,25 @@ export function ScenePlayer(props: {
     return (
       <div
         data-remix-player-empty
-        className="flex min-h-56 shrink-0 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-surface/60 p-8 text-center"
+        className="niche shrink-0 rounded-2xl"
       >
-        <span className="grid size-12 place-items-center rounded-2xl bg-accent/10 text-accent">
-          <Clapperboard size={24} aria-hidden />
-        </span>
-        <div className="max-w-md space-y-1">
-          <h3 className="text-base font-semibold text-fg">{STUDIO_REMIX.player.emptyTitle}</h3>
-          <p className="text-sm text-fg-muted">{STUDIO_REMIX.player.emptyBody}</p>
-        </div>
-        <button
-          type="button"
-          onClick={props.onAddFromGallery}
-          className={`${SECONDARY_BUTTON} inline-flex items-center gap-1.5 ${FOCUS_RING}`}
+        <EmptyPanel
+          scene="video"
+          title={STUDIO_REMIX.player.emptyTitle}
+          titleAs="h3"
+          actions={
+            <button
+              type="button"
+              onClick={props.onAddFromGallery}
+              className={`${SECONDARY_BUTTON} inline-flex items-center gap-1.5 ${FOCUS_RING}`}
+            >
+              <FolderPlus size={15} aria-hidden className="text-accent" />
+              {STUDIO_REMIX.timeline.addFromGallery}
+            </button>
+          }
         >
-          <FolderPlus size={15} aria-hidden className="text-accent" />
-          {STUDIO_REMIX.timeline.addFromGallery}
-        </button>
+          {STUDIO_REMIX.player.emptyBody}
+        </EmptyPanel>
       </div>
     );
   }
@@ -232,9 +277,9 @@ export function ScenePlayer(props: {
   return (
     <div
       data-remix-player
-      className="flex shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-soft"
+      className="flex shrink-0 flex-col slab overflow-hidden rounded-2xl"
     >
-      <div className="relative flex h-56 items-center justify-center bg-bg-subtle sm:h-64">
+      <div className="relative flex h-56 items-center justify-center bg-black/90 sm:h-64 dark:bg-black/60">
         {url ? (
           <video
             ref={videoRef}
@@ -247,19 +292,25 @@ export function ScenePlayer(props: {
             onEnded={advanceToNext}
             className="max-h-full w-full object-contain"
           />
+        ) : readError ? (
+          <div role="alert" className="flex max-w-md flex-col items-center gap-1 px-4 text-center text-xs text-white/80">
+            <Clapperboard size={24} aria-hidden />
+            <span className="font-medium text-white">{readError.message}</span>
+            <span>{STUDIO_REMIX.player.cannotShow}</span>
+          </div>
         ) : (
-          <div className="flex flex-col items-center gap-2 text-fg-muted">
+          <div className="flex flex-col items-center gap-2 text-white/80">
             <Clapperboard size={24} aria-hidden />
             <span className="text-xs">Loading shot…</span>
           </div>
         )}
         <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
-          <span className="rounded-full bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg shadow-soft backdrop-blur-xs">
+          <span className="rounded-full bg-black/70 px-2.5 py-1 text-xs font-medium text-white">
             {STUDIO_REMIX.player.shotCounter(safeIndex + 1, props.clips.length)}
             {clip.label ? ` · ${clip.label}` : ""}
           </span>
           {clip.muted && (
-            <span className="rounded-full bg-surface/90 px-2 py-0.5 text-xs text-fg-muted backdrop-blur-xs">
+            <span className="rounded-full bg-black/70 px-2 py-0.5 text-xs text-white/85">
               Muted
             </span>
           )}
@@ -267,7 +318,7 @@ export function ScenePlayer(props: {
       </div>
 
       {/* Continuous sequence bar with shot dividers */}
-      <div className="flex items-center gap-1 bg-bg px-3 pt-2">
+      <div className="flex items-center gap-1 px-3 pt-3">
         {props.clips.map((c, idx) => {
           const fill = idx < safeIndex ? 100 : idx === safeIndex ? Math.round(progress * 100) : 0;
           return (
@@ -275,15 +326,12 @@ export function ScenePlayer(props: {
               key={c.id}
               type="button"
               aria-label={`Jump to shot ${idx + 1}`}
-              onClick={() => {
-                setActiveIndex(idx);
-                setProgress(0);
-              }}
-              className={`group relative h-2 flex-1 overflow-hidden rounded-full bg-bg-muted ${FOCUS_RING}`}
+              onClick={() => setActiveIndex(idx)}
+              className={`group relative niche h-2 flex-1 overflow-hidden rounded-full ${FOCUS_RING}`}
             >
               <span
-                className="block h-full rounded-full bg-accent transition-[width] duration-100"
-                style={{ width: `${fill}%` }}
+                className="block h-full origin-left rounded-full bg-linear-to-r from-(--lit-from) to-(--lit-to) transition-transform duration-100"
+                style={{ transform: `scaleX(${fill / 100})` }}
               />
             </button>
           );
@@ -310,7 +358,7 @@ export function ScenePlayer(props: {
             onClick={togglePlay}
             className={`btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${FOCUS_RING}`}
           >
-            {playing ? <Pause size={14} aria-hidden /> : <Play size={14} aria-hidden />}
+            {playing ? <Pause key="pause" size={14} aria-hidden className="swap-in" /> : <Play key="play" size={14} aria-hidden />}
             {playing ? STUDIO_REMIX.player.pause : STUDIO_REMIX.player.play}
           </button>
           <Tip content={STUDIO_REMIX.player.nextShot}>
@@ -353,7 +401,7 @@ export function ScenePlayer(props: {
             className={`${CARD_BUTTON} inline-flex items-center gap-1.5 text-xs`}
           >
             <Camera size={13} aria-hidden />
-            Use as Start Frame
+            {STUDIO_REMIX.player.useAsStart}
           </button>
         </div>
       </div>

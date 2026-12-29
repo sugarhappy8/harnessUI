@@ -15,7 +15,9 @@
 //!
 //! No Tauri here: the app passes the folder in.
 
-use crate::files::{Disposal, sha256_hex, unified_diff, write_atomic};
+use crate::files::{
+    Disposal, sha256_hex, unified_diff, unix_mode, write_atomic, write_atomic_with_mode,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -51,6 +53,10 @@ enum Before {
         blob: String,
         sha256: String,
         bytes: u64,
+        /// The file's permissions (Unix), so that a deleted script comes back executable.
+        /// Missing in copies made by older app versions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<u32>,
     },
     NotSaved {
         why: NotSavedWhy,
@@ -412,6 +418,7 @@ impl Checkpoints {
                             blob,
                             sha256: sha256_hex(b),
                             bytes: b.len() as u64,
+                            mode: std::fs::metadata(path).ok().as_ref().and_then(unix_mode),
                         }
                     }
                     Err(e) => {
@@ -460,11 +467,11 @@ impl Checkpoints {
 
     /// The change did not happen: the copy made for it is removed.
     pub fn discard(&self, p: Pending) {
-        let inner = self.lock();
-        if let (Some(Before::Saved { blob, .. }), Some(turn)) =
-            (&p.fresh, inner.active.get(&p.chat))
-        {
-            let _ = std::fs::remove_file(turn.dir.join(blob));
+        let _inner = self.lock();
+        // From the folder of the reply it was made for: a slow change can fail after its
+        // reply ended, when another reply in this chat already keeps a copy of that name.
+        if let Some(Before::Saved { blob, .. }) = &p.fresh {
+            let _ = std::fs::remove_file(self.chat_dir(p.chat).join(&p.turn).join(blob));
         }
     }
 
@@ -615,9 +622,11 @@ impl Checkpoints {
                         false
                     }
                 },
-                Before::Saved { blob, sha256, .. } => match std::fs::read(dir.join(blob)) {
+                Before::Saved {
+                    blob, sha256, mode, ..
+                } => match std::fs::read(dir.join(blob)) {
                     Ok(bytes) if &sha256_hex(&bytes) == sha256 => {
-                        match write_atomic(&path, &bytes) {
+                        match write_atomic_with_mode(&path, &bytes, *mode) {
                             Ok(()) => {
                                 e.undone = true;
                                 report.restored.push(e.path.clone());
@@ -736,7 +745,8 @@ impl Checkpoints {
     }
 
     /// Produces a read-only unified diff for one file changed by the reply (0.6.5 B8.4).
-    /// Only paths recorded in that reply's own list are accepted.
+    /// Only paths recorded in that reply's own list are accepted, as they are or as the
+    /// window shows them (`policy::sanitize::visible`: an emoji in a name becomes an escape).
     pub fn diff(&self, chat: i64, first_message_id: i64, path: &str) -> Result<String, DiffError> {
         let _inner = self.lock();
         let (dir, record) = self
@@ -747,6 +757,11 @@ impl Checkpoints {
         let entry = record
             .shown()
             .find(|e| e.path == path)
+            .or_else(|| {
+                record
+                    .shown()
+                    .find(|e| policy::sanitize::visible(&e.path) == path)
+            })
             .ok_or(DiffError::NotInReply)?;
 
         let old_bytes = match &entry.before {
@@ -761,6 +776,7 @@ impl Checkpoints {
                 blob,
                 sha256,
                 bytes,
+                ..
             } => {
                 if *bytes > self.max_file {
                     return Err(DiffError::TooLarge);
@@ -972,7 +988,7 @@ fn read_as_left(path: &Path, after: Option<&str>, max_file: u64) -> AsLeft {
     }
 }
 
-fn digest_hex(bytes: &[u8]) -> String {
+pub(crate) fn digest_hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -1061,6 +1077,24 @@ mod tests {
         e.cp.turns_of(chat).into_iter().map(|(d, _)| d).collect()
     }
 
+    /// The window asks for a file by the path it was given, in which an emoji's invisible
+    /// part is written out.
+    #[test]
+    fn a_diff_is_found_by_the_path_as_it_is_shown() {
+        let e = env();
+        let f = e.work.join("notes \u{2764}\u{FE0F}.txt");
+        std::fs::write(&f, "one\n").unwrap();
+        let _g = e.cp.begin_turn(1, 10);
+        e.cp.set_first_message(1, 11);
+        change(&e, 1, &f, Some("two\n"));
+        let raw = f.display().to_string();
+        let shown = policy::sanitize::visible(&raw);
+        assert_ne!(shown, raw);
+        let diff = e.cp.diff(1, 11, &shown).unwrap();
+        assert!(diff.contains("-one") && diff.contains("+two"), "{diff}");
+        assert_eq!(e.cp.diff(1, 11, &raw).unwrap(), diff);
+    }
+
     #[test]
     fn a_first_change_is_saved_once_and_later_changes_keep_the_first_copy() {
         let e = env();
@@ -1080,6 +1114,63 @@ mod tests {
         let rep = e.cp.replies(1);
         assert_eq!(rep[0].files[0].change, Change::Edited);
         assert_eq!(rep[0].first_message_id, 11);
+    }
+
+    /// A change that fails after its reply ended must not take the next reply's copy.
+    #[test]
+    fn discarding_a_late_change_leaves_the_next_replys_copy() {
+        let e = env();
+        let (old, new) = (e.work.join("old.txt"), e.work.join("new.txt"));
+        std::fs::write(&old, "old").unwrap();
+        std::fs::write(&new, "new").unwrap();
+        let first = e.cp.begin_turn(1, 10);
+        let late = e.cp.snapshot(1, &old, Prior::Bytes(b"old")).unwrap();
+        let late_copy = e.cp.chat_dir(1).join(&late.turn).join("0.bin");
+        assert!(late_copy.is_file());
+        drop(first);
+        let _second = e.cp.begin_turn(1, 20);
+        e.cp.set_first_message(1, 21);
+        change(&e, 1, &new, Some("newer"));
+        e.cp.discard(late);
+        assert!(!late_copy.exists());
+        let (dir, _) = e.cp.turns_of(1).remove(0);
+        assert_eq!(std::fs::read_to_string(dir.join("0.bin")).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn undo_and_redo_keep_a_files_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let e = env();
+        let (script, secret, remade) = (
+            e.work.join("build.sh"),
+            e.work.join(".env"),
+            e.work.join("remade.sh"),
+        );
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        for (p, m) in [(&script, 0o755), (&secret, 0o600), (&remade, 0o755)] {
+            std::fs::write(p, "one").unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        }
+        let g = e.cp.begin_turn(1, 10);
+        e.cp.set_first_message(1, 11);
+        change(&e, 1, &script, None);
+        change(&e, 1, &secret, Some("two"));
+        change(&e, 1, &remade, None);
+        change(&e, 1, &remade, Some("two"));
+        drop(g);
+        assert_eq!(e.cp.undo(1, 11, &e.trash).restored.len(), 3);
+        assert_eq!(mode(&script), 0o755);
+        assert_eq!(mode(&secret), 0o600);
+        assert_eq!(mode(&remade), 0o755);
+        e.cp.redo(1, 11, &e.trash);
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "two");
+        assert_eq!(mode(&secret), 0o600);
+        // A record made before permissions were kept is still read.
+        let old: Before =
+            serde_json::from_str(r#"{"kind":"saved","blob":"0.bin","sha256":"x","bytes":1}"#)
+                .unwrap();
+        assert!(matches!(old, Before::Saved { mode: None, .. }));
     }
 
     #[test]
@@ -1590,12 +1681,14 @@ mod tests {
             blob: "copy".into(),
             sha256: sha256_hex(b"hello"),
             bytes: 5,
+            mode: None,
         };
         assert!(still_as_undone(&p, &ok));
         let wrong_len = Before::Saved {
             blob: "copy".into(),
             sha256: sha256_hex(b"hello"),
             bytes: 4,
+            mode: None,
         };
         assert!(!still_as_undone(&p, &wrong_len));
     }

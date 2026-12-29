@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Download } from "lucide-react";
+import { Download, ImagePlus } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { DownloadGroup, ErrorInfo, ImageFileOffer, InstalledModel } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
@@ -8,6 +8,7 @@ import { toErrorInfo, useApp } from "../../store/app";
 import { isLoadedNow, reloadModel } from "../../store/modelChange";
 import { visiblePath } from "../FolderChip";
 import { tokenAction } from "./gated";
+import { FOCUS_RING } from "../ui/styles";
 import { Tip } from "../ui/Tip";
 
 /** Whether the model loads with an image file it can read (the "vision" badge). */
@@ -140,13 +141,23 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
   }
 
   const loadedNow = isLoadedNow(runtime, m.path);
-  const reload = () => void reloadModel(useApp.getState().runtime, true).catch((err) => setError(toErrorInfo(err)));
+  async function reload() {
+    try {
+      if (!(await reloadModel(useApp.getState().runtime, true))) return;
+      // Loaded with what was asked for: the row says how that went, not to reload again.
+      setFinished(false);
+      setTriedAgain(false);
+      onChanged();
+    } catch (err) {
+      setError(toErrorInfo(err));
+    }
+  }
+  const link = `inline-flex h-6 items-center gap-1 rounded-md px-1.5 hover:bg-bg-muted hover:text-fg disabled:opacity-60 ${FOCUS_RING}`;
   const reloadButton = loadedNow && (
-    <button type="button" onClick={reload} className="underline hover:text-fg">
+    <button type="button" onClick={() => void reload()} className={link}>
       Reload
     </button>
   );
-  const link = "flex items-center gap-1 underline hover:text-fg disabled:opacity-50";
 
   const lines: ReactNode[] = [];
   if (unreadable && !finished && !triedAgain) {
@@ -209,13 +220,12 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
           {IMAGE_FILE_WORDS.looking}
         </span>
       ) : (
-        // [0.5.0 B18.2] The button, and one line under it saying what it does.
-        <div key="look" className="flex flex-col items-start gap-0.5">
+        // [0.5.0 B18.2] The button; its tooltip says what it does.
+        <Tip key="look" content={IMAGE_FILE_WORDS.lookWhy}>
           <button type="button" onClick={() => void look()} className={link}>
-            {IMAGE_FILE_WORDS.look}
+            <ImagePlus size={12} aria-hidden /> {IMAGE_FILE_WORDS.look}
           </button>
-          <span>{IMAGE_FILE_WORDS.lookWhy}</span>
-        </div>
+        </Tip>
       ),
     );
   }
@@ -236,5 +246,5 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
     }
   }
   if (lines.length === 0) return null;
-  return <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">{lines}</div>;
+  return <div className="flex flex-wrap items-center gap-x-1 [&>span]:mx-1.5">{lines}</div>;
 }

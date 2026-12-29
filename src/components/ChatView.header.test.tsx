@@ -61,6 +61,7 @@ const { useApp } = await import("../store/app");
 const { useHeader, openToolsPanel } = await import("../store/header");
 const { useApprovalMode } = await import("../lib/approvalMode");
 const { useChatFolders } = await import("./FolderChip");
+const { useProjects } = await import("../store/projects");
 const { useRestartNote, useWaiting } = await import("../store/modelChange");
 const { UiProviders } = await import("./ui/UiProviders");
 const { ChatView } = await import("./ChatView");
@@ -236,6 +237,80 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     expect(within(header2).getByRole("button", { name: "Full access" }).textContent).toContain("Full access");
     expect(header2.querySelector("[data-folder-chip]")?.textContent).toContain("Whole computer");
     expect(header2.querySelector("[data-cloud-mark]")).toBeTruthy();
+  });
+
+  it("one row in the narrowest header: words go by the header's width, their buttons keep their names and tips", async () => {
+    ipcMock.getChatApprovalMode.mockResolvedValue("fullAccess");
+    useApprovalMode.setState({ modes: { 1: "fullAccess" }, defaultMode: "ask" });
+    useApp.setState({ runtime: runtimeReady({ state: "starting", progress: null }) });
+    await renderChat();
+    const header = document.querySelector("header[data-chat-header]") as HTMLElement;
+    expect(header.className).toContain("flex-nowrap");
+    const gone = (button: HTMLElement, words: string, below: string) => {
+      const span = within(button).getByText(words);
+      expect(span.className).toContain(`@max-[${below}]`);
+      expect(button.getAttribute("data-tip")).toBeTruthy();
+    };
+    // Whole computer first, then Full access; the status chip's word last.
+    const chip = header.querySelector("[data-folder-chip]") as HTMLElement;
+    expect(chip.getAttribute("aria-label")).toBe("Folders for this chat: Whole computer");
+    gone(chip, "Whole computer", "38rem");
+    gone(within(header).getByRole("button", { name: "Full access" }), "Full access", "27rem");
+    gone(within(header).getByRole("button", { name: "Loading the model" }), "Loading", "24rem");
+    // A percentage is short enough to stay.
+    act(() => useApp.setState({ runtime: runtimeReady({ state: "starting", progress: 0.45 }) }));
+    expect(within(header).getByText("45%").className).not.toContain("@max-");
+  });
+
+  it("the chat's project is always in More, and gives way first in the row", async () => {
+    useProjects.setState({ projects: [{ id: 7, name: "Garden" }] as ReturnType<typeof useProjects.getState>["projects"], dialog: null });
+    useApp.setState({ detail: chatDetail({ projectId: 7 }) });
+    try {
+      for (const width of [450, 1000]) {
+        measure.setWidth(width);
+        await renderChat();
+        const link = document.querySelector("header [data-project-link]") as HTMLElement;
+        expect(link.className).toContain("shrink-[100]!");
+        expect(link.className).toContain("@max-[28rem]/header:hidden");
+        expect(link.getAttribute("data-tip")).toContain("Project: Garden");
+        const menu = await openMore();
+        await act(async () => {
+          fireEvent.click(within(menu).getByRole("menuitem", { name: "Project: Garden" }));
+        });
+        expect(useProjects.getState().dialog).toBe(7);
+        useProjects.setState({ dialog: null });
+        cleanup();
+      }
+    } finally {
+      useProjects.setState({ projects: [] });
+    }
+  });
+
+  it("Thinking's words: the model's own setting in one word, a picked level by its name, and always its tip", async () => {
+    measure.setWidth(1000);
+    useApp.setState({ runtime: runtimeReady({ thinking: true }), detail: chatDetail({ thinking: true }) });
+    await renderChat();
+    const words = (name: string) => {
+      const button = screen.getByRole("button", { name });
+      expect(button.getAttribute("data-tip")).toBe(name);
+      return button.querySelector("[data-thinking-words]") as HTMLElement;
+    };
+    expect(words("Thinking: Model's setting").textContent).toBe("Thinking: Model's setting");
+    expect(words("Thinking: Model's setting").querySelector("span")?.className).toBe("hidden @min-[84rem]/header:inline");
+    cleanup();
+
+    useApp.setState({ detail: chatDetail({ thinking: false }) });
+    await renderChat();
+    expect(words("Thinking: Off").textContent).toBe("Thinking: Off");
+    expect(words("Thinking: Off").className).not.toContain("hidden");
+    expect(words("Thinking: Off").querySelector("span")?.className).toBe("@max-[72rem]/header:hidden");
+    cleanup();
+
+    // Full access in words needs the room: under 72rem Thinking is its icon.
+    ipcMock.getChatApprovalMode.mockResolvedValue("fullAccess");
+    useApprovalMode.setState({ modes: { 1: "fullAccess" }, defaultMode: "ask" });
+    await renderChat();
+    expect(words("Thinking: Off").className).toContain("@max-[72rem]/header:hidden");
   });
 
   it("B1: More lists Tools, the folder, Thinking only for a thinking model, System prompt and Panel, then the usage line", async () => {
@@ -453,11 +528,13 @@ describe("ChatView header (0.5.0 B1.1)", () => {
   it("B2: a wide header's usage line is crowded only while the chat's buttons are there", async () => {
     measure.setWidth(1000);
     await renderChat();
-    expect(document.querySelector('[data-usage="medium"]')?.className).toBe("hidden @6xl:inline @7xl:hidden");
+    expect(document.querySelector('[data-usage="one"]')).toBeTruthy();
+    expect(document.querySelector('[data-usage="medium"]')).toBeNull();
     cleanup();
     useApp.setState({ detail: null });
     await renderChat();
-    expect(document.querySelector('[data-usage="medium"]')?.className).toBe("hidden @3xl:inline @5xl:hidden");
+    expect(document.querySelector('[data-usage="one"]')).toBeNull();
+    expect(document.querySelector('[data-usage="medium"]')).toBeTruthy();
   });
 
   it("B1: with no chat open the compact header is Show chats, the model chip and the usage line, with no More and no status chip", async () => {

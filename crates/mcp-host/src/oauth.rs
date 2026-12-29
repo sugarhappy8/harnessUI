@@ -12,7 +12,8 @@
 //!   `mcp.oauth:<server_id>`.
 //! - **M4 (Resource binding):** Tokens include `resource` in the exchange/refresh and are attached
 //!   only when the stored `resource` matches the MCP server's resolved URL.
-//! - **M5 (Single refresh):** Refresh runs shortly before expiry or at most once on HTTP 401.
+//! - **M5 (Single refresh):** Refresh runs shortly before expiry or at most once on HTTP 401,
+//!   whether the server refuses the token at connect or in the middle of a session.
 //! - **M7 (Safe browser open):** Only an `https://` URL whose host matches the discovered
 //!   authorization server's host is ever passed to the browser opener.
 //! - **M8 (Single network door):** Production HTTP traffic goes exclusively through
@@ -43,10 +44,15 @@ pub const CALLBACK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum request bytes accepted on the loopback callback socket (8 KiB).
 const CALLBACK_MAX_REQUEST_BYTES: usize = 8 * 1024;
+/// Maximum connections read at the same time on the loopback callback socket.
+const CALLBACK_MAX_CONNECTIONS: usize = 16;
 /// Maximum timeout for RFC 7009 best-effort token revocation on sign-out.
 pub const REVOCATION_TIMEOUT: Duration = Duration::from_secs(10);
 /// Standard HTTP timeout for discovery, dynamic registration, and token requests.
 const OAUTH_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the MCP server gets to answer the request for its sign-in challenge. It is only
+/// a hint, so a server that does not answer it delays the sign-in no longer than this.
+const CHALLENGE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Renew access tokens when within this many milliseconds of expiry (60 s).
 const REFRESH_LEEWAY_MS: i64 = 60_000;
 
@@ -195,11 +201,14 @@ impl OAuthHttp for NetOAuthHttp {
             .await
             .map_err(|e| OAuthError::Http(e.without_url().to_string()))?;
         let status = resp.status().as_u16();
-        let www_authenticate = resp
+        // A server can send several challenges, each in its own header.
+        let challenges: Vec<&str> = resp
             .headers()
-            .get("www-authenticate")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
+            .get_all("www-authenticate")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        let www_authenticate = (!challenges.is_empty()).then(|| challenges.join(", "));
         let bytes = resp
             .bytes()
             .await
@@ -282,6 +291,8 @@ pub struct DiscoveredAuth {
     pub revocation_endpoint: Option<Url>,
     /// Canonical resource URL (the MCP server URL).
     pub resource: String,
+    /// The scopes to ask for (separated by spaces), when the MCP server names them.
+    pub scope: Option<String>,
 }
 
 /// Random PKCE S256 verifier/challenge and single-use `state`.
@@ -401,6 +412,8 @@ pub fn validate_browser_url(url: &Url, expected_host: &str) -> Result<(), OAuthE
 struct ProtectedResourceMetadata {
     #[serde(default)]
     authorization_servers: Vec<String>,
+    #[serde(default)]
+    scopes_supported: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -411,17 +424,29 @@ struct AuthServerMetadata {
     revocation_endpoint: Option<String>,
 }
 
-/// Extracts `resource_metadata="..."` from a `WWW-Authenticate` header, if present.
-fn parse_resource_metadata_header(header: &str) -> Option<String> {
-    let idx = header.find("resource_metadata=")?;
-    let rest = &header[idx + "resource_metadata=".len()..];
-    if let Some(quoted) = rest.strip_prefix('"') {
-        let end = quoted.find('"')?;
-        Some(quoted[..end].to_string())
-    } else {
-        let end = rest.find([',', ' ']).unwrap_or(rest.len());
-        Some(rest[..end].to_string())
+/// The value of parameter `name` in a `WWW-Authenticate` header, if present.
+fn challenge_param(header: &str, name: &str) -> Option<String> {
+    let mut quoted = false;
+    let mut boundary = true;
+    for (at, c) in header.char_indices() {
+        if !quoted
+            && boundary
+            && let Some(rest) = header.get(at + name.len()..)
+            && let Some(value) = rest.strip_prefix('=')
+            && header[at..at + name.len()].eq_ignore_ascii_case(name)
+        {
+            let end = match value.strip_prefix('"') {
+                Some(inner) => return inner.find('"').map(|end| inner[..end].to_owned()),
+                None => value.find([',', ' ']).unwrap_or(value.len()),
+            };
+            return Some(value[..end].to_owned());
+        }
+        if c == '"' {
+            quoted = !quoted;
+        }
+        boundary = matches!(c, ' ' | ',');
     }
+    None
 }
 
 fn origin_url(url: &Url) -> Result<Url, OAuthError> {
@@ -432,6 +457,42 @@ fn origin_url(url: &Url) -> Result<Url, OAuthError> {
     Ok(base)
 }
 
+/// Asks the MCP server itself, without credentials, for its sign-in challenge: a server
+/// that needs a sign-in answers HTTP 401 and names its metadata and scopes there (RFC
+/// 9728). `None` when it cannot be asked or sends no challenge.
+async fn sign_in_challenge(http: &dyn OAuthHttp, mcp_url: &Url) -> Option<String> {
+    let resp = http
+        .send(OAuthHttpRequest {
+            method: HttpMethod::Post,
+            url: mcp_url.clone(),
+            content_type: Some("application/json".into()),
+            body: br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_vec(),
+            timeout: CHALLENGE_TIMEOUT,
+        })
+        .await
+        .ok()?;
+    (resp.status == 401)
+        .then_some(resp.www_authenticate)
+        .flatten()
+}
+
+fn get(url: Url) -> OAuthHttpRequest {
+    OAuthHttpRequest {
+        method: HttpMethod::Get,
+        url,
+        content_type: None,
+        body: Vec::new(),
+        timeout: OAUTH_HTTP_TIMEOUT,
+    }
+}
+
+/// `path` on `url`'s own origin.
+fn well_known(url: &Url, path: &str) -> Result<Url, OAuthError> {
+    let mut out = origin_url(url)?;
+    out.set_path(path);
+    Ok(out)
+}
+
 /// Discovers and validates the OAuth 2.1 endpoints for `mcp_url` (RFC 9728 + RFC 8414).
 pub async fn discover(http: &dyn OAuthHttp, mcp_url: &Url) -> Result<DiscoveredAuth, OAuthError> {
     if mcp_url.scheme() != "https" {
@@ -439,79 +500,108 @@ pub async fn discover(http: &dyn OAuthHttp, mcp_url: &Url) -> Result<DiscoveredA
             "Hosted MCP sign-in requires an https server address.".into(),
         ));
     }
-    let origin = origin_url(mcp_url)?;
+    let challenge = sign_in_challenge(http, mcp_url).await;
 
-    // Step 1: Try Protected Resource Metadata (RFC 9728).
-    let mut prm_url = origin.clone();
-    prm_url.set_path("/.well-known/oauth-protected-resource");
-    let mut auth_server_base: Option<Url> = None;
-
-    if let Ok(resp) = http
-        .send(OAuthHttpRequest {
-            method: HttpMethod::Get,
-            url: prm_url,
-            content_type: None,
-            body: Vec::new(),
-            timeout: OAUTH_HTTP_TIMEOUT,
-        })
-        .await
+    // Step 1: Protected Resource Metadata (RFC 9728): where the server's challenge says,
+    // then the well-known address for its path, then the one for its origin.
+    let mut places: Vec<Url> = Vec::new();
+    if let Some(named) = challenge
+        .as_deref()
+        .and_then(|c| challenge_param(c, "resource_metadata"))
     {
-        if resp.status == 200
+        // An address that breaks the rules is not asked; the well-known ones still are.
+        match validate_auth_url(mcp_url, &named) {
+            Ok(url) => places.push(url),
+            Err(error) => {
+                tracing::debug!(%error, "the MCP server named an unusable metadata address");
+            }
+        }
+    }
+    let mcp_path = mcp_url.path().trim_matches('/');
+    if !mcp_path.is_empty() {
+        places.push(well_known(
+            mcp_url,
+            &format!("/.well-known/oauth-protected-resource/{mcp_path}"),
+        )?);
+    }
+    places.push(well_known(
+        mcp_url,
+        "/.well-known/oauth-protected-resource",
+    )?);
+    let mut auth_server_base: Option<Url> = None;
+    let mut scopes: Vec<String> = Vec::new();
+    for place in places {
+        if let Ok(resp) = http.send(get(place)).await
+            && resp.status == 200
             && let Ok(prm) = serde_json::from_slice::<ProtectedResourceMetadata>(&resp.body)
             && let Some(first) = prm.authorization_servers.first()
         {
             auth_server_base = Some(validate_auth_url(mcp_url, first)?);
-        } else if let Some(www) = resp.www_authenticate.as_deref()
-            && let Some(meta_raw) = parse_resource_metadata_header(www)
-        {
-            let meta_url = validate_auth_url(mcp_url, &meta_raw)?;
-            if let Ok(r2) = http
-                .send(OAuthHttpRequest {
-                    method: HttpMethod::Get,
-                    url: meta_url,
-                    content_type: None,
-                    body: Vec::new(),
-                    timeout: OAUTH_HTTP_TIMEOUT,
-                })
-                .await
-                && r2.status == 200
-                && let Ok(prm) = serde_json::from_slice::<ProtectedResourceMetadata>(&r2.body)
-                && let Some(first) = prm.authorization_servers.first()
-            {
-                auth_server_base = Some(validate_auth_url(mcp_url, first)?);
-            }
+            scopes = prm.scopes_supported;
+            break;
         }
     }
+    let scope = challenge
+        .as_deref()
+        .and_then(|c| challenge_param(c, "scope"))
+        .or_else(|| Some(scopes.join(" ")))
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
 
-    // Step 2: Fetch Authorization Server Metadata (RFC 8414).
-    let issuer = auth_server_base.unwrap_or_else(|| origin.clone());
-    let mut as_meta_url = origin_url(&issuer)?;
+    // Step 2: Authorization Server Metadata (RFC 8414), or the OpenID Connect document
+    // that some servers publish instead.
+    let issuer = match auth_server_base {
+        Some(url) => url,
+        None => origin_url(mcp_url)?,
+    };
     let issuer_path = issuer.path().trim_matches('/');
-    if issuer_path.is_empty() {
-        as_meta_url.set_path("/.well-known/oauth-authorization-server");
+    let places = if issuer_path.is_empty() {
+        vec![
+            "/.well-known/oauth-authorization-server".to_owned(),
+            "/.well-known/openid-configuration".to_owned(),
+        ]
     } else {
-        as_meta_url.set_path(&format!(
-            "/.well-known/oauth-authorization-server/{issuer_path}"
-        ));
+        vec![
+            format!("/.well-known/oauth-authorization-server/{issuer_path}"),
+            format!("/.well-known/openid-configuration/{issuer_path}"),
+            format!("/{issuer_path}/.well-known/openid-configuration"),
+        ]
+    };
+    let mut found: Option<AuthServerMetadata> = None;
+    // What the first address answered explains a failure best.
+    let mut problem: Option<OAuthError> = None;
+    for place in places {
+        let resp = match http.send(get(well_known(&issuer, &place)?)).await {
+            Ok(resp) => resp,
+            Err(error) => return Err(problem.unwrap_or(error)),
+        };
+        let failure = if resp.status != 200 {
+            OAuthError::Protocol(format!(
+                "The server did not publish OAuth sign-in metadata (HTTP {}).",
+                resp.status
+            ))
+        } else {
+            match serde_json::from_slice::<AuthServerMetadata>(&resp.body) {
+                Err(_) => OAuthError::Protocol("Could not read OAuth sign-in metadata.".into()),
+                Ok(meta) if meta.authorization_endpoint.is_none() => {
+                    OAuthError::Protocol("Missing authorization_endpoint.".into())
+                }
+                Ok(meta) if meta.token_endpoint.is_none() => {
+                    OAuthError::Protocol("Missing token_endpoint.".into())
+                }
+                Ok(meta) => {
+                    found = Some(meta);
+                    break;
+                }
+            }
+        };
+        problem.get_or_insert(failure);
     }
-
-    let resp = http
-        .send(OAuthHttpRequest {
-            method: HttpMethod::Get,
-            url: as_meta_url,
-            content_type: None,
-            body: Vec::new(),
-            timeout: OAUTH_HTTP_TIMEOUT,
-        })
-        .await?;
-    if resp.status != 200 {
-        return Err(OAuthError::Protocol(format!(
-            "The server did not publish OAuth sign-in metadata (HTTP {}).",
-            resp.status
-        )));
-    }
-    let meta: AuthServerMetadata = serde_json::from_slice(&resp.body)
-        .map_err(|_| OAuthError::Protocol("Could not read OAuth sign-in metadata.".into()))?;
+    let Some(meta) = found else {
+        return Err(problem.unwrap_or_else(|| {
+            OAuthError::Protocol("Could not read OAuth sign-in metadata.".into())
+        }));
+    };
 
     let authorization_endpoint = validate_auth_url(
         mcp_url,
@@ -545,6 +635,7 @@ pub async fn discover(http: &dyn OAuthHttp, mcp_url: &Url) -> Result<DiscoveredA
         registration_endpoint,
         revocation_endpoint,
         resource: mcp_url.to_string(),
+        scope,
     })
 }
 
@@ -555,23 +646,31 @@ struct RegistrationResponse {
     client_secret: Option<String>,
 }
 
-/// Registers a dynamic public OAuth client (RFC 7591) when supported by the server.
+/// Registers a dynamic public OAuth client (RFC 7591). An authorization server that offers no
+/// registration knows only client IDs handed out in advance, which this app has none of, so
+/// that is an error: its sign-in page would refuse a made-up one.
 pub async fn register_client(
     http: &dyn OAuthHttp,
     discovered: &DiscoveredAuth,
     redirect_uri: &str,
 ) -> Result<(String, Option<String>), OAuthError> {
     let Some(reg_url) = discovered.registration_endpoint.clone() else {
-        return Ok(("harnessui".to_string(), None));
+        return Err(OAuthError::Protocol(format!(
+            "{} does not let apps register themselves, so signing in from this app is not possible. If the service offers an access token, set it as the server's Authorization header instead.",
+            discovered.auth_host
+        )));
     };
-    let body = serde_json::to_vec(&serde_json::json!({
+    let mut body = serde_json::json!({
         "client_name": "harnessUI",
         "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
-    }))
-    .map_err(|e| OAuthError::Protocol(e.to_string()))?;
+    });
+    if let Some(scope) = &discovered.scope {
+        body["scope"] = scope.as_str().into();
+    }
+    let body = serde_json::to_vec(&body).map_err(|e| OAuthError::Protocol(e.to_string()))?;
     let resp = http
         .send(OAuthHttpRequest {
             method: HttpMethod::Post,
@@ -608,6 +707,9 @@ pub fn build_authorize_url(
         .append_pair("code_challenge_method", "S256")
         .append_pair("state", &pkce.state)
         .append_pair("resource", &discovered.resource);
+    if let Some(scope) = &discovered.scope {
+        url.query_pairs_mut().append_pair("scope", scope);
+    }
     validate_browser_url(&url, &discovered.auth_host)?;
     Ok(url)
 }
@@ -652,37 +754,24 @@ impl CallbackListener {
     ) -> Result<String, OAuthError> {
         let deadline = tokio::time::sleep(timeout);
         tokio::pin!(deadline);
+        // Each connection is read in its own task: a browser can open one it sends nothing
+        // on, which must not hold up the one with the code, Cancel or the deadline.
+        let mut reading = tokio::task::JoinSet::new();
         loop {
-            let accept = tokio::select! {
+            let (mut stream, buf) = tokio::select! {
                 _ = cancel.cancelled() => return Err(OAuthError::Cancelled),
                 _ = &mut deadline => return Err(OAuthError::TimedOut),
-                res = self.listener.accept() => res,
-            };
-            let Ok((mut stream, _)) = accept else {
-                continue;
-            };
-            let mut buf = Vec::with_capacity(1024);
-            let mut chunk = [0u8; 1024];
-            let read_ok = tokio::time::timeout(CALLBACK_READ_TIMEOUT, async {
-                loop {
-                    let n = stream.read(&mut chunk).await.unwrap_or(0);
-                    if n == 0 {
-                        break;
+                accepted = self.listener.accept(), if reading.len() < CALLBACK_MAX_CONNECTIONS => {
+                    if let Ok((stream, _)) = accepted {
+                        reading.spawn(read_callback_request(stream));
                     }
-                    let take = n.min(CALLBACK_MAX_REQUEST_BYTES.saturating_sub(buf.len()));
-                    buf.extend_from_slice(&chunk[..take]);
-                    if buf.windows(4).any(|w| w == b"\r\n\r\n")
-                        || buf.len() >= CALLBACK_MAX_REQUEST_BYTES
-                    {
-                        break;
-                    }
+                    continue;
                 }
-            })
-            .await
-            .is_ok();
-            if !read_ok {
-                continue;
-            }
+                Some(read) = reading.join_next() => match read {
+                    Ok(Some(request)) => request,
+                    Ok(None) | Err(_) => continue,
+                },
+            };
             let first_line = String::from_utf8_lossy(&buf)
                 .lines()
                 .next()
@@ -729,6 +818,31 @@ impl CallbackListener {
             return Ok(code);
         }
     }
+}
+
+/// Reads one request up to the end of its headers, or [`CALLBACK_MAX_REQUEST_BYTES`]. `None`
+/// when that takes longer than [`CALLBACK_READ_TIMEOUT`].
+async fn read_callback_request(
+    mut stream: tokio::net::TcpStream,
+) -> Option<(tokio::net::TcpStream, Vec<u8>)> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+    tokio::time::timeout(CALLBACK_READ_TIMEOUT, async {
+        loop {
+            let n = stream.read(&mut chunk).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            let take = n.min(CALLBACK_MAX_REQUEST_BYTES.saturating_sub(buf.len()));
+            buf.extend_from_slice(&chunk[..take]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() >= CALLBACK_MAX_REQUEST_BYTES {
+                break;
+            }
+        }
+    })
+    .await
+    .ok()?;
+    Some((stream, buf))
 }
 
 async fn write_http_response(
@@ -820,9 +934,14 @@ pub async fn exchange_code(
     })
 }
 
-/// Returns whether a stored token matches `mcp_url` (M4) and needs refresh at `now_ms`.
+/// Returns whether a stored token belongs to `mcp_url` (M4). Two spellings of one URL are the
+/// same server: the record holds the normalised form (`https://mcp.example.com/`), the config
+/// whatever the user wrote (`https://MCP.example.com:443`).
 pub fn token_matches_resource(record: &OAuthTokenRecord, mcp_url: &str) -> bool {
-    record.resource == mcp_url
+    match (Url::parse(&record.resource), Url::parse(mcp_url)) {
+        (Ok(resource), Ok(url)) => resource == url,
+        _ => record.resource == mcp_url,
+    }
 }
 
 /// Returns true if `record` is within 60 seconds of expiry at `now_ms`.
@@ -1017,6 +1136,28 @@ mod tests {
             &rec,
             "https://other.example.com/v1"
         ));
+        // The config's spelling of the same URL.
+        let bare = OAuthTokenRecord {
+            resource: "https://mcp.example.com/".into(),
+            ..rec.clone()
+        };
+        for same in [
+            "https://mcp.example.com",
+            "https://MCP.example.com/",
+            "https://mcp.example.com:443",
+        ] {
+            assert!(token_matches_resource(&bare, same), "{same}");
+        }
+        for other in [
+            "http://mcp.example.com/",
+            "https://mcp.example.com:8443/",
+            "https://mcp.example.com/other",
+            "https://mcp.example.com/?x=1",
+            "https://mcp.example.com.evil.net/",
+            "not a url",
+        ] {
+            assert!(!token_matches_resource(&bare, other), "{other}");
+        }
         let dbg = format!("{rec:?}");
         assert!(!dbg.contains("secret-access-token-xyz"));
     }
@@ -1059,6 +1200,41 @@ mod tests {
 
         // 3. Listener is closed: a new connection fails.
         assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_idle_connection_holds_up_neither_the_code_nor_cancel() {
+        for cancelled in [false, true] {
+            let listener = CallbackListener::bind().await.unwrap();
+            let addr = listener.local_addr();
+            let cancel = CancellationToken::new();
+            let token = cancel.clone();
+            let task =
+                tokio::spawn(
+                    async move { listener.wait_for_code("s", CALLBACK_TIMEOUT, token).await },
+                );
+            // A browser's speculative connection: accepted first, and nothing is sent on it.
+            let _idle = tokio::net::TcpStream::connect(addr).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if cancelled {
+                cancel.cancel();
+            } else {
+                let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+                socket
+                    .write_all(b"GET /callback?state=s&code=c HTTP/1.1\r\n\r\n")
+                    .await
+                    .unwrap();
+            }
+            let result = tokio::time::timeout(CALLBACK_READ_TIMEOUT / 2, task)
+                .await
+                .expect("not held up")
+                .unwrap();
+            if cancelled {
+                assert!(matches!(result, Err(OAuthError::Cancelled)));
+            } else {
+                assert_eq!(result.unwrap(), "c");
+            }
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1115,6 +1291,171 @@ mod tests {
         };
         assert!(revoke_best_effort(&fake, &right_host).await);
         assert_eq!(fake.seen.lock().unwrap().len(), 1);
+    }
+
+    fn answer(status: u16, challenge: Option<&str>, body: &str) -> OAuthHttpResponse {
+        OAuthHttpResponse {
+            status,
+            www_authenticate: challenge.map(str::to_owned),
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    /// A fake web: the answers by URL, and 404 for everything else.
+    fn web(pages: Vec<(&'static str, OAuthHttpResponse)>) -> FakeHttp {
+        FakeHttp::new(move |req| {
+            Ok(pages
+                .iter()
+                .find(|(url, _)| *url == req.url.as_str())
+                .map_or_else(|| answer(404, None, ""), |(_, page)| page.clone()))
+        })
+    }
+
+    const ENDPOINTS: &str = r#"{
+        "authorization_endpoint":"https://auth.example.com/authorize",
+        "token_endpoint":"https://auth.example.com/token"
+    }"#;
+
+    #[tokio::test]
+    async fn discovery_follows_the_servers_own_challenge() {
+        let fake = web(vec![
+            (
+                "https://mcp.example.com/mcp",
+                answer(
+                    401,
+                    Some(
+                        "Bearer error_description=\"needs scope=none\", resource_metadata=\"https://meta.example.com/prm\", scope=\"files:read files:write\"",
+                    ),
+                    "",
+                ),
+            ),
+            (
+                "https://meta.example.com/prm",
+                answer(
+                    200,
+                    None,
+                    r#"{"authorization_servers":["https://auth.example.com/tenant"],"scopes_supported":["all"]}"#,
+                ),
+            ),
+            (
+                "https://auth.example.com/tenant/.well-known/openid-configuration",
+                answer(200, None, ENDPOINTS),
+            ),
+        ]);
+        let mcp = Url::parse("https://mcp.example.com/mcp").unwrap();
+        let found = discover(&fake, &mcp).await.unwrap();
+        assert_eq!(found.auth_host, "auth.example.com");
+        assert_eq!(found.scope.as_deref(), Some("files:read files:write"));
+        let url = build_authorize_url(
+            &found,
+            "c",
+            "http://127.0.0.1:9/callback",
+            &PkceState::generate(),
+        )
+        .unwrap();
+        assert!(
+            url.query_pairs()
+                .any(|(k, v)| k == "scope" && v == "files:read files:write"),
+            "{url}"
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_tries_the_well_known_address_of_the_servers_path() {
+        let fake = web(vec![
+            // Many sites answer an unknown address with their own page and HTTP 200.
+            (
+                "https://auth.example.com/.well-known/oauth-authorization-server",
+                answer(200, None, "<!doctype html>"),
+            ),
+            (
+                "https://mcp.example.com/.well-known/oauth-protected-resource/v1/mcp",
+                answer(
+                    200,
+                    None,
+                    r#"{"authorization_servers":["https://auth.example.com"],"scopes_supported":["a","b"]}"#,
+                ),
+            ),
+            (
+                "https://auth.example.com/.well-known/openid-configuration",
+                answer(200, None, ENDPOINTS),
+            ),
+        ]);
+        let mcp = Url::parse("https://mcp.example.com/v1/mcp").unwrap();
+        let found = discover(&fake, &mcp).await.unwrap();
+        assert_eq!(found.scope.as_deref(), Some("a b"));
+        assert_eq!(
+            found.token_endpoint.as_str(),
+            "https://auth.example.com/token"
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_never_asks_an_address_that_breaks_the_rules() {
+        // The challenge names a private address; nothing else is published.
+        let fake = web(vec![(
+            "https://mcp.example.com/mcp",
+            answer(
+                401,
+                Some("Bearer resource_metadata=https://192.168.1.1/prm"),
+                "",
+            ),
+        )]);
+        let mcp = Url::parse("https://mcp.example.com/mcp").unwrap();
+        let error = discover(&fake, &mcp).await.unwrap_err();
+        assert!(error.to_string().contains("HTTP 404"), "{error}");
+        assert!(
+            fake.seen
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|url| url.host_str() == Some("mcp.example.com")),
+        );
+        // An authorization server on such an address still ends the sign-in.
+        let fake = web(vec![(
+            "https://mcp.example.com/.well-known/oauth-protected-resource",
+            answer(
+                200,
+                None,
+                r#"{"authorization_servers":["https://192.168.1.1"]}"#,
+            ),
+        )]);
+        assert!(matches!(
+            discover(&fake, &mcp).await,
+            Err(OAuthError::InvalidUrl(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_server_without_registration_is_a_clear_error() {
+        let fake = web(vec![(
+            "https://mcp.example.com/.well-known/oauth-authorization-server",
+            answer(200, None, ENDPOINTS),
+        )]);
+        let mcp = Url::parse("https://mcp.example.com/mcp").unwrap();
+        let found = discover(&fake, &mcp).await.unwrap();
+        assert_eq!(found.scope, None);
+        let error = register_client(&fake, &found, "http://127.0.0.1:9/callback")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("auth.example.com does not let apps register themselves"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn challenge_parameters_are_read_whole() {
+        let header = r#"Basic realm="x, scope=no", Bearer Resource_Metadata="https://a/b", xscope=1, scope=read"#;
+        assert_eq!(
+            challenge_param(header, "resource_metadata").as_deref(),
+            Some("https://a/b")
+        );
+        assert_eq!(challenge_param(header, "scope").as_deref(), Some("read"));
+        assert_eq!(challenge_param(header, "error"), None);
+        assert_eq!(challenge_param("Bearer scope=\"open", "scope"), None);
+        assert_eq!(challenge_param("é scope", "scope"), None);
     }
 
     #[tokio::test]

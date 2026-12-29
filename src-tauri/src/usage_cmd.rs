@@ -73,12 +73,21 @@ struct Worker {
     sampling_since: Arc<Mutex<Option<Instant>>>,
     /// Samples finished so far.
     finished: Arc<AtomicU64>,
-    /// `finished` when a request to this thread ran out of time: stuck until another
-    /// sample finishes.
+    /// `finished` when a request to this thread was sent that then ran out of time: stuck
+    /// until another sample finishes.
     timed_out_at: Option<u64>,
 }
 
 impl Worker {
+    /// A request ran out of time that was sent when `finished_before` samples had finished.
+    /// One that finished since shows that the thread still works: it is then not stuck on
+    /// this request's account (a stuck one gets no requests, so it would stay so for good).
+    fn ran_out(&mut self, finished_before: u64) {
+        if self.finished.load(Ordering::SeqCst) == finished_before {
+            self.timed_out_at = Some(finished_before);
+        }
+    }
+
     /// A request ran out of time and no sample finished since, or a sample has run longer
     /// than `limit`.
     fn stuck(&self, limit: Duration) -> bool {
@@ -175,7 +184,7 @@ impl UsageReader {
         // its way is started again once.
         for _ in 0..2 {
             let (reply, answer) = tokio::sync::oneshot::channel();
-            let id = {
+            let (id, finished_before) = {
                 let Ok(mut state) = self.state.lock() else {
                     return None;
                 };
@@ -200,12 +209,13 @@ impl UsageReader {
                     focus: focus.clone(),
                     reply,
                 };
+                let finished_before = worker.finished.load(Ordering::SeqCst);
                 if worker.requests.send(request).is_err() {
                     // It ended after its idle time: start another.
                     state.worker = None;
                     continue;
                 }
-                worker.id
+                (worker.id, finished_before)
             };
             match tokio::time::timeout(self.answer_within, answer).await {
                 Ok(Ok(sample)) => return Some(sample),
@@ -223,7 +233,7 @@ impl UsageReader {
                     if let Ok(mut state) = self.state.lock()
                         && let Some(worker) = state.worker.as_mut().filter(|w| w.id == id)
                     {
-                        worker.timed_out_at = Some(worker.finished.load(Ordering::SeqCst));
+                        worker.ran_out(finished_before);
                     }
                     return None;
                 }

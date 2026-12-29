@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCAL, LOCAL_RUN, MODELS, RUN } from "../components/studio/fixtures/models";
 import { settingsParts } from "../components/studio/settingsLine";
-import type { InstalledLocal, LocalModels, Lora, Run, StudioEndpoint, StudioPrefs } from "../components/studio/types";
+import type { InstalledLocal, LocalModels, Lora, Run, StudioEndpoint, StudioPrefs, Upscaler } from "../components/studio/types";
 import type { DownloadGroup } from "../lib/types";
 
 const ipc = vi.hoisted(() => ({
@@ -291,6 +291,10 @@ describe("Studio's downloads (Task U7)", () => {
     useStudio.getState().pickNewModel(wan.id);
     expect(useStudio.getState()).toMatchObject({ tab: "video", localView: false, detail: null, doneDownloads: ["g2"] });
     expect(useStudio.getState().drafts.video).toMatchObject({ target: "thisComputer", model: wan.model.id });
+    // Opened from Remix, it is the composer all the same, not Remix again.
+    useStudio.setState({ remixView: true });
+    useStudio.getState().pickNewModel(wan.id);
+    expect(useStudio.getState()).toMatchObject({ localView: false, remixView: false });
   });
 
   it("Use it is not offered for a model that is not installed, or that its tab cannot use", () => {
@@ -310,6 +314,54 @@ describe("Studio's downloads (Task U7)", () => {
   });
 });
 
+describe("the installed upscalers", () => {
+  const esrgan: Upscaler = { id: "hf:o/up:4x.pth", name: "4x", scale: 4, sizeBytes: 67_000_000, missing: false };
+
+  it("are read as Studio opens, and again once an upscaler's download is done", async () => {
+    vi.mocked(api.studioUpscalers).mockResolvedValue([esrgan]);
+    vi.mocked(api.studioRuns).mockResolvedValue({ runs: [], next: null });
+    vi.mocked(api.studioLive).mockResolvedValue([]);
+    vi.mocked(api.studioModels).mockResolvedValue({ endpoints: [] });
+    vi.mocked(api.studioLocalModels).mockResolvedValue(LOCAL);
+    vi.mocked(api.studioGetPrefs).mockResolvedValue({ lastModel: {} } as unknown as StudioPrefs);
+    await useStudio.getState().load();
+    await flush();
+    expect(useStudio.getState().upscalers).toEqual([esrgan]);
+
+    let heard: (g: DownloadGroup) => void = () => undefined;
+    ipc.listDownloads.mockResolvedValue([]);
+    ipc.onDownloadProgress.mockImplementation(async (handler) => {
+      heard = handler;
+      return () => undefined;
+    });
+    const stop = followStudioDownloads();
+    await flush();
+    const second = { ...esrgan, id: "hf:o/up:2x.pth", name: "2x", scale: 2 };
+    vi.mocked(api.studioUpscalers).mockResolvedValue([second, esrgan]);
+    // Its group names no model and no LoRA.
+    heard({ id: "u1", repo: "o/up", label: "2x", fileCount: 1, bytesDone: 1, bytesTotal: 1, status: "done", error: null, bytesPerSecond: null, unverified: false });
+    await flush();
+    expect(useStudio.getState().upscalers).toEqual([second, esrgan]);
+    stop();
+  });
+});
+
+describe("Again on a Make bigger run", () => {
+  it("makes the same picture bigger once more, and never starts a run of the composer's", async () => {
+    const bigger = run({
+      id: "up",
+      runsOn: "local",
+      providerId: null,
+      model: "hf:o/up:4x.pth",
+      params: { mode: "upscale", scale: 4, sourceOutput: "o1", sourceName: "fox.png", upscaler: "hf:o/up:4x.pth" },
+    });
+    vi.mocked(api.studioUpscale).mockResolvedValue({ ...bigger, id: "up2", status: "queued", outputs: [] });
+    await useStudio.getState().again(bigger);
+    expect(api.studioUpscale).toHaveBeenCalledWith("o1", 4, "hf:o/up:4x.pth");
+    expect(api.studioStart).not.toHaveBeenCalled();
+  });
+});
+
 describe("an installed local model deleted", () => {
   it("is off the list at once, and a failed read afterwards only leaves a trace (the files are gone)", async () => {
     const id = LOCAL.installed[0]!.id;
@@ -324,6 +376,20 @@ describe("an installed local model deleted", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("is no longer listed as a finished download, so it can be downloaded again", async () => {
+    const id = LOCAL.installed[0]!.id;
+    const group = (gid: string, genModelId: string): DownloadGroup => ({
+      id: gid, repo: "o/r", label: gid, fileCount: 1, bytesDone: 1, bytesTotal: 1, status: "done",
+      error: null, bytesPerSecond: null, unverified: false, genModelId,
+    });
+    useDownloads.setState({ groups: [group("g1", id), group("g2", "another")] });
+    useStudio.setState({ local: LOCAL, doneDownloads: ["g2", "g1"] });
+    vi.mocked(api.studioLocalDelete).mockResolvedValue(undefined);
+    vi.mocked(api.studioLocalModels).mockResolvedValue({ ...LOCAL, installed: LOCAL.installed.slice(1) });
+    await useStudio.getState().deleteLocal(id);
+    expect(useStudio.getState().doneDownloads).toEqual(["g2"]);
   });
 });
 
@@ -479,6 +545,10 @@ describe("a command's answer and a newer event", () => {
 
   it("the answer to Unload the chat model?", async () => {
     await eventFirst(() => useStudio.getState().answerUnload("a", true), vi.mocked(api.studioAnswerUnload));
+  });
+
+  it("Make bigger", async () => {
+    await eventFirst(() => useStudio.getState().upscale("o1", 2, null), vi.mocked(api.studioUpscale));
   });
 
   it("a press of Create, Again or Run again", async () => {

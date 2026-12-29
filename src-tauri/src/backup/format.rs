@@ -19,7 +19,8 @@ pub const MANIFEST_NAME: &str = "manifest.json";
 pub const DB_ENTRY_NAME: &str = "app.db";
 pub const MAX_ENTRIES: usize = 100_000;
 pub const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+/// Room for a manifest that lists [`MAX_ENTRIES`] files, each with its path and hash.
+pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 
 const S_IFMT: u32 = 0o170_000;
 const S_IFDIR: u32 = 0o040_000;
@@ -417,7 +418,7 @@ pub fn validate_archive(path: &Path, allow_too_new: bool) -> Result<VerifiedArch
         if name == MANIFEST_NAME {
             if size > MAX_MANIFEST_BYTES {
                 return Err(InspectError::Broken(format!(
-                    "manifest.json exceeds 1 MiB ({size} bytes)"
+                    "manifest.json exceeds 64 MiB ({size} bytes)"
                 )));
             }
             manifest_index = Some(i);
@@ -441,7 +442,7 @@ pub fn validate_archive(path: &Path, allow_too_new: bool) -> Result<VerifiedArch
             .map_err(|e| InspectError::Broken(format!("manifest.json read error: {e}")))?;
         if buf.len() as u64 > MAX_MANIFEST_BYTES {
             return Err(InspectError::Broken(
-                "manifest.json expands past 1 MiB".into(),
+                "manifest.json expands past 64 MiB".into(),
             ));
         }
         buf
@@ -836,7 +837,7 @@ mod tests {
         );
         assert!(matches!(inspect_backup(&p), Err(InspectError::Broken(_))));
 
-        // Oversized manifest (> 1 MiB)
+        // Oversized manifest (> 64 MiB)
         let big = vec![b' '; (MAX_MANIFEST_BYTES + 16) as usize];
         let p = dir.path().join("bigm.zip");
         write_zip(&p, &[("app.db", db), (MANIFEST_NAME, &big)]);

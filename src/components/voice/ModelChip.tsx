@@ -22,7 +22,7 @@ export function ModelChip() {
       <div
         ref={chip}
         data-voice-model-chip
-        className="inline-flex h-8 min-w-0 items-center rounded-full bg-bg-muted/70 hover:bg-bg-muted has-[[aria-expanded=true]]:bg-bg-muted"
+        className="inline-flex h-8 min-w-0 items-center rounded-full chip"
       >
         <button
           type="button"

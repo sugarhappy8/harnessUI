@@ -571,7 +571,8 @@ describe("ModelFilesSection", () => {
     within(review).getByRole("button", { name: "Open Settings" });
     expect((within(review).getByRole("button", { name: "Download" }) as HTMLButtonElement).disabled).toBe(true);
     expect(api.studioSetModelFiles).not.toHaveBeenCalled();
-    // Terms Hugging Face asks for, met only as the change applies: Download goes off too.
+    // Terms Hugging Face asks for, met only as the change applies: said, with Download still on,
+    // as nothing tells Studio once they are accepted in the browser.
     vi.mocked(api.studioSetupPlan).mockResolvedValue(planOf(LIGHTNING, LIGHTNING_FILES.slots));
     fireEvent.click(within(review).getByRole("button", { name: "Cancel" }));
     press(screen.getByRole("combobox", { name: "Model type" }));
@@ -585,7 +586,61 @@ describe("ModelFilesSection", () => {
     });
     await flush();
     screen.getByText("Accept this model's terms on its Hugging Face page first.");
-    expect((screen.getByRole("button", { name: "Download" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Download" }) as HTMLButtonElement).disabled).toBe(false);
+    vi.mocked(api.studioSetModelFiles).mockResolvedValue({ files: LIGHTNING_FILES, downloadGroup: null });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    });
+    await flush();
+    expect(api.studioSetModelFiles).toHaveBeenCalledTimes(2);
+    expect(document.querySelector("[data-files-review]")).toBeNull();
+  });
+
+  it("a change stopped for want of a token is planned again once Settings closes", async () => {
+    await renderSection();
+    vi.mocked(api.studioSetupPlan).mockRejectedValue({ code: "hf_needs_token", message: "Gated.", nextStep: "", details: "" });
+    press(screen.getByRole("combobox", { name: "Model type" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("option", { name: /^SDXL Lightning/ }));
+    });
+    await flush();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Download" }).disabled).toBe(true);
+    // The token is saved in Settings.
+    vi.mocked(api.studioSetupPlan).mockResolvedValue(planOf(LIGHTNING, LIGHTNING_FILES.slots));
+    act(() => void window.dispatchEvent(new Event("app:settings-closed")));
+    await flush();
+    expect(api.studioSetupPlan).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Download" }).disabled).toBe(false);
+    expect(api.studioSetModelFiles).not.toHaveBeenCalled();
+    // Without a review, nothing is asked.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    act(() => void window.dispatchEvent(new Event("app:settings-closed")));
+    await flush();
+    expect(api.studioSetupPlan).toHaveBeenCalledTimes(2);
+  });
+
+  it("the other models' files are read again once the installed models change", async () => {
+    await renderSection();
+    const offered = async () => {
+      const change = within(row("Decoder (VAE)")).getByRole("button", { name: "Change" });
+      press(change);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("menuitem", { name: "A file on this computer" }));
+      });
+      await flush();
+      const found = screen.queryByRole("menuitem", { name: /sdxl\.vae\.safetensors/ }) !== null;
+      fireEvent.keyDown(screen.getAllByRole("menu")[0]!, { key: "Escape" });
+      // A closed menu gives the focus back a moment later. A menu opened before that would lose
+      // the focus to it, and close.
+      await waitFor(() => expect(document.activeElement).toBe(change));
+      return found;
+    };
+    expect(await offered()).toBe(true);
+    // The model that file belongs to is deleted elsewhere.
+    act(() => {
+      useStudio.setState({ local: { ...LOCAL, installed: LOCAL.installed.filter((m) => m.id !== devCopy.id) } });
+    });
+    expect(await offered()).toBe(false);
   });
 
   it("while its download runs, the set-up applied shows with its progress, a refresh never brings the old one back, and the new one shows once it is done", async () => {

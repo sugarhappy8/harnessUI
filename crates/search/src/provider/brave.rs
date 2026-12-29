@@ -7,6 +7,18 @@ use super::{Http, Provider, ProviderError, ProviderKind, SearchResult};
 /// Where the search goes.
 pub(crate) const ENDPOINT: &str = "https://api.search.brave.com/res/v1/web/search";
 
+/// The most words Brave takes in one question; it refuses a longer one.
+const MAX_QUERY_WORDS: usize = 50;
+
+/// `query` as Brave takes it: its first [`MAX_QUERY_WORDS`] words.
+fn short_query(query: &str) -> String {
+    query
+        .split_whitespace()
+        .take(MAX_QUERY_WORDS)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The web results in Brave's answer. An error answer (Brave sends those as JSON too)
 /// becomes the matching [`ProviderError`].
 pub fn parse(json: &str) -> Result<Vec<SearchResult>, ProviderError> {
@@ -76,7 +88,10 @@ impl Provider for Brave {
             .http
             .client()
             .get(ENDPOINT)
-            .query(&[("q", query), ("count", count.as_str())])
+            .query(&[
+                ("q", short_query(query).as_str()),
+                ("count", count.as_str()),
+            ])
             .header(reqwest::header::ACCEPT, "application/json")
             .header("X-Subscription-Token", &self.key);
         super::run(&self.http, self.kind(), request, parse, max_results).await
@@ -113,6 +128,13 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_question_is_cut_to_the_words_brave_takes() {
+        assert_eq!(short_query("tokio spawn_blocking"), "tokio spawn_blocking");
+        let long: Vec<String> = (0..55).map(|i| format!("w{i}")).collect();
+        assert_eq!(short_query(&long.join(" ")), long[..50].join(" "));
     }
 
     #[test]

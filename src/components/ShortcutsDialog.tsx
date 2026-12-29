@@ -3,6 +3,7 @@ import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac, shortcutKeys } from "../lib/shortcut";
+import { FOCUS_RING } from "./ui/styles";
 import { DICTATE, SHORTCUT_WORDS, STUDIO_NAV, STUDIO_VIEWER_KEYS, TEXT_SIZE, VOICE_NAV } from "../lib/words";
 
 /** [0.5.0 B20.3] One group of the sheet: a heading and the table under it. A row is its keys,
@@ -65,7 +66,7 @@ function Keys(props: { keys: readonly string[] }) {
       {props.keys.map((key, i) => (
         <span key={i} className="inline-flex items-center">
           {i > 0 && <span className="px-1 text-fg-muted">+</span>}
-          <kbd className="rounded border border-border bg-bg-muted px-1.5 py-0.5 font-mono text-xs">{key}</kbd>
+          <kbd className="raised rounded-md px-1.5 py-0.5 font-mono text-xs">{key}</kbd>
         </span>
       ))}
     </span>
@@ -101,9 +102,9 @@ export function ShortcutsDialog(props: { open: boolean; onOpenChange: (open: boo
         {/* The list is taller than a small window (Voice's row in 0.3.0, the groups in 0.5.0): it
             scrolls inside the dialog, so its title, Close and last rows can always be reached. */}
         <Dialog.Content className="fixed top-1/2 left-1/2 max-h-[92vh] w-[34rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-pop">
-          <div className="mb-3 flex items-center justify-between">
-            <Dialog.Title className="font-semibold">Keyboard shortcuts</Dialog.Title>
-            <Dialog.Close aria-label="Close" className="text-fg-muted hover:text-fg">
+          <div className="dialog-bar -mx-5 -mt-5 mb-4 flex items-center justify-between rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="text-title">Keyboard shortcuts</Dialog.Title>
+            <Dialog.Close aria-label="Close" className={`-mr-1.5 rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}>
               <X size={16} aria-hidden />
             </Dialog.Close>
           </div>

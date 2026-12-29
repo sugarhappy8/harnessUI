@@ -3,8 +3,12 @@
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rusqlite::Connection;
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde::{Deserialize, Serialize};
+
+use crate::chats::{find_lowered, lowered};
 
 /// Declares an `i64` row-id newtype that converts to and from SQLite and JSON.
 macro_rules! id_type {
@@ -167,18 +171,26 @@ pub(crate) fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Escapes `%`, `_` and `\` for a `LIKE ... ESCAPE '\'` pattern and wraps it in `%...%`.
-pub(crate) fn like_contains(needle: &str) -> String {
-    let mut out = String::with_capacity(needle.len() + 2);
-    out.push('%');
-    for c in needle.chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('%');
-    out
+/// Adds the SQL function `contains_ci(text, needle)`: whether `text` holds `needle` in any
+/// case, for the letters of every language. (`LIKE` folds only ASCII letters.)
+pub(crate) fn add_contains_ci(conn: &Connection) -> rusqlite::Result<()> {
+    conn.create_scalar_function(
+        "contains_ci",
+        2,
+        FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_DIRECTONLY,
+        |ctx| {
+            // The needle is the same for every row of a search: lower-cased once.
+            let needle = ctx.get_or_create_aux(1, |v| -> Result<_, FromSqlError> {
+                Ok(lowered(v.as_str()?))
+            })?;
+            Ok(match ctx.get_raw(0) {
+                ValueRef::Null => false,
+                text => find_lowered(text.as_str()?, &needle).is_some(),
+            })
+        },
+    )
 }
 
 /// Serialises a JSON value to the text stored in a JSON column.
@@ -315,9 +327,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn like_pattern_escapes_wildcards() {
-        assert_eq!(like_contains("a%b_c\\d"), "%a\\%b\\_c\\\\d%");
-        assert_eq!(like_contains(""), "%%");
+    fn contains_ci_folds_every_language_and_has_no_wildcards() {
+        let conn = Connection::open_in_memory().expect("open");
+        add_contains_ci(&conn).expect("add");
+        let has = |text: Option<&str>, needle: &str| -> bool {
+            conn.query_row("SELECT contains_ci(?1, ?2)", (text, needle), |r| r.get(0))
+                .expect("call")
+        };
+        assert!(has(Some("Привет, мир"), "привет"));
+        assert!(has(Some("Alles Über uns"), "über"));
+        assert!(has(Some("éa"), "ÉA"));
+        assert!(has(Some("50% off_x\\y"), "% OFF_X\\"));
+        assert!(!has(Some("a-b"), "a_b"));
+        assert!(!has(Some("a-b"), "a%b"));
+        assert!(has(Some("x"), ""));
+        assert!(!has(None, "x"));
     }
 
     #[test]

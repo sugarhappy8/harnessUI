@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, Info } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { HotkeyStatus, Shortlist, ServiceLine, StartNotice } from "../lib/types";
 import { CRASH_NOTICE, START_NOTICE } from "../lib/words";
+import { IconTile } from "./light/IconTile";
+import { FOCUS_RING } from "./ui/styles";
 import { UpdateBox, type UpdatePlacement } from "./UpdateBox";
 
 function formatShortlist(list: Shortlist): string {
@@ -45,6 +47,23 @@ interface BarItem {
   body: string;
   details?: string[];
   openLogs?: boolean;
+}
+
+const BAR_BUTTON = `raised rounded-lg px-2.5 py-1 text-xs font-medium ${FOCUS_RING}`;
+
+/** One notice across the top of the window. What it holds comes in; the bar itself is simply
+ *  there, so the app under it moves once. */
+function TopBar(props: { severity: BarItem["severity"]; actions: ReactNode; children: ReactNode }) {
+  const alert = props.severity === "alert";
+  return (
+    <div className="shrink-0 border-b border-border bg-surface">
+      <div role={props.severity} className="enter-fade flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-sm">
+        <IconTile icon={alert ? AlertTriangle : Info} size="sm" tone={alert ? "warning" : "accent"} className="self-start" />
+        <div className="min-w-48 flex-1 space-y-1">{props.children}</div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">{props.actions}</div>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -168,63 +187,48 @@ export function AppNotices(props: { onOpenSettings: (tab: string) => void; updat
   return (
     <>
       {hotkeyFailed && (
-        <div className="shrink-0">
-          <div
-            role="alert"
-            className="flex items-center gap-2 border-b border-warning/60 bg-warning/10 px-4 py-1.5 text-sm"
-          >
-            <AlertTriangle size={14} className="shrink-0 text-warning" aria-hidden />
-            <span className="min-w-0 flex-1">
-              The stop hotkey could not be registered. Choose another one in Settings → Permissions.
-            </span>
-            <button type="button" className="text-xs underline" onClick={() => props.onOpenSettings("permissions")}>
+        <TopBar
+          severity="alert"
+          actions={
+            <button type="button" className={BAR_BUTTON} onClick={() => props.onOpenSettings("permissions")}>
               Open Permissions
             </button>
-          </div>
-        </div>
+          }
+        >
+          <p>The stop hotkey could not be registered. Choose another one in Settings → Permissions.</p>
+        </TopBar>
       )}
       {bars.map((bar) => (
-        <div key={bar.key} className="shrink-0">
-          <div
-            role={bar.severity}
-            className={
-              bar.severity === "alert"
-                ? "flex flex-wrap items-start gap-2 border-b border-warning/60 bg-warning/10 px-4 py-2 text-sm"
-                : "flex flex-wrap items-start gap-2 border-b border-border bg-bg-subtle px-4 py-2 text-sm"
-            }
-          >
-            {bar.severity === "alert" ? (
-              <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warning" aria-hidden />
-            ) : (
-              <Info size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden />
-            )}
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="break-words">
-                {bar.title && <span className="mr-1.5 font-medium">{bar.title}</span>}
-                {bar.body}
-              </p>
-              {bar.details && bar.details.length > 0 && (
-                <ul className="max-h-[33vh] list-disc space-y-0.5 overflow-y-auto pl-4 text-xs text-fg-muted">
-                  {bar.details.map((line, i) => (
-                    <li key={i} className="break-words">
-                      {line}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-3 pt-0.5 text-xs">
+        <TopBar
+          key={bar.key}
+          severity={bar.severity}
+          actions={
+            <>
               {bar.openLogs && (
-                <button type="button" className="underline" onClick={openLogs}>
+                <button type="button" className={BAR_BUTTON} onClick={openLogs}>
                   {CRASH_NOTICE.openLogs}
                 </button>
               )}
-              <button type="button" className="underline" onClick={() => dismiss(bar.key)}>
+              <button type="button" className={BAR_BUTTON} onClick={() => dismiss(bar.key)}>
                 {START_NOTICE.dismiss}
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p className="break-words">
+            {bar.title && <span className="mr-1.5 font-medium">{bar.title}</span>}
+            {bar.body}
+          </p>
+          {bar.details && bar.details.length > 0 && (
+            <ul className="max-h-[33vh] list-disc space-y-0.5 overflow-y-auto pl-4 text-xs text-fg-muted">
+              {bar.details.map((line, i) => (
+                <li key={i} className="break-words">
+                  {line}
+                </li>
+              ))}
+            </ul>
+          )}
+        </TopBar>
       ))}
       {/* Floats above the page (fixed), so it takes no room in the column. */}
       <UpdateBox placement={props.updatePlacement} />

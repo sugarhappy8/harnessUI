@@ -1,6 +1,6 @@
 // [0.8.7] Hands Free flagship floating capsule: voice-first AudioWorklet + VAD control,
-// live local TTS playback, zero permission nags, and calm obsidian/frosted glass UI.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+// live local TTS playback, zero permission nags. Its look: the hf- rules in styles.css.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   ArrowRight,
@@ -35,6 +35,7 @@ import type {
 import { HANDS_FREE } from "../lib/words";
 import { useWindowAppearance } from "../lib/useWindowAppearance";
 import { DEFAULT_HANDSFREE_STATUS, isHandsFreeActive } from "../store/handsfree";
+import { Changing } from "../components/light/Changing";
 import { FOCUS_RING } from "../components/ui/styles";
 import { HandsFreeOrb } from "./HandsFreeOrb";
 import { HandsFreeModelsTray } from "./HandsFreeModelsTray";
@@ -127,6 +128,8 @@ export function HandsFreePill(props: {
     };
   }, []);
 
+  /** Tasks sent and not answered yet: the first word of one comes only once its model loads. */
+  const startingRef = useRef(0);
   const voiceActionRef = useRef<(action: "stop" | "pause" | "resume" | "next" | "skip") => Promise<void>>(
     async () => undefined,
   );
@@ -136,7 +139,8 @@ export function HandsFreePill(props: {
       const text = (textOverride ?? input).trim();
       if (!text) return;
       setLocalError(null);
-      setInput("");
+      // Spoken words never were in the box: what is typed there stays.
+      if (!fromVoice) setInput("");
       if (active && fromVoice) {
         const cmd = matchVoiceControlCommand(text, status.phase);
         if (cmd) {
@@ -145,15 +149,24 @@ export function HandsFreePill(props: {
         }
       }
       speech.stopSpeaking();
+      const forgetSpokenBefore = speech.markSpoken();
       try {
+        let next: HandsFreeStatus;
         if (active) {
-          const next = await ipc.handsfreeSteer(text);
-          setStatus(next);
+          next = await ipc.handsfreeSteer(text);
         } else {
           setRecentGoals(pushRecentGoal(text));
-          const next = await ipc.handsfreeStartTask(text, mode, speed);
-          setStatus(next);
+          startingRef.current += 1;
+          try {
+            next = await ipc.handsfreeStartTask(text, mode, speed);
+          } finally {
+            startingRef.current -= 1;
+          }
         }
+        // Only once it was taken: refused, the task before is still on screen, and was read out.
+        // What its own state event had read aloud meanwhile is not read again.
+        forgetSpokenBefore();
+        setStatus(next);
       } catch (err) {
         const msg =
           err && typeof err === "object" && "message" in err
@@ -168,7 +181,6 @@ export function HandsFreePill(props: {
   const voice = useHandsFreeVoice({
     deviceId: selectedMicId,
     embedded: props.embedded,
-    onPartial: (partial) => setInput(partial),
     onTranscript: (text) => submitText(text, true),
     onError: (msg) => setLocalError(msg),
   });
@@ -234,6 +246,19 @@ export function HandsFreePill(props: {
       })
       .catch(() => undefined);
 
+    // A model loaded or unloaded in the main window reaches the still open pill here.
+    const onFocus = () => {
+      void ipc
+        .handsfreeStatus()
+        .then((s) => {
+          if (!alive) return;
+          setStatus(s);
+          syncModels(s);
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener("focus", onFocus);
+
     void ipc.handsfreePrepareVoice?.().catch(() => undefined);
 
     const unsubState = ipc.onHandsFreeState((s) => {
@@ -265,6 +290,7 @@ export function HandsFreePill(props: {
 
     return () => {
       alive = false;
+      window.removeEventListener("focus", onFocus);
       void unsubState.then((u) => u());
       void unsubOpened.then((u) => u());
       void unsubClosed.then((u) => u());
@@ -375,8 +401,15 @@ export function HandsFreePill(props: {
   const handleClose = useCallback(() => {
     voice.stopListening();
     speech.stopSpeaking();
+    // A run must not go on, or wait for an answer, with its Stop button out of sight.
+    if (active || startingRef.current > 0) {
+      void ipc
+        .handsfreeStop()
+        .then(setStatus)
+        .catch(() => undefined);
+    }
     void ipc.handsfreeClose().catch(() => undefined);
-  }, [speech, voice]);
+  }, [active, speech, voice]);
 
   useEffect(() => {
     voiceActionRef.current = async (action) => {
@@ -451,17 +484,6 @@ export function HandsFreePill(props: {
       role="region"
       aria-label={HANDS_FREE.title}
     >
-      {/* Subtle luminous progress bar while working */}
-      {(status.phase === "thinking" || status.phase === "acting" || status.phase === "guiding") && (
-        <div className="relative h-[2px] w-full overflow-hidden bg-border/30" aria-hidden>
-          <div className="hf-aurora-bar absolute inset-y-0 left-0 w-full" />
-          <div
-            className="h-full bg-accent/70 transition-[width] duration-300"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
-      )}
-
       {/* Primary sleek capsule row */}
       <div className="flex min-h-[58px] items-center gap-2.5 px-2.5 py-2" data-tauri-drag-region>
         <HandsFreeOrb
@@ -488,9 +510,9 @@ export function HandsFreePill(props: {
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               voice.transcribing
-                ? HANDS_FREE.thinkingVoiceLine
+                ? voice.liveWords || HANDS_FREE.thinkingVoiceLine
                 : voice.hearing
-                  ? HANDS_FREE.hearingLine
+                  ? voice.liveWords || HANDS_FREE.hearingLine
                   : isListeningUI
                     ? HANDS_FREE.listeningLine
                     : active
@@ -504,7 +526,7 @@ export function HandsFreePill(props: {
             <button
               type="submit"
               aria-label={active ? HANDS_FREE.controls.steer : HANDS_FREE.controls.send}
-              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg shadow-sm transition-transform hover:scale-105 active:scale-95 ${FOCUS_RING}`}
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full btn-primary swap-in ${FOCUS_RING}`}
             >
               <ArrowUp size={15} strokeWidth={2.2} aria-hidden />
             </button>
@@ -518,7 +540,7 @@ export function HandsFreePill(props: {
               type="button"
               onClick={() => setMode((m) => (m === "act" ? "guide" : "act"))}
               aria-label={`${HANDS_FREE.defaultModeLabel}: ${HANDS_FREE.modes[mode]}`}
-              className={`inline-flex h-7 items-center gap-1 rounded-full border border-border/70 bg-bg-muted/75 px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface ${FOCUS_RING}`}
+              className={`raised inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-fg ${FOCUS_RING}`}
             >
               {mode === "act" ? (
                 <Hand size={11} className="text-warning" aria-hidden />
@@ -555,7 +577,7 @@ export function HandsFreePill(props: {
             ) : (
               <Volume2
                 size={15}
-                className={speech.speaking ? "text-teal-500" : status.voiceReady ? "text-fg" : ""}
+                className={speech.speaking ? "text-lit-ink" : status.voiceReady ? "text-fg" : ""}
                 aria-hidden
               />
             )}
@@ -594,53 +616,61 @@ export function HandsFreePill(props: {
 
       {/* Live status ticker */}
       {showTicker && (
-        <div className="hf-drawer flex items-center justify-between gap-2 border-t px-3.5 py-2 text-xs">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-medium text-fg">
-              {status.caption || status.goal}
-            </span>
-            {status.stepIndex > 0 && (
-              <span className="shrink-0 tabular-nums text-xs text-fg-muted">
-                {status.stepIndex}/{status.maxSteps}
-              </span>
-            )}
-            {latencyText && (
-              <span className="shrink-0 rounded-full bg-bg-muted/80 px-1.5 py-0.5 tabular-nums text-xs font-medium text-fg-muted">
-                {latencyText}
-              </span>
-            )}
+        <div className="hf-drawer">
+          <div
+            className="hf-sill"
+            aria-hidden
+            data-going={status.phase === "thinking" || status.phase === "acting" ? "" : undefined}
+            style={{ "--done": status.phase === "done" ? 1 : progressPct / 100 } as CSSProperties}
+          >
+            <i />
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {status.phase === "guiding" && (
-              <button
-                type="button"
-                onClick={() => void ipc.handsfreeNextGuide().catch(() => undefined)}
-                className={`inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:opacity-90 ${FOCUS_RING}`}
-              >
-                <span>{HANDS_FREE.controls.nextStep}</span>
-                <ArrowRight size={11} aria-hidden />
-              </button>
-            )}
-            {(status.phase === "thinking" || status.phase === "acting") && (
-              <button
-                type="button"
-                onClick={() => void ipc.handsfreePause().then(setStatus).catch(() => undefined)}
-                className={`inline-flex items-center gap-1 rounded-full border border-border/80 bg-bg-muted/80 px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface ${FOCUS_RING}`}
-              >
-                <Pause size={11} aria-hidden />
-                <span>{HANDS_FREE.controls.pause}</span>
-              </button>
-            )}
-            {status.phase === "done" && (
-              <button
-                type="button"
-                onClick={() => void handleStop()}
-                className={`inline-flex items-center gap-1 rounded-full border border-border/80 bg-bg-muted/80 px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface ${FOCUS_RING}`}
-              >
-                <Check size={11} className="text-success" aria-hidden />
-                <span>{HANDS_FREE.controls.done}</span>
-              </button>
-            )}
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2">
+              <Changing value={status.caption || status.goal} className="min-w-0 truncate font-medium text-fg" />
+              {status.stepIndex > 0 && (
+                <span className="shrink-0 tabular-nums text-xs text-fg-muted">
+                  {status.stepIndex}/{status.maxSteps}
+                </span>
+              )}
+              {latencyText && (
+                <span className="shrink-0 rounded-full bg-bg-muted/80 px-1.5 py-0.5 tabular-nums text-xs font-medium text-fg-muted">
+                  {latencyText}
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {status.phase === "guiding" && (
+                <button
+                  type="button"
+                  onClick={() => void ipc.handsfreeNextGuide().catch(() => undefined)}
+                  className={`btn-primary inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${FOCUS_RING}`}
+                >
+                  <span>{HANDS_FREE.controls.nextStep}</span>
+                  <ArrowRight size={11} aria-hidden />
+                </button>
+              )}
+              {(status.phase === "thinking" || status.phase === "acting") && (
+                <button
+                  type="button"
+                  onClick={() => void ipc.handsfreePause().then(setStatus).catch(() => undefined)}
+                  className={`inline-flex items-center gap-1 raised rounded-full px-2.5 py-1 text-xs font-medium text-fg ${FOCUS_RING}`}
+                >
+                  <Pause size={11} aria-hidden />
+                  <span>{HANDS_FREE.controls.pause}</span>
+                </button>
+              )}
+              {status.phase === "done" && (
+                <button
+                  type="button"
+                  onClick={() => void handleStop()}
+                  className={`inline-flex items-center gap-1 raised rounded-full px-2.5 py-1 text-xs font-medium text-fg ${FOCUS_RING}`}
+                >
+                  <Check size={11} className="text-success" aria-hidden />
+                  <span>{HANDS_FREE.controls.done}</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -671,14 +701,14 @@ export function HandsFreePill(props: {
             <button
               type="button"
               onClick={() => void handleConfirm("skip")}
-              className={`inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+              className={`inline-flex items-center gap-1 raised rounded-full px-2.5 py-1 text-xs font-medium text-fg ${FOCUS_RING}`}
             >
               <span>{HANDS_FREE.controls.skip}</span>
             </button>
             <button
               type="button"
               onClick={() => void handleConfirm("allow")}
-              className={`inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:opacity-90 ${FOCUS_RING}`}
+              className={`btn-primary inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${FOCUS_RING}`}
             >
               <Check size={11} aria-hidden />
               <span>{HANDS_FREE.controls.allowOnce}</span>
@@ -698,7 +728,7 @@ export function HandsFreePill(props: {
             <button
               type="button"
               onClick={() => void ipc.handsfreeResume().then(setStatus).catch(() => undefined)}
-              className={`inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:opacity-90 ${FOCUS_RING}`}
+              className={`btn-primary inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${FOCUS_RING}`}
             >
               <Play size={11} aria-hidden />
               <span>{HANDS_FREE.controls.resume}</span>
@@ -763,7 +793,7 @@ export function HandsFreePill(props: {
                     .then(setStatus)
                     .catch(() => undefined)
                 }
-                className={`rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+                className={`raised rounded-full px-2.5 py-0.5 text-xs font-medium text-fg ${FOCUS_RING}`}
               >
                 {HANDS_FREE.controls.openMacSettings}
               </button>
@@ -772,9 +802,10 @@ export function HandsFreePill(props: {
               type="button"
               onClick={() => {
                 setLocalError(null);
-                void handleStop();
+                // Only a run that failed is cleared away: one still working goes on.
+                if (status.phase === "error") void handleStop();
               }}
-              className={`rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+              className={`raised rounded-full px-2.5 py-0.5 text-xs font-medium text-fg ${FOCUS_RING}`}
             >
               Dismiss
             </button>

@@ -123,12 +123,20 @@ struct ScrubPatterns {
 
 fn scrub_patterns() -> &'static ScrubPatterns {
     static PATTERNS: OnceLock<ScrubPatterns> = OnceLock::new();
+    // What a path goes on with. Its folders, each up to the next separator: a word, or words
+    // with spaces between them ("John Smith\", but not past a colon). Then the last name, up to
+    // the next space, or with up to four more words when they end in a file extension.
+    const REST: &str = concat!(
+        r#"(?:(?:[^\s\\/'"`<>|]+|[^\s\\/'"`<>|:]+(?: +[^\s\\/'"`<>|:]+)* *)[\\/]+)*"#,
+        r#"(?:[^\s\\/'"`<>|:]+(?: +[^\s\\/'"`<>|:]+){0,4}\.[A-Za-z0-9]{1,8}\b)?[^\s'"`<>|]*"#,
+    );
+    let path = |start: &str| Regex::new(&format!("{start}{REST}")).unwrap();
     PATTERNS.get_or_init(|| ScrubPatterns {
         url: Regex::new(r"(?i)\b[a-z][a-z0-9+.-]*://\S+").unwrap(),
-        win_path: Regex::new(r#"(?i)\b[a-z]:[\\/][^\s'"`<>|]*"#).unwrap(),
-        unc_path: Regex::new(r#"\\\\[^\s'"`<>|]+"#).unwrap(),
-        home_path: Regex::new(r#"~[\\/][^\s'"`<>|]*"#).unwrap(),
-        posix_path: Regex::new(r#"(^|[\s'"`(=:,])/(?:[^\s/'"`<>|]+/)+[^\s'"`<>|]*"#).unwrap(),
+        win_path: path(r"\b[A-Za-z]:[\\/]+"),
+        unc_path: path(r#"\\\\+[^\s\\'"`<>|]"#),
+        home_path: path(r"~[\\/]+"),
+        posix_path: path(r#"(^|[\s'"`(=:,])/[^\s/'"`<>|]+/+"#),
         prefixed_key: Regex::new(
             r"(?i)\b(?:sk|pk|rk|hf|ghp|gho|ghs|github_pat|xox[a-z])[-_][A-Za-z0-9_-]{6,}",
         )
@@ -334,6 +342,42 @@ mod tests {
             );
         }
         assert!(cleaned.chars().count() <= MAX_PANIC_MSG_CHARS);
+    }
+
+    /// The same cases are in src/lib/crash.test.ts.
+    #[test]
+    fn scrub_removes_paths_with_spaces_whole() {
+        for path in [
+            r"C:\Users\John Smith\Documents\Tax 2025\notes.txt",
+            r"C:\\Users\\John Smith\\Documents\\Tax 2025\\notes.txt",
+            r"C:\Users\John Smith\Tax return 2025.pdf",
+            r"\\server\John Smith\Tax 2025\notes.txt",
+            "/Users/john/Library/Application Support/Tax 2025/notes.txt",
+            "/Volumes/John Smith/Tax 2025/my notes.txt",
+            "~/John Smith/Tax 2025/notes.txt",
+            "/home/john:smith/Tax 2025/notes.txt",
+        ] {
+            assert_eq!(
+                scrub_panic_text(&format!("could not open {path} now")),
+                "could not open … now",
+                "{path}"
+            );
+            assert_eq!(
+                scrub_panic_text(&format!(
+                    "could not open {path}: No such file, or/and folder"
+                )),
+                "could not open … No such file, or/and folder",
+                "{path}"
+            );
+        }
+        // What is no path stays.
+        for text in [
+            "read / write / delete",
+            "half/half and 3 / 4",
+            r"a\b and c\d",
+        ] {
+            assert_eq!(scrub_panic_text(text), text);
+        }
     }
 
     #[test]

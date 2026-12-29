@@ -468,6 +468,44 @@ pub(crate) fn copy_to_partial(
     copied.map(|sha256| (partial, sha256))
 }
 
+/// Removes the partial copies an import left when the app was closed or stopped while it
+/// copied ([`copy_to_partial`]: `<uuid>.partial` files directly in the folder an import of a
+/// model file, a LoRA or an upscaler copies into), which nothing else would ever remove. Only
+/// one last written before `before`, when the app started, goes: an import running now writes
+/// its own. Returns the files removed.
+pub(crate) fn remove_cut_off_copies(
+    models_dir: &Path,
+    before: std::time::SystemTime,
+) -> Vec<PathBuf> {
+    let folders = [
+        models_dir.join(IMPORTED_FOLDER),
+        super::loras::lora_folder(models_dir).join(super::loras::IMPORTED),
+        super::upscalers::upscaler_folder(models_dir).join("local"),
+    ];
+    let mut removed = Vec::new();
+    for folder in folders {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let ours = name
+                .to_str()
+                .and_then(|name| name.strip_suffix(".partial"))
+                .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok());
+            // The entry's own kind and time: a link is never followed.
+            let cut_off = entry
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|written| written < before));
+            if !(ours && cut_off) {
+                continue;
+            }
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => removed.push(entry.path()),
+                Err(e) => tracing::warn!("a copy an import left unfinished stayed: {e}"),
+            }
+        }
+    }
+    removed
+}
+
 /// Puts the partial file [`copy_to_partial`] made (`size` bytes, SHA-256 `sha256`) at `dest`
 /// by renaming it there (its folder made when missing). A file already at `dest` with the same
 /// size and SHA-256 (read through to tell, `Hashing`) is kept and the partial file removed;
@@ -1092,6 +1130,41 @@ mod tests {
         assert!(throttle.due(start + Duration::from_millis(250)));
         assert!(!throttle.due(start + Duration::from_millis(400)));
         assert!(throttle.due(start + Duration::from_millis(600)));
+    }
+
+    /// What an import cut off by a quit or a crash left goes at the next start, from each folder
+    /// an import copies into: never a finished copy, another file, nor a copy being written now.
+    #[test]
+    fn a_copy_cut_off_before_the_app_started_is_removed() {
+        let dir = crate::studio::test_support::Scratch::new();
+        let models = dir.path();
+        let put = |folder: &str, name: &str| {
+            let file = models.join(folder).join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, b"half").unwrap();
+            file
+        };
+        let partial = || format!("{}.partial", uuid::Uuid::new_v4());
+        let cut_off = [
+            put("@imported", &partial()),
+            put("@loras/local", &partial()),
+            put("@upscalers/local", &partial()),
+        ];
+        let kept = [
+            put("@imported/0123456789abcdef", "m.safetensors"),
+            put("@imported", "notes.partial"),
+            put("acme/A-GGUF", &partial()),
+        ];
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for file in cut_off.iter().chain(&kept) {
+            let file = std::fs::File::options().write(true).open(file).unwrap();
+            file.set_modified(long_ago).unwrap();
+        }
+        let running = put("@imported", &partial());
+        let started = std::time::SystemTime::now() - Duration::from_secs(60);
+        assert_eq!(remove_cut_off_copies(models, started), cut_off);
+        assert!(cut_off.iter().all(|f| !f.exists()));
+        assert!(kept.iter().chain([&running]).all(|f| f.exists()));
     }
 
     /// The same file copied again reuses the copy that has its SHA-256 (checked, not trusted);

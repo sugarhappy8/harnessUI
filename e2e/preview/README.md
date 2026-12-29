@@ -251,7 +251,7 @@ it, with no button).
 
 ## The shortcut sheet (0.5.0)
 
-`Ctrl+/` opens the sheet: five groups, each a heading and a table, keys drawn as key caps. It is
+`Ctrl+/` (`⌘/` on a Mac) opens the sheet: five groups, each a heading and a table, keys drawn as key caps. It is
 taller than a small window, so it scrolls inside its dialog; the screens show its top. The mock's
 stop hotkey is the app's own default (`Control+Alt+Backspace`), the longest row the sheet draws.
 

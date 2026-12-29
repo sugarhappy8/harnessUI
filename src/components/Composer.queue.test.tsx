@@ -205,3 +205,35 @@ describe("Send while the model loads", () => {
     }
   });
 });
+
+// The model was unloaded for being idle: Send loads it again, and the message waits for that.
+describe("Send that wakes an unloaded model", () => {
+  it("a load refused at once gives the box back with the note, and nothing is sent", async () => {
+    let ended: (loaded: boolean) => void = () => undefined;
+    const wake = vi.fn(() => new Promise<boolean>((resolve) => (ended = resolve)));
+    const view = render(ui({ onWakeBeforeSend: wake }));
+    type("Hello");
+    fireEvent.click(send());
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(box().readOnly).toBe(true);
+    // As ChatView does while the load runs, and after it was refused.
+    view.rerender(ui({ holdReason: LOADING }));
+    view.rerender(ui({ onWakeBeforeSend: wake }));
+    await act(async () => ended(false));
+    expect(queuedLine()).toBeNull();
+    expect(box().readOnly).toBe(false);
+    expect(box().value).toBe("Hello");
+    expect(document.querySelector("[data-queue-unsent]")?.textContent).toBe(COMPOSER_WORDS.queueDropped);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("a load that worked before the page heard of it keeps the message waiting, then sends it", async () => {
+    const wake = vi.fn(async () => true);
+    const view = render(ui({ onWakeBeforeSend: wake }));
+    type("Hello");
+    await act(async () => void fireEvent.click(send()));
+    expect(queuedLine()).toBeTruthy();
+    await act(async () => view.rerender(ui()));
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+});

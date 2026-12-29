@@ -122,7 +122,7 @@ async function openSettings(page) {
 async function openAppSettings(page) {
   // [0.5.0 E1.1] Where a zoomed window has folded the chat list there is no gear to press: the key.
   if (!(await page.locator("nav[aria-label='Chat history']").count())) {
-    await page.keyboard.press("Control+,");
+    await page.keyboard.press("ControlOrMeta+,");
     return;
   }
   await page.getByRole("button", { name: "Settings", exact: true }).first().click();
@@ -131,7 +131,7 @@ async function openAppSettings(page) {
 /** The Models dialog, from the list's button, or by its key where a zoomed window folded the list. */
 async function openModelsDialog(page) {
   if (!(await page.locator("nav[aria-label='Chat history']").count())) {
-    await page.keyboard.press("Control+m");
+    await page.keyboard.press("ControlOrMeta+m");
     return;
   }
   await page.getByRole("button", { name: "Models" }).click();
@@ -891,7 +891,7 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("a3-")) NOT_STUDIO.add(screen.id);
 
-// [0.5.0 B20.3] The shortcut sheet, opened with Ctrl+/ as a person does, as a Windows computer and
+// [0.5.0 B20.3] The shortcut sheet, opened with Ctrl+/ (⌘/ on the Mac) as a person does, as a Windows computer and
 // as a Mac, at the three sizes. The app's one Mac check (src/lib/shortcut.ts) reads
 // navigator.platform when the page loads, so each of these screens sets it with an init script,
 // which runs before the page's own scripts: "Win32" or "MacIntel". Both are set, never left to the
@@ -912,7 +912,8 @@ for (const { tag, platform } of SHEET_PLATFORMS) {
         await open(page, "");
         await openChat(page, "Refactor the download queue");
         await settle(page, 600);
-        await page.keyboard.press("Control+/");
+        // The app's own modifier: Command on a Mac, where Control opens nothing.
+        await page.keyboard.press(platform === "MacIntel" ? "Meta+/" : "Control+/");
         await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
         await settle(page, 500);
       },
@@ -1315,7 +1316,7 @@ const ZOOM_STATES = [
     id: "voice",
     run: async (page) => {
       await open(page, "");
-      await page.keyboard.press("Control+j");
+      await page.keyboard.press("ControlOrMeta+j");
       await page.getByRole("heading", { name: "Voice", level: 1 }).waitFor();
       await settle(page, 1000);
       await insideWindow(page, page.getByRole("button", { name: "Get models" }), "Get models");
@@ -1333,7 +1334,7 @@ const ZOOM_STATES = [
       await open(page, "");
       await openChat(page, "Refactor the download queue");
       await settle(page, 600);
-      const keys = () => page.keyboard.press("Control+m");
+      const keys = () => page.keyboard.press("ControlOrMeta+m");
       await keys();
       await page.getByRole("dialog", { name: "Models" }).waitFor();
       await closesAndReopens(page, { close: "Close models", dialog: "Models", reopen: keys });
@@ -1345,7 +1346,7 @@ const ZOOM_STATES = [
       await open(page, "");
       await openChat(page, "Refactor the download queue");
       await settle(page, 600);
-      const keys = () => page.keyboard.press("Control+,");
+      const keys = () => page.keyboard.press("ControlOrMeta+,");
       await keys();
       await page.getByRole("dialog", { name: "Settings" }).waitFor();
       await closesAndReopens(page, { close: "Close settings", dialog: "Settings", reopen: keys });
@@ -1357,7 +1358,7 @@ const ZOOM_STATES = [
       await open(page, "");
       await openChat(page, "Refactor the download queue");
       await settle(page, 600);
-      const keys = () => page.keyboard.press("Control+/");
+      const keys = () => page.keyboard.press("ControlOrMeta+/");
       await keys();
       const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
       await dialog.waitFor();
@@ -1452,7 +1453,7 @@ const ZOOM_STATES = [
       await open(page, "");
       await openChat(page, "Refactor the download queue");
       await settle(page, 600);
-      await page.keyboard.press("Control+,");
+      await page.keyboard.press("ControlOrMeta+,");
       const settings = page.getByRole("dialog", { name: "Settings" });
       await settings.waitFor();
       await settings.getByRole("tab", { name: "Reverse engineering" }).click();

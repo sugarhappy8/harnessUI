@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { DoneMark, useJustHappened } from "../light/Marks";
 import type { StepStatus, TaskStatus } from "./types";
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
@@ -28,14 +29,30 @@ export function StatusChip(props: { status: TaskStatus }) {
 
 /** Marks text the user wrote, so it can be told apart from what the model wrote. */
 export function ByYou() {
-  return <span className="ml-1.5 rounded bg-bg-muted px-1 text-xs text-fg-muted">written by you</span>;
+  return <span className="ml-1.5 rounded tint px-1 text-xs text-fg-muted">written by you</span>;
 }
 
-export const STEP_MARK: Record<StepStatus, string> = {
-  todo: "○",
-  doing: "◐",
-  done: "●",
-};
+/** A step's mark: a ring, half of it filled while the step is in progress, then a tick, drawn once
+ *  when the step is ticked off in front of the person. Still in between: what works is the reply. */
+export function StepMark(props: { status: StepStatus }) {
+  const now = useJustHappened(props.status === "done");
+  if (props.status === "done") return <DoneMark draw={now} />;
+  const doing = props.status === "doing";
+  return (
+    <svg
+      aria-hidden
+      data-mark={props.status}
+      width={16}
+      height={16}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={`shrink-0 ${doing ? "text-accent" : "text-fg-muted"}`}
+    >
+      <circle cx="8" cy="8" r="6.75" stroke="currentColor" strokeWidth="1.5" />
+      {doing && <path className="pop-on" style={{ transformOrigin: "center" }} fill="currentColor" d="M8 4a4 4 0 0 1 0 8z" />}
+    </svg>
+  );
+}
 
 export const STEP_LABEL: Record<StepStatus, string> = {
   todo: "to do",
@@ -46,7 +63,7 @@ export const STEP_LABEL: Record<StepStatus, string> = {
 /** One part of the tab: a heading, an optional action, and its content. */
 export function Section(props: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section aria-label={props.title} className="rounded-xl border border-border bg-surface p-3 text-sm shadow-soft">
+    <section aria-label={props.title} className="slab rounded-xl p-3 text-sm">
       <header className="mb-1.5 flex items-center justify-between gap-2">
         <h3 className="text-xs font-medium text-fg-muted">{props.title}</h3>
         {props.action}

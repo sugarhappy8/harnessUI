@@ -32,6 +32,25 @@ describe("System prompt for this chat", () => {
     expect(onSave).toHaveBeenLastCalledWith(null);
   });
 
+  // The header mounts the dialog once, closed, and opens it by its prop: the box was filled only as
+  // the dialog mounted, so it showed no prompt, or another chat's, and Save stored that.
+  it("starts from the open chat's prompt each time it is opened", () => {
+    const onSave = vi.fn();
+    const dialog = (isOpen: boolean, initial: string) => (
+      <SystemPromptDialog open={isOpen} initial={initial} onOpenChange={() => undefined} onSave={onSave} />
+    );
+    const { rerender } = render(dialog(false, ""));
+    const box = () => screen.getByRole("textbox", { name: "System prompt" }) as HTMLTextAreaElement;
+    rerender(dialog(true, "Answer in French."));
+    expect(box().value).toBe("Answer in French.");
+    fireEvent.change(box(), { target: { value: "Typed and left." } });
+    rerender(dialog(false, "Answer in French."));
+    rerender(dialog(true, "Another chat's."));
+    expect(box().value).toBe("Another chat's.");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith("Another chat's.");
+  });
+
   it("saves nothing and closes on Cancel", () => {
     const onSave = vi.fn();
     const onOpenChange = vi.fn();

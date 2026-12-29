@@ -269,8 +269,13 @@ fn is_interactive(node: &AxNode) -> bool {
             ))
 }
 
-/// Deepest accessibility tree nesting rendered (prevents stack overflow on hostile trees).
+/// Deepest nesting of listed elements.
 const MAX_DEPTH: usize = 64;
+
+/// Deepest accessibility tree nesting walked (prevents stack overflow on hostile trees).
+/// Every plain `<div>` around an element is a node of the tree, so this is well above what
+/// is listed; a page's HTML nests 512 elements at most.
+const MAX_WALK: usize = 600;
 
 /// Collapses whitespace, drops control characters, escapes backslashes and quotes, makes
 /// bidi/zero-width characters visible, and cuts to `max`.
@@ -321,6 +326,8 @@ pub struct Rendered {
     pub lines: Vec<String>,
     /// Interactive elements left out because they are outside the viewport.
     pub hidden_interactive: usize,
+    /// Something was left out because it is nested too deeply.
+    pub too_deep: bool,
 }
 
 struct Renderer<'a, 'r> {
@@ -328,6 +335,7 @@ struct Renderer<'a, 'r> {
     ctx: RenderContext<'a>,
     refs: &'r mut dyn FnMut(i64) -> String,
     hidden: usize,
+    too_deep: bool,
     visiting: HashSet<&'a str>,
 }
 
@@ -399,12 +407,13 @@ impl<'a> Renderer<'a, '_> {
 
     /// The lines for `id` and its subtree at `depth`.
     fn visit(&mut self, id: &'a str, depth: usize, parent_name: &str) -> Vec<String> {
-        if depth >= MAX_DEPTH || self.visiting.len() >= MAX_DEPTH {
-            return Vec::new();
-        }
         let Some(node) = self.by_id.get(id).copied() else {
             return Vec::new();
         };
+        if depth >= MAX_DEPTH || self.visiting.len() >= MAX_WALK {
+            self.too_deep = true;
+            return Vec::new();
+        }
         if !self.visiting.insert(id) {
             return Vec::new();
         }
@@ -466,12 +475,14 @@ pub fn render_tree(
         ctx,
         refs,
         hidden: 0,
+        too_deep: false,
         visiting: HashSet::new(),
     };
     let lines = r.visit(root.id.as_str(), 0, "");
     Rendered {
         lines,
         hidden_interactive: r.hidden,
+        too_deep: r.too_deep,
     }
 }
 
@@ -515,8 +526,9 @@ pub fn find_nodes(
         if !words.iter().all(|w| hay.contains(w.as_str())) {
             continue;
         }
-        // The same sentence often appears as a paragraph and as its text node.
-        if !seen_text.insert(format!("{}|{}", node.role, node.name)) {
+        // The same sentence often appears as a paragraph and as its text node. Two controls
+        // with the same label (a "Delete" in every row) are two things to act on.
+        if !is_interactive(node) && !seen_text.insert(format!("{}|{}", node.role, node.name)) {
             continue;
         }
         total += 1;
@@ -861,25 +873,100 @@ mod tests {
         );
     }
 
-    #[test]
-    fn deep_tree_does_not_overflow_stack() {
-        let n = 500;
-        let nodes: Vec<AxNode> = (0..n)
+    /// `n` nodes, each the only child of the one before it.
+    fn chain(n: usize, node: impl Fn(usize) -> AxNode) -> Vec<AxNode> {
+        (0..n)
             .map(|i| AxNode {
                 id: i.to_string(),
-                role: "group".into(),
-                name: format!("n{i}"),
-                value: None,
-                backend_id: None,
-                ignored: false,
-                props: Vec::new(),
                 children: if i + 1 < n {
                     vec![(i + 1).to_string()]
                 } else {
                     Vec::new()
                 },
+                ..node(i)
             })
-            .collect();
+            .collect()
+    }
+
+    fn node(role: &str, name: &str, backend_id: Option<i64>, ignored: bool) -> AxNode {
+        AxNode {
+            id: String::new(),
+            role: role.into(),
+            name: name.into(),
+            value: None,
+            backend_id,
+            ignored,
+            props: Vec::new(),
+            children: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn plain_wrappers_around_an_element_do_not_hide_it() {
+        // Chrome's tree has an ignored node for every plain <div>.
+        let render = |n: usize| {
+            let nodes = chain(n, |i| {
+                if i + 1 == n {
+                    node("button", "Buy", Some(7), false)
+                } else {
+                    node("none", "", None, true)
+                }
+            });
+            let b = HashMap::new();
+            let mut alloc = refs();
+            render_tree(
+                &nodes,
+                RenderContext {
+                    bounds: &b,
+                    viewport: None,
+                    depth_offset: 0,
+                },
+                &mut alloc,
+            )
+        };
+        for n in [94, 512] {
+            let out = render(n);
+            assert_eq!(out.lines, vec!["- button \"Buy\" [ref=e7]"], "{n} deep");
+            assert!(!out.too_deep);
+        }
+        // What is too deep to walk is said to be missing.
+        let out = render(5000);
+        assert!(out.lines.is_empty() && out.too_deep);
+    }
+
+    #[test]
+    fn controls_with_the_same_label_are_all_found() {
+        let mut nodes = vec![node("RootWebArea", "Shop", Some(1), false)];
+        for id in 2..5 {
+            nodes.push(node("button", "Add to cart", Some(id), false));
+        }
+        nodes.push(node("textbox", "", Some(5), false));
+        nodes.push(node("textbox", "", Some(6), false));
+        nodes.push(node("StaticText", "cart is empty", Some(7), false));
+        nodes.push(node("StaticText", "cart is empty", Some(8), false));
+        let b = HashMap::new();
+        let ctx = RenderContext {
+            bounds: &b,
+            viewport: None,
+            depth_offset: 0,
+        };
+        let mut alloc = refs();
+        let (lines, total) = find_nodes(&nodes, "add cart", ctx, 10, &mut alloc);
+        assert_eq!(total, 3, "{lines:?}");
+        for id in 2..5 {
+            assert!(
+                lines.contains(&format!("- button \"Add to cart\" [ref=e{id}]")),
+                "{lines:?}"
+            );
+        }
+        assert_eq!(find_nodes(&nodes, "textbox", ctx, 10, &mut alloc).1, 2);
+        // The same words read twice are still listed once.
+        assert_eq!(find_nodes(&nodes, "empty", ctx, 10, &mut alloc).1, 1);
+    }
+
+    #[test]
+    fn deep_tree_does_not_overflow_stack() {
+        let nodes = chain(500, |i| node("group", &format!("n{i}"), None, false));
         let b = HashMap::new();
         let mut alloc = refs();
         let out = render_tree(
@@ -892,5 +979,6 @@ mod tests {
             &mut alloc,
         );
         assert!(out.lines.len() <= MAX_DEPTH);
+        assert!(out.too_deep, "what was left out is reported");
     }
 }

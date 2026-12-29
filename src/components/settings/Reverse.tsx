@@ -14,7 +14,11 @@ import type {
 } from "../../lib/types";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
+import { DoneMark, useJustHappened } from "../light/Marks";
+import { Progress } from "../light/Progress";
 import { SafeLink } from "../Markdown";
+import { SECONDARY_BUTTON } from "../studio/styles";
+import { DANGER_BUTTON, LINE_BUTTON, MAIN_BUTTON } from "./styles";
 
 // Settings → Reverse engineering (0.0.6 item 5; docs/dev/0.0.6/item5-spec.md WP9d): rea, a
 // free tool, with a decompiler (Kuna or Ghidra), as optional downloads like the ROCm pack.
@@ -247,6 +251,18 @@ function problemLine(row: ReverseComponentStatus): { text: string; action: "repa
 
 type Pending = { kind: "remove" | "discard" | "switch" | "clear"; component?: ReverseComponent; decompiler?: ReverseDecompiler };
 
+/** Always mounted, so that the tick is drawn when a download ends while the page is open. */
+function InstalledLine(props: { show: boolean }) {
+  const now = useJustHappened(props.show);
+  if (!props.show) return null;
+  return (
+    <p className="mt-1.5 flex items-center gap-1.5 text-xs text-success">
+      <DoneMark size={13} draw={now} />
+      Installed
+    </p>
+  );
+}
+
 export function Reverse() {
   const [status, setStatus] = useState<ReverseStatus | null>(null);
   const [ops, setOps] = useState<Partial<Record<ReverseComponent, Op>>>({});
@@ -386,6 +402,16 @@ export function Reverse() {
   // The decompilers that can be the choice: offered here and on this computer (reverse_cmd.rs
   // decides the same way, so files of one this build does not offer are never used).
   const decompilersOnDisk = DECOMPILERS.filter((d) => row(d)?.available && onDisk(row(d)));
+  // One button on the page is the main one: the next step's. What is broken comes first, then what
+  // is not there yet, then an update.
+  const parts = (["rea", ...DECOMPILERS] as const).filter((c) => row(c) !== undefined);
+  const nextPart =
+    os === "macos" && appleMissing
+      ? null
+      : (parts.find((c) => problemLine(row(c)!) !== null) ??
+        (!reaOnDisk ? "rea" : decompilersOnDisk.length === 0 ? offered[0] : undefined) ??
+        parts.find((c) => row(c)!.update) ??
+        null);
   const used = status?.chosen && decompilersOnDisk.includes(status.chosen) ? status.chosen : decompilersOnDisk[0];
   const label = (d: ReverseDecompiler) => ROW_LABEL[d];
 
@@ -421,24 +447,14 @@ export function Reverse() {
       line = stageLine("downloading", 0, op?.total ?? r.downloadBytes);
       fraction = 0;
     }
-    const pct = Math.max(0, Math.min(100, fraction * 100));
     return (
-      <div className="mt-2 space-y-1">
-        <div
-          className="h-1.5 overflow-hidden rounded bg-bg-muted"
-          role="progressbar"
-          aria-label={`${ROW_LABEL[c]} download`}
-          aria-valuenow={Math.round(pct)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
-        </div>
+      <div className="mt-2.5 space-y-1.5">
+        <Progress value={fraction} label={`${ROW_LABEL[c]} download`} />
         <p className="text-xs text-fg-muted">{line}</p>
         {op && op.parts.length > 0 && (
           <ul className="space-y-1" aria-label="Parts">
             {op.parts.map((p) => {
-              const pp = p.total > 0 ? Math.min(100, (p.done / p.total) * 100) : 0;
+              const part = p.total > 0 ? p.done / p.total : 0;
               const text =
                 p.stage === "downloading"
                   ? `${mb(p.done)} MB of ${mb(p.total)} MB`
@@ -453,16 +469,9 @@ export function Reverse() {
               return (
                 <li key={p.name} className="flex items-center gap-2 text-xs text-fg-muted">
                   <span className="w-16 shrink-0">{partLabel(p.name)}</span>
-                  <span
-                    className="h-1 flex-1 overflow-hidden rounded bg-bg-muted"
-                    role="progressbar"
-                    aria-label={partLabel(p.name)}
-                    aria-valuenow={Math.round(pp)}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                  >
-                    <span className="block h-full bg-accent" style={{ width: `${pp}%` }} />
-                  </span>
+                  <div className="min-w-0 flex-1">
+                    <Progress value={part} label={partLabel(p.name)} state={part >= 1 ? "done" : "going"} />
+                  </div>
                   <span className="w-32 shrink-0 text-right">{text}</span>
                 </li>
               );
@@ -494,7 +503,7 @@ export function Reverse() {
       // part a later version withdrew) are never used, but can be removed to free the space.
       const leftover = onDisk(r) ? "remove" : r.state.kind === "partial" ? "discard" : null;
       return (
-        <li key={c} className="rounded-md border border-border px-3 py-2" aria-label={ROW_LABEL[c]}>
+        <li key={c} className="slab rounded-xl px-3.5 py-3" aria-label={ROW_LABEL[c]}>
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1 space-y-0.5 opacity-60">
               <p className="font-medium">{ROW_LABEL[c]}</p>
@@ -503,7 +512,7 @@ export function Reverse() {
             {leftover && (
               <button
                 type="button"
-                className="flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-bg-muted disabled:opacity-40"
+                className="raised rounded-lg flex shrink-0 items-center gap-1 px-2.5 py-1 text-xs disabled:opacity-60"
                 disabled={working}
                 onClick={() => (leftover === "remove" ? setRemoving(c) : void change({ kind: "discard", component: c }))}
               >
@@ -519,12 +528,15 @@ export function Reverse() {
     const running =
       !!ops[c] || s.kind === "downloading" || (c === "rea" && !onDisk(r) && DECOMPILERS.some((d) => ops[d]));
     const problem = problemLine(r);
-    const button = "flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-bg-muted disabled:opacity-40";
-    const primary = "flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40";
+    const button = LINE_BUTTON;
+    const primary =
+      c === nextPart
+        ? "btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-medium"
+        : `${LINE_BUTTON} font-medium`;
     return (
-      <li key={c} className="rounded-md border border-border px-3 py-2" aria-label={ROW_LABEL[c]}>
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1 space-y-0.5">
+      <li key={c} className="slab rounded-xl px-3.5 py-3" aria-label={ROW_LABEL[c]}>
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+          <div className="min-w-48 flex-1 space-y-0.5">
             <p className="font-medium">{ROW_LABEL[c]}</p>
             {describe(c, r).map((line) => (
               <p key={line} className="text-xs text-fg-muted">
@@ -578,8 +590,8 @@ export function Reverse() {
         {!running && s.kind === "partial" && (
           <p className="mt-1 text-xs text-fg-muted">{`Paused at ${mb(s.bytes)} MB of ${mb(r.downloadBytes)} MB. Remove frees that space.`}</p>
         )}
-        {!running && s.kind === "notInstalled" && <p className="mt-1 text-xs text-fg-muted">Not installed</p>}
-        {!running && s.kind === "installed" && <p className="mt-1 text-xs">Installed</p>}
+        {!running && s.kind === "notInstalled" && <p className="mt-1.5 text-xs text-fg-muted">Not installed</p>}
+        <InstalledLine show={!running && s.kind === "installed"} />
         {!running && s.kind === "installed" && r.update && (
           <p className="mt-1 text-xs">
             {`Update available: ${partLabel(r.update.part)} ${r.update.from} → ${r.update.to}. ${mb(r.update.downloadBytes)} MB. The version you have keeps working until you update.`}
@@ -616,17 +628,19 @@ export function Reverse() {
   const ask = removing && status ? removeAsk(status, removing) : null;
 
   return (
-    <div className="space-y-4 text-sm">
-      <p className="text-fg-muted">{INTRO}</p>
-      <p className="text-fg-muted">
-        {OWN_FILES} <SafeLink href={RESPONSIBLE_USE_URL}>rea's notes on responsible use</SafeLink>
-      </p>
-      <p className="text-fg-muted">{CRAFTED}</p>
-      <p className="text-fg-muted">{REACH}</p>
+    <div className="space-y-5 text-sm">
+      <div className="groove space-y-2 pt-5 text-xs text-fg-muted">
+        <p>{INTRO}</p>
+        <p>
+          {OWN_FILES} <SafeLink href={RESPONSIBLE_USE_URL}>rea's notes on responsible use</SafeLink>
+        </p>
+        <p>{CRAFTED}</p>
+        <p>{REACH}</p>
+      </div>
       {errorBanner()}
 
       {os === "macos" && status && (
-        <section className="space-y-1 rounded-md border border-border px-3 py-2" aria-label="Apple's command line tools">
+        <section className="slab space-y-1.5 rounded-xl px-3.5 py-3" aria-label="Apple's command line tools">
           <h3 className="font-medium">Step 1: Apple's command line tools</h3>
           <p className="text-xs text-fg-muted">{APPLE_INTRO}</p>
           <div className="flex items-center gap-2">
@@ -635,7 +649,7 @@ export function Reverse() {
               <button
                 type="button"
                 onClick={() => void installAppleTools()}
-                className="rounded-md bg-accent px-3 py-1 text-xs text-accent-fg"
+                className="btn-primary rounded-lg px-3 py-1 text-xs font-medium"
               >
                 Install
               </button>
@@ -652,8 +666,8 @@ export function Reverse() {
       )}
 
       {status && (
-        <section className="space-y-2" aria-label="Decompiler">
-          <h3 className="font-medium">Decompiler</h3>
+        <section className="groove space-y-2 pt-5" aria-label="Decompiler">
+          <h3 className="text-section">Decompiler</h3>
           <p className="text-xs text-fg-muted">
             {offered.length >= 2
               ? DECOMPILER_BOTH
@@ -676,10 +690,7 @@ export function Reverse() {
                   aria-checked={status.chosen === d}
                   disabled={working}
                   onClick={() => status.chosen !== d && void change({ kind: "switch", decompiler: d })}
-                  className={
-                    "rounded-md border px-3 py-1 text-xs " +
-                    (status.chosen === d ? "border-accent bg-accent text-accent-fg" : "border-border hover:bg-bg-muted")
-                  }
+                  className={`choice rounded-lg px-3 py-1 text-xs ${status.chosen === d ? "choice-lit font-medium" : ""}`}
                 >
                   {label(d)}
                 </button>
@@ -700,7 +711,7 @@ export function Reverse() {
                 type="button"
                 disabled={working}
                 onClick={() => void change({ kind: "clear" })}
-                className="rounded-md border border-border px-2 py-1 text-xs hover:bg-bg-muted disabled:opacity-40"
+                className="raised rounded-lg px-2.5 py-1 text-xs disabled:opacity-60"
               >
                 Clear
               </button>
@@ -720,22 +731,22 @@ export function Reverse() {
             )}
           </p>
           {run.failed !== null && details && (
-            <pre className="max-h-48 overflow-auto rounded-md border border-border bg-bg-subtle p-2 text-xs whitespace-pre-wrap">
+            <pre className="max-h-48 overflow-auto niche rounded-lg p-2 text-xs whitespace-pre-wrap">
               {run.failed}
             </pre>
           )}
         </section>
       )}
       {reaOnDisk && (
-        <div className="space-y-2 rounded-xl border border-border bg-bg-subtle/60 p-3.5 text-xs text-fg-muted">
+        <div className="groove space-y-2 pt-4 text-xs text-fg-muted">
           <p className="text-fg">{HOW_TO_USE}</p>
-          <div className="space-y-1 border-t border-border/70 pt-2">
+          <div className="space-y-1 groove pt-2">
             <p className="font-medium text-fg">How harnessUI teaches local models to use rea</p>
             <p>
               Whenever Reverse engineering is turned on in a chat, harnessUI automatically gives the model a step-by-step
               playbook and live follow-up hints: run fast file checks first (hardening, imports, language/framework),
               open the binary once and run an overview, search surgically by strings or features, inspect functions in
-              batches, and page large results safely by evidence id. Type <code className="rounded bg-bg-muted px-1 py-0.5 text-xs text-fg">/</code>{" "}
+              batches, and page large results safely by evidence id. Type <code className="tint rounded px-1 py-0.5 text-xs text-fg">/</code>{" "}
               in chat for built-in reverse-engineering workflows.
             </p>
           </div>
@@ -749,7 +760,7 @@ export function Reverse() {
               links scroll, the title and the buttons stay (at 150% in the smallest window the box
               was 358 px for a 288 px window, and Accept and download was under its edge). */}
           <AlertDialog.Content className="fixed top-1/2 left-1/2 flex max-h-[calc(100vh-2rem)] w-[32rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface p-5 shadow-pop">
-            <AlertDialog.Title className="shrink-0 text-base font-semibold">{asking?.title}</AlertDialog.Title>
+            <AlertDialog.Title className="shrink-0 text-title">{asking?.title}</AlertDialog.Title>
             <div className="mt-2 min-h-0 overflow-y-auto">
               <AlertDialog.Description className="text-sm text-fg-muted">{asking?.text}</AlertDialog.Description>
               {asking && asking.licenses.length > 0 && (
@@ -763,9 +774,9 @@ export function Reverse() {
               )}
             </div>
             <div className="mt-4 flex shrink-0 justify-end gap-2 text-sm">
-              <AlertDialog.Cancel className="rounded-md px-3 py-1.5 hover:bg-bg-muted">Cancel</AlertDialog.Cancel>
+              <AlertDialog.Cancel className={SECONDARY_BUTTON}>Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-accent px-3 py-1.5 text-accent-fg"
+                className={MAIN_BUTTON}
                 onClick={() => asking && void download(asking.component)}
               >
                 Accept and download
@@ -779,12 +790,12 @@ export function Reverse() {
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
           <AlertDialog.Content className="fixed top-1/2 left-1/2 w-[30rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
-            <AlertDialog.Title className="text-base font-semibold">{ask?.title}</AlertDialog.Title>
+            <AlertDialog.Title className="text-title">{ask?.title}</AlertDialog.Title>
             <AlertDialog.Description className="mt-2 text-sm text-fg-muted">{ask?.text}</AlertDialog.Description>
             <div className="mt-4 flex justify-end gap-2 text-sm">
-              <AlertDialog.Cancel className="rounded-md px-3 py-1.5 hover:bg-bg-muted">Cancel</AlertDialog.Cancel>
+              <AlertDialog.Cancel className={SECONDARY_BUTTON}>Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-danger px-3 py-1.5 text-danger-fg hover:bg-danger-hover"
+                className={DANGER_BUTTON}
                 onClick={() => removing && void change({ kind: "remove", component: removing })}
               >
                 Remove
@@ -801,11 +812,11 @@ export function Reverse() {
             aria-describedby={undefined}
             className="fixed top-1/2 left-1/2 w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop"
           >
-            <AlertDialog.Title className="text-base font-semibold">{BUSY_QUESTION}</AlertDialog.Title>
+            <AlertDialog.Title className="text-title">{BUSY_QUESTION}</AlertDialog.Title>
             <div className="mt-4 flex justify-end gap-2 text-sm">
-              <AlertDialog.Cancel className="rounded-md px-3 py-1.5 hover:bg-bg-muted">Cancel</AlertDialog.Cancel>
+              <AlertDialog.Cancel className={SECONDARY_BUTTON}>Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-accent px-3 py-1.5 text-accent-fg"
+                className={MAIN_BUTTON}
                 onClick={() => busy && void change(busy, true)}
               >
                 Stop and continue

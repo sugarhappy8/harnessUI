@@ -5,12 +5,12 @@ import { formatBytes } from "../../lib/format";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import { STUDIO_DOWNLOADS, VOICE, VOICE_D8, VOICE_POLISH } from "../../lib/words";
 import { useDownloads } from "../../store/downloads";
-import { playbackEnded, playbackStarted, useVoice } from "../../store/voice";
+import { playbackEnded, playbackStarted, useVoice, voiceProblem, voicesUnsure } from "../../store/voice";
 import { DownloadState, isRunning } from "../studio/DownloadState";
 import { LicenceBadge } from "../studio/ModelCard";
 import { MODEL_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
-import type { SuggestedVoiceModel, VoiceDownloadGroup } from "./types";
+import type { SuggestedVoiceModel, Voice, VoiceChoice, VoiceDownloadGroup, VoiceModel } from "./types";
 
 // The suggested voice models as cards (0.3.0 Task W1, design 6.1 and 6.3), drawn as Get models'
 // cards in Studio are (studio/ModelCard.tsx): the model's name and where it comes from, what it
@@ -57,7 +57,7 @@ function Pill(props: { children: ReactNode; accent?: boolean }) {
     <span
       className={clsx(
         "inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs",
-        props.accent ? "bg-accent/10 font-medium text-accent" : "bg-bg-muted text-fg-muted",
+        props.accent ? "bg-accent/10 font-medium text-accent" : "chip text-fg",
       )}
     >
       {props.children}
@@ -66,14 +66,29 @@ function Pill(props: { children: ReactNode; accent?: boolean }) {
 }
 
 const ACTION = `${PRIMARY_BUTTON} inline-flex items-center gap-1.5 disabled:opacity-60 ${FOCUS_RING}`;
+const QUIET_ACTION = `${SECONDARY_BUTTON} inline-flex items-center gap-1.5 font-medium`;
 const SAMPLE_ACTION = `${SECONDARY_BUTTON} inline-flex items-center gap-1.5 text-xs disabled:opacity-60 ${FOCUS_RING}`;
 
 /** What the banner was given when a suggested model's download last could not start. */
 let refusedStart: ErrorInfo | null = null;
 let sampleSeq = 0;
 
+/** The voice a sample of `model` is spoken in: the model's own, else (a model that clones and has
+ *  none) one of the person's: the one chosen in Voice, or their first. `null` with none of either. */
+function sampleVoice(model: VoiceModel | null, chosen: VoiceChoice, voices: readonly Voice[]): VoiceChoice | null {
+  const own: VoiceChoice = { kind: "default" };
+  if (model === null || voiceProblem(own, voices, model) === null) return own;
+  if (voiceProblem(chosen, voices, model) === null) return chosen;
+  return voices[0] ? { kind: "own", voiceId: voices[0].id } : null;
+}
+
 /** One suggested model. */
-function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean }) {
+function SuggestedCard(props: {
+  model: SuggestedVoiceModel;
+  topPick?: boolean;
+  /** Its Download is the page's main action: the first model's, as on Models' recommended cards. */
+  main?: boolean;
+}) {
   const { model } = props;
   const nameId = useId();
   const done = useVoice((s) => s.doneDownloads);
@@ -87,6 +102,9 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
   const installedId = model.installedId;
   // The model Voice speaks with now: *Use it* would do what has happened already.
   const inUse = useVoice((s) => installedId !== null && s.modelId === installedId);
+  const installed = useVoice((s) => s.models?.installed.find((m) => m.id === installedId) ?? null);
+  // Nothing to hear from a model with no voice of its own while the person has made none.
+  const canSample = useVoice((s) => installedId !== null && sampleVoice(installed, s.voice, s.voices) !== null);
 
   const haltSample = useCallback(() => {
     if (sampleReq.current !== null) {
@@ -128,7 +146,13 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
     setSampleState("loading");
     let myAudio: HTMLAudioElement | null = null;
     try {
-      const bytes = await useVoice.getState().speak(reqId, VOICE_POLISH.sampleSentence, installedId, { kind: "default" });
+      // A model that clones and was never loaded may have no voice of its own: that is found first.
+      const { voice: chosen, voices, prepareModel } = useVoice.getState();
+      const unsure = installed !== null && voicesUnsure({ kind: "default" }, voices, installed);
+      const model = unsure ? await prepareModel(installedId) : installed;
+      if (sampleReq.current !== reqId) return;
+      const voice = sampleVoice(model, chosen, voices) ?? { kind: "default" };
+      const bytes = await useVoice.getState().speak(reqId, VOICE_POLISH.sampleSentence, installedId, voice);
       if (sampleReq.current !== reqId) return;
       sampleReq.current = null;
       const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
@@ -145,8 +169,10 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
     } catch (e) {
       const isAbort = e instanceof Error && e.name === "AbortError";
       const stillMine = myAudio !== null ? sampleAudio.current === myAudio : sampleReq.current === reqId;
+      // Stopped, or asked again since: what plays or is on its way now is not this one's to stop.
+      if (!stillMine) return;
       stopSample();
-      if (stillMine && !isAbort) useVoice.getState().fail(e);
+      if (!isAbort) useVoice.getState().fail(e);
     }
   }
 
@@ -220,7 +246,7 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
               )}
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              {installedId !== null && (
+              {canSample && (
                 <button type="button" className={SAMPLE_ACTION} onClick={() => void toggleSample()}>
                   {sampleState === "loading" ? (
                     <Loader2 size={13} aria-hidden className="animate-spin" />
@@ -233,12 +259,12 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
                 </button>
               )}
               {inUse ? null : installedId !== null ? (
-                <button type="button" aria-describedby={nameId} className={ACTION} onClick={() => pickModelAndFocus(installedId)}>
+                <button type="button" aria-describedby={nameId} className={QUIET_ACTION} onClick={() => pickModelAndFocus(installedId)}>
                   {STUDIO_DOWNLOADS.useIt}
                   <ArrowRight size={14} aria-hidden />
                 </button>
               ) : (
-                <button type="button" aria-describedby={nameId} disabled={starting} className={ACTION} onClick={start}>
+                <button type="button" aria-describedby={nameId} disabled={starting} className={props.main ? ACTION : QUIET_ACTION} onClick={start}>
                   <Download size={14} aria-hidden />
                   {VOICE.card.download}
                 </button>
@@ -259,7 +285,7 @@ export function SuggestedModels(props: { clonesOnly?: boolean }) {
   return (
     <div data-suggested-models className={SUGGESTED_GRID}>
       {shown.map((model, i) => (
-        <SuggestedCard key={model.catalogId} model={model} topPick={i === 0 && shown.length > 1} />
+        <SuggestedCard key={model.catalogId} model={model} topPick={i === 0 && shown.length > 1} main={i === 0} />
       ))}
     </div>
   );

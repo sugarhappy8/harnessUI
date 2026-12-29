@@ -1321,3 +1321,68 @@ describe("ToolsPanel: header store integration (0.5.0 B1.1)", () => {
     expect((await screen.findByRole("tooltip")).textContent).toBe("Tools for this chat");
   });
 });
+
+// A switch saves the whole list: one pressed before the last was saved and read again was built
+// from the list without it, and took it back.
+describe("ToolsPanel: switches pressed one right after the other", () => {
+  let stored: string[] = [];
+  beforeEach(() => {
+    vi.clearAllMocks();
+    stored = [];
+    ipcMock.listChatTools.mockImplementation(async () =>
+      ["read_file", "write_file"].map((n) => tool("files", n, { enabledInChat: stored.includes(n) })),
+    );
+  });
+  afterEach(() => {
+    cleanup();
+    ipcMock.listChatTools.mockImplementation(async () => []);
+    ipcMock.setChatTools.mockImplementation(async () => undefined);
+  });
+
+  it("keeps the first, saves them in order, and shows what was stored", async () => {
+    const answers: (() => void)[] = [];
+    ipcMock.setChatTools.mockImplementation(
+      (_chat, enabled) =>
+        new Promise((resolve) =>
+          answers.push(() => {
+            stored = enabled;
+            resolve();
+          }),
+        ),
+    );
+    await openPanel();
+    await act(async () => {
+      fireEvent.click(checkboxFor("read_file"));
+    });
+    expect(isChecked(checkboxFor("read_file"))).toBe(true);
+    await act(async () => {
+      fireEvent.click(checkboxFor("write_file"));
+    });
+    // The second waits for the first, whose answer does not undo it.
+    expect(ipcMock.setChatTools).toHaveBeenCalledTimes(1);
+    await act(async () => answers[0]!());
+    expect(ipcMock.setChatTools).toHaveBeenLastCalledWith(CHAT, ["read_file", "write_file"]);
+    expect(isChecked(checkboxFor("write_file"))).toBe(true);
+    await act(async () => answers[1]!());
+    expect(isChecked(checkboxFor("read_file"))).toBe(true);
+    expect(isChecked(checkboxFor("write_file"))).toBe(true);
+  });
+
+  it("shows the stored switches again when a save fails", async () => {
+    ipcMock.setChatTools.mockRejectedValue({ code: "x", message: "No.", nextStep: "", details: "" });
+    await openPanel();
+    await act(async () => {
+      fireEvent.click(checkboxFor("read_file"));
+    });
+    expect(isChecked(checkboxFor("read_file"))).toBe(false);
+  });
+
+  it("reads the tools again when they were switched elsewhere in this chat", async () => {
+    await openPanel();
+    ipcMock.listChatTools.mockClear();
+    await act(async () => void window.dispatchEvent(new CustomEvent("chat-tools-changed", { detail: CHAT + 1 })));
+    expect(ipcMock.listChatTools).not.toHaveBeenCalled();
+    await act(async () => void window.dispatchEvent(new CustomEvent("chat-tools-changed", { detail: CHAT })));
+    expect(ipcMock.listChatTools).toHaveBeenCalledTimes(1);
+  });
+});

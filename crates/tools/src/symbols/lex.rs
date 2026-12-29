@@ -104,6 +104,9 @@ enum State {
     RawBacktick,
     Template,
     Preprocessor,
+    /// A quoted string that a backslash at the end of its line carries on; the byte is the
+    /// quote.
+    Quoted(u8),
 }
 
 /// One level of a template literal: the literal itself, or a `${ }` hole with its brace depth.
@@ -127,13 +130,15 @@ fn char_len(lead: u8) -> usize {
     }
 }
 
-/// The index of the closing `quote` on the same line, honouring backslash escapes.
+/// The index of the closing `quote` on the same line, honouring backslash escapes. A
+/// backslash at the end of the line makes the string go on in the next one.
 fn closing_on_line(src: &[u8], from: usize, quote: u8, limit: usize) -> Option<usize> {
     let mut i = from;
     let end = src.len().min(from.saturating_add(limit));
     while i < end {
         match src[i] {
             b'\n' => return None,
+            b'\\' if src[i + 1..].starts_with(b"\r\n") => i += 3,
             b'\\' => i += 2,
             c if c == quote => return Some(i),
             _ => i += 1,
@@ -149,7 +154,7 @@ fn closing_regex(src: &[u8], from: usize) -> Option<usize> {
     while i < src.len() {
         match src[i] {
             b'\n' => return None,
-            b'\\' => i += 1,
+            b'\\' if src.get(i + 1) != Some(&b'\n') => i += 1,
             b'[' => class = true,
             b']' => class = false,
             b'/' if !class => return (i > from).then_some(i),
@@ -326,6 +331,22 @@ pub(super) fn mask(text: &str, rules: &Rules) -> Masked {
                     i += 1;
                 }
             }
+            State::Quoted(quote) => {
+                let quote = *quote;
+                saw_string = true;
+                let escapes =
+                    b == b'\\' && src.get(i + 1).is_some_and(|n| !matches!(*n, b'\n' | b'\r'));
+                if escapes {
+                    out.extend_from_slice(b"  ");
+                    i += 2;
+                } else {
+                    out.push(b' ');
+                    i += 1;
+                    if b == quote {
+                        state = State::Code;
+                    }
+                }
+            }
             State::RawBacktick => {
                 saw_string = true;
                 out.push(b' ');
@@ -455,9 +476,16 @@ pub(super) fn mask(text: &str, rules: &Rules) -> Masked {
                         state = State::Triple(b);
                         continue;
                     }
-                    // A string closes on its own line; a quote with no partner is left alone.
+                    // A string closes on its own line, or on a later one when a backslash
+                    // ends each line before; a quote with no partner is left alone.
                     if let Some(close) = closing_on_line(src, i + 1, b, usize::MAX) {
                         saw_string = true;
+                        if src[i..close].contains(&b'\n') {
+                            out.push(b' ');
+                            i += 1;
+                            state = State::Quoted(b);
+                            continue;
+                        }
                         out.extend(std::iter::repeat_n(b' ', close + 1 - i));
                         i = close + 1;
                         continue;
@@ -477,7 +505,9 @@ pub(super) fn mask(text: &str, rules: &Rules) -> Masked {
                         },
                         Single::None | Single::Str => None,
                     };
-                    if let Some(close) = literal {
+                    if let Some(close) = literal
+                        && !src[i..close].contains(&b'\n')
+                    {
                         saw_string = true;
                         out.extend(std::iter::repeat_n(b' ', close + 1 - i));
                         i = close + 1;
@@ -689,6 +719,33 @@ mod tests {
         assert_eq!(l[1], "const half = a / b / c;");
         assert_eq!(l[2], "if (       .test(x)) {");
         assert_eq!(l[3], "return     .test(y);");
+    }
+
+    /// Every line keeps its place and its length when a backslash carries a string on.
+    #[test]
+    fn a_string_carried_on_by_a_backslash_keeps_its_lines() {
+        for eol in ["\n", "\r\n"] {
+            let text =
+                "fn a() {\n    let s = \"one { \\\n        two \\\" \\\n  three\";\n}\nfn b() {}\n"
+                    .replace('\n', eol);
+            let m = mask(&text, &RUST);
+            let original: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
+            assert_eq!(m.lines.len(), original.len(), "{:?}", m.lines);
+            for (masked, line) in m.lines.iter().zip(&original) {
+                assert_eq!(masked.len(), line.len(), "{masked:?} / {line:?}");
+            }
+            assert_eq!(m.lines[1].trim_end(), "    let s =");
+            assert_eq!(m.lines[2].trim(), "");
+            assert_eq!(m.lines[3].trim(), ";");
+            assert_eq!(m.lines[5].trim_end(), "fn b() {}");
+            assert_eq!(m.in_literal, vec![false, false, true, true, false, false]);
+            assert_eq!(m.curly, vec![0, 1, 1, 1, 1, 0]);
+        }
+        // Neither a character nor a regular expression goes on in the next line.
+        let m = mask("a = '\\\n'; b\n", &Rules::C_LIKE);
+        assert_eq!(m.lines.len(), 2);
+        let m = mask("a = /x\\\ny/; b\n", &JS);
+        assert_eq!(m.lines, vec!["a = /x\\", "y/; b"]);
     }
 
     #[test]

@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -99,9 +100,52 @@ class WebDriverError(Exception):
     pass
 
 
+def running_copies(application: str) -> list[int]:
+    """The processes that run `application` now (Linux; elsewhere none are looked for)."""
+    want = os.path.realpath(application)
+    found = []
+    for entry in os.listdir("/proc") if sys.platform == "linux" else []:
+        if entry.isdigit():
+            try:
+                exe = os.readlink(f"/proc/{entry}/exe")
+            except OSError:  # it ended, or is another user's
+                continue
+            if exe.removesuffix(" (deleted)") == want:
+                found.append(int(entry))
+    return found
+
+
+def wait_until_gone(application: str, timeout: float = 30.0) -> None:
+    """Waits for the copy an earlier session left closing. The app runs once per desktop: a
+    second start hands over to the first and ends, and the driver then waits for a page that
+    never comes, for as long as it is let."""
+    deadline = time.monotonic() + timeout
+    while pids := running_copies(application):
+        if time.monotonic() > deadline:
+            raise WebDriverError(f"another copy of {application} is still running: {pids}")
+        time.sleep(0.05)
+
+
+def end_copies(application: str, timeout: float = 5.0) -> None:
+    """Sees the app out after a session. WebKitWebDriver answers "deleted" while another of its
+    threads is still about to kill the app: a driver ended right then leaves the app open."""
+    try:
+        wait_until_gone(application, timeout)
+    except WebDriverError:
+        for pid in running_copies(application):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        wait_until_gone(application)
+
+
 class Session:
     def __init__(self, base: str, capabilities: dict):
         self.base = base.rstrip("/")
+        self.application = capabilities.get("tauri:options", {}).get("application")
+        if self.application:
+            wait_until_gone(self.application)
         r = self._req("POST", "/session", {"capabilities": {"alwaysMatch": capabilities}})
         self.id = r["sessionId"]
 
@@ -131,6 +175,8 @@ class Session:
             self._req("DELETE", self._s(""))
         except Exception:
             pass
+        if self.application:
+            end_copies(self.application)
 
     def window_handles(self) -> list[str]:
         return list(self._req("GET", self._s("/window/handles")) or [])

@@ -3,7 +3,6 @@ import { RefreshCw } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type {
   BackendInfo,
-  EngineSpeedProgress,
   EngineSpeedReport,
   ErrorInfo,
   GpuUse,
@@ -33,11 +32,17 @@ import { toErrorInfo, useApp } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { BackendDownloads } from "../BackendDownloads";
 import { Field, type Option } from "../ModelSettings";
+import { clearModelFitCache } from "../models/fitCache";
 import { ConfirmDialog } from "../studio/ConfirmDialog";
 import { SECONDARY_BUTTON } from "../studio/styles";
 import { SelectField } from "../ui/SelectField";
 import { SwitchField } from "../ui/SwitchField";
-import { SettingsCard } from "./SettingsPage";
+import { startEngineSpeedRun, useEngineSpeedRun } from "./engineSpeedRun";
+import { Meter } from "../light/Meter";
+import { Progress } from "../light/Progress";
+import { SkeletonLines } from "../light/Skeleton";
+import { StatusPill } from "./parts";
+import { Fold, SettingsCard } from "./SettingsPage";
 
 /** Fixed sizes offered for "How much it can remember" (besides Automatic). */
 const SIZES = [2048, 4096, 8192, 16_384, 32_768, 65_536];
@@ -69,11 +74,15 @@ export function LocalModels() {
   const [settings, setSettings] = useState<LocalModelSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // The first read failed: nothing is on its way then, also once its message is dismissed.
+  const [unread, setUnread] = useState(false);
   // [0.6.0 D5.3b] Measure each engine (only shown when 2+ usable graphics engines exist).
   const [installed, setInstalled] = useState<InstalledModel[]>([]);
-  const [pickedPath, setPickedPath] = useState<string>("");
-  const [measuring, setMeasuring] = useState(false);
-  const [progress, setProgress] = useState<EngineSpeedProgress | null>(null);
+  const measured = useEngineSpeedRun((s) => s.path);
+  const measuring = measured !== null;
+  const progress = useEngineSpeedRun((s) => s.progress);
+  const speedError = useEngineSpeedRun((s) => s.error);
+  const [pickedPath, setPickedPath] = useState<string>(measured ?? "");
   const [report, setReport] = useState<EngineSpeedReport | null>(null);
   // [0.7.0 D3.5] Saved long-chat working memory on disk.
   const [chatMem, setChatMem] = useState<ipc.ChatMemoryStatus | null>(null);
@@ -102,7 +111,11 @@ export function LocalModels() {
           setSettings(s);
         }
       })
-      .catch((err) => alive && setError(toErrorInfo(err)));
+      .catch((err) => {
+        if (!alive) return;
+        setError(toErrorInfo(err));
+        setUnread(true);
+      });
     try {
       if (typeof ipc.chatMemoryStatus === "function") {
         void ipc
@@ -144,37 +157,23 @@ export function LocalModels() {
     };
   }, [canCompareEngines, loadedModelPath]);
 
+  // The report of the test that ended is shown: also one that ended while this page was not open.
   useEffect(() => {
-    if (!measuring) return;
-    let alive = true;
-    let unlisten: (() => void) | undefined;
-    void ipc.onEngineSpeedProgress((p) => {
-      if (alive) setProgress(p);
-    }).then((fn) => {
-      if (alive) unlisten = fn;
-      else fn();
-    });
-    return () => {
-      alive = false;
-      unlisten?.();
+    const take = () => {
+      const { report: ended } = useEngineSpeedRun.getState();
+      if (!ended) return;
+      setReport(ended);
+      useEngineSpeedRun.setState({ report: null });
     };
-  }, [measuring]);
+    take();
+    return useEngineSpeedRun.subscribe(take);
+  }, []);
 
   async function runSpeedTest() {
     if (!pickedPath || measuring) return;
     setError(null);
     setReport(null);
-    setProgress(null);
-    setMeasuring(true);
-    try {
-      const next = await ipc.testEngineSpeeds(pickedPath);
-      setReport(next);
-    } catch (err) {
-      setError(toErrorInfo(err));
-    } finally {
-      setMeasuring(false);
-      setProgress(null);
-    }
+    await startEngineSpeedRun(pickedPath);
   }
 
   async function stopSpeedTest() {
@@ -193,11 +192,15 @@ export function LocalModels() {
     setSettings(next);
     try {
       await ipc.setLocalModelSettings(next);
+      clearModelFitCache();
     } catch (err) {
+      // Nothing was saved: the controls say what still is, unless changed again meanwhile.
+      setSettings((now) => (now === next ? settings : now));
       setError(toErrorInfo(err));
     }
   }
 
+  const problem = error ?? speedError;
   const deviceBackend =
     settings?.backend != null
       ? usable.find((b) => b.kind === settings.backend)
@@ -243,15 +246,26 @@ export function LocalModels() {
       : report?.readingVerdict.kind === "faster"
         ? report.readingVerdict.engine
         : null;
+  /** What each engine's bar is drawn against. */
+  const fastest = Math.max(0, ...(report?.results ?? []).map((r) => r.replyTps ?? 0));
   const succeededBackends = (report?.results ?? []).filter((r) => !r.error && r.replyTps != null);
 
   return (
     <div className="space-y-5">
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {problem && (
+        <ErrorBanner
+          error={problem}
+          onDismiss={() => {
+            setError(null);
+            useEngineSpeedRun.setState({ error: null });
+          }}
+        />
+      )}
       <SettingsCard
         title="Defaults for all models"
         description="Every model uses these unless you change them in its own settings (the gear next to a model). A model that is loaded keeps its settings until it restarts."
       >
+        {!settings && !unread && <SkeletonLines lines={6} />}
         {settings && (
           <>
             <Field
@@ -264,7 +278,7 @@ export function LocalModels() {
             {canCompareEngines && (
               <div
                 data-engine-speed
-                className="space-y-2.5 rounded-lg border border-border bg-bg-subtle/60 px-3 py-2.5 text-xs"
+                className="slab space-y-2.5 rounded-xl px-3 py-3 text-xs"
               >
                 <p className="text-fg-muted">{ENGINE_SPEED.help}</p>
                 {installed.length > 1 && (
@@ -289,24 +303,25 @@ export function LocalModels() {
                     <button
                       type="button"
                       onClick={() => void stopSpeedTest()}
-                      className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+                      className="raised rounded-lg px-2.5 py-1 text-xs"
                     >
                       {ENGINE_SPEED.stop}
                     </button>
+                    <Progress value={progress ? (progress.step - 1) / progress.total : 0} />
                   </div>
                 ) : (
                   <div>
                     <button
                       type="button"
                       onClick={() => void runSpeedTest()}
-                      className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-bg-muted"
+                      className="raised rounded-lg px-2.5 py-1 text-xs font-medium"
                     >
                       {ENGINE_SPEED.button}
                     </button>
                   </div>
                 )}
                 {report && (
-                  <div data-engine-speed-report className="space-y-2 border-t border-border pt-2">
+                  <div data-engine-speed-report className="space-y-2 groove pt-2">
                     <ul className="space-y-1">
                       {report.results.map((r) => {
                         const name = backendShortWords(r.backend);
@@ -316,9 +331,12 @@ export function LocalModels() {
                             {r.error ? (
                               <span className="text-warning">{ENGINE_SPEED.failed(name)}</span>
                             ) : (
-                              <span className="text-fg-muted">
+                              <span className="flex items-center gap-2 text-fg-muted">
+                                {r.replyTps != null && fastest > 0 && <Meter value={r.replyTps / fastest} />}
+                                <span>
                                 {r.replyTps != null && ENGINE_SPEED.replySpeed(r.replyTps)}
                                 {r.promptTps != null && <> · {ENGINE_SPEED.promptSpeed(r.promptTps)}</>}
+                                </span>
                               </span>
                             )}
                           </li>
@@ -338,7 +356,7 @@ export function LocalModels() {
                             <button
                               type="button"
                               onClick={() => void save({ backend: winnerBackend })}
-                              className="btn-primary rounded-md px-2.5 py-1 text-xs font-medium"
+                              className="btn-primary rounded-lg px-2.5 py-1 text-xs font-medium"
                             >
                               {ENGINE_SPEED.switchToEngine(backendShortWords(winnerBackend))}
                             </button>
@@ -346,7 +364,7 @@ export function LocalModels() {
                               <button
                                 type="button"
                                 onClick={() => setReport(null)}
-                                className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+                                className="raised rounded-lg px-2.5 py-1 text-xs"
                               >
                                 {ENGINE_SPEED.keepEngine(backendShortWords(activeGraphicsBackend))}
                               </button>
@@ -358,7 +376,7 @@ export function LocalModels() {
                               <button
                                 type="button"
                                 onClick={() => setReport(null)}
-                                className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+                                className="raised rounded-lg px-2.5 py-1 text-xs"
                               >
                                 {ENGINE_SPEED.keepEngine(backendShortWords(activeGraphicsBackend))}
                               </button>
@@ -370,7 +388,7 @@ export function LocalModels() {
                                   key={r.backend}
                                   type="button"
                                   onClick={() => void save({ backend: r.backend })}
-                                  className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+                                  className="raised rounded-lg px-2.5 py-1 text-xs"
                                 >
                                   {ENGINE_SPEED.switchToEngine(backendShortWords(r.backend))}
                                 </button>
@@ -439,7 +457,7 @@ export function LocalModels() {
               help={<p>{IDLE_UNLOAD_WORDS.help}</p>}
             />
             {chatMem && (
-              <div className="space-y-2 rounded-lg border border-border bg-bg-subtle/50 p-3">
+              <div className="slab space-y-2 rounded-xl p-3">
                 <SwitchField
                   checked={chatMem.enabled}
                   disabled={chatMemBusy}
@@ -488,9 +506,7 @@ export function LocalModels() {
                 />
               </div>
             )}
-            <details className="rounded-md border border-border px-3 py-2">
-              <summary className="cursor-pointer text-sm font-medium">More options</summary>
-              <div className="mt-3 space-y-4">
+            <Fold label="More options">
                 {devices.length > 1 && (
                   <Field
                     id="defaults-device"
@@ -508,8 +524,7 @@ export function LocalModels() {
                   onChange={(v) => void save({ thinkingLimit: v as ThinkingLimit })}
                   help={<p>{HELP.thinking} Only for models that think before answering.</p>}
                 />
-              </div>
-            </details>
+            </Fold>
           </>
         )}
       </SettingsCard>
@@ -520,7 +535,7 @@ export function LocalModels() {
             type="button"
             onClick={() => void load(true)}
             disabled={busy}
-            className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-1 text-xs text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40"
+            className="raised rounded-lg inline-flex items-center gap-1 px-2.5 py-1 text-xs text-fg-muted hover:text-fg disabled:opacity-60"
           >
             <RefreshCw size={12} aria-hidden className={busy ? "animate-spin" : ""} /> Check again
           </button>
@@ -528,18 +543,10 @@ export function LocalModels() {
       >
         <ul className="space-y-2 text-sm">
           {(backends ?? []).map((b) => (
-            <li key={b.kind} className="rounded-lg border border-border bg-surface px-3 py-2.5">
+            <li key={b.kind} className="slab rounded-lg px-3 py-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium">{backendWords(b.kind)}</span>
-                <span
-                  className={
-                    b.available
-                      ? "rounded-full bg-success/15 px-2 py-0.5 text-xs font-medium text-success"
-                      : "rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted"
-                  }
-                >
-                  {b.available ? "Can be used" : "Not available"}
-                </span>
+                <StatusPill tone={b.available ? "success" : "plain"}>{b.available ? "Can be used" : "Not available"}</StatusPill>
               </div>
               {b.devices.map((d) => (
                 <p key={d.name} className="mt-0.5 text-xs text-fg-muted">

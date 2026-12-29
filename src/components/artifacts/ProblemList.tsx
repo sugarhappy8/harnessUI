@@ -33,7 +33,7 @@ export function ProblemList(props: { title: string; id: number; version: number;
             new CustomEvent("app:compose", { detail: fixRequest(props.title, props.id, props.version, problems) }),
           )
         }
-        className="rounded-lg border border-border px-2.5 py-1 font-medium hover:border-border-strong hover:bg-bg-muted"
+        className="raised rounded-lg px-2.5 py-1 font-medium"
       >
         Ask the model to fix these
       </button>

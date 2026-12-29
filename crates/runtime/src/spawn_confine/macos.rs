@@ -10,7 +10,7 @@ use std::time::Duration;
 
 #[cfg(target_os = "macos")]
 use super::Unavailable;
-use super::{Confinement, Network, resolve};
+use super::{Confinement, Network, push_unique, resolve};
 #[cfg(target_os = "macos")]
 use crate::spawn::{EnvSpec, StdioMode};
 use crate::spawn::{SpawnSpec, resolve_program, same_name};
@@ -66,10 +66,14 @@ pub(crate) struct Shape {
     pub write: usize,
     /// Never-write paths: parameters `N0`, `N1`, ...
     pub never_write: usize,
-    /// Folders above never-write paths: parameters `P0`, `P1`, ...
+    /// Folders above never-write paths, and the never-read folders with those above them:
+    /// parameters `P0`, `P1`, ...
     pub parents: usize,
     /// Never-read secret paths: parameters `R0`, `R1`, ...
     pub never_read: usize,
+    /// The app-data folders among the never-read ones (parameters `A0`, `A1`, ...) with the
+    /// skills folder in each, which stays readable (`S0`, `S1`, ...).
+    pub app_data: usize,
     /// Whether the network rules are added.
     pub network: Network,
 }
@@ -112,8 +116,54 @@ pub(crate) fn profile(shape: &Shape) -> String {
         'R',
         shape.never_read,
     );
+    // The rule above holds for a path only, so what is in these folders may not leave it
+    // either: renaming a file out (checked as an unlink of its old name) or linking it from
+    // elsewhere would make it readable under the new name. The folders themselves and those
+    // above them are among the `P` paths ([`secret_folders`]). `defined?`, as Apple's own
+    // profiles use it: a system without the link operation must still take the profile.
+    push_rule(
+        &mut text,
+        "deny file-write-unlink",
+        "subpath",
+        'R',
+        shape.never_read,
+    );
+    if shape.never_read > 0 {
+        text.push_str("(if (defined? 'file-link) ");
+        push_rule(
+            &mut text,
+            "deny file-link",
+            "subpath",
+            'R',
+            shape.never_read,
+        );
+        text.push_str(")\n");
+    }
+    // The skills live in the app-data folder, and the model runs their scripts from there. The
+    // folder they are in may be looked at (its times and mode, not its list), which programs
+    // need to resolve a path through it.
+    push_rule(
+        &mut text,
+        "allow file-read*",
+        "subpath",
+        'S',
+        shape.app_data,
+    );
+    push_rule(
+        &mut text,
+        "allow file-read-metadata",
+        "literal",
+        'A',
+        shape.app_data,
+    );
     text
 }
+
+/// The default macOS app-data folder, inside the home folder.
+const APP_DATA: &str = "Library/Application Support/io.github.sugarhappy8.harnessui";
+
+/// The folder in [`APP_DATA`] that holds the imported skills.
+const SKILLS: &str = "skills";
 
 /// High-value credential and app-data directories inside `home` that a confined command
 /// with [`Network::On`] may not read (preventing network exfiltration).
@@ -132,19 +182,50 @@ pub(crate) fn secret_read_paths(home: &Path, network: Network) -> Vec<PathBuf> {
         ".config/gcloud",
         ".azure",
         ".kube",
-        "Library/Application Support/io.github.sugarhappy8.harnessui",
+        APP_DATA,
     ];
     let mut out = Vec::new();
     for rel in REL {
-        let path = home.join(rel);
-        if !out.contains(&path) {
-            out.push(path.clone());
+        for path in as_given_and_real(home.join(rel)) {
+            push_unique(&mut out, path);
         }
-        if let Ok(real) = std::fs::canonicalize(&path) {
-            let real = super::sandbox_spelling(real);
-            if !out.contains(&real) {
-                out.push(real);
+    }
+    out
+}
+
+/// `path` as it is, and where it really is when it exists.
+fn as_given_and_real(path: PathBuf) -> Vec<PathBuf> {
+    let real = std::fs::canonicalize(&path).map(super::sandbox_spelling);
+    let mut out = vec![path];
+    if let Ok(real) = real {
+        push_unique(&mut out, real);
+    }
+    out
+}
+
+/// The app-data folders among [`secret_read_paths`]: the [`SKILLS`] folder in each stays
+/// readable. Its name is not resolved, so a link there never opens what it points at.
+pub(crate) fn readable_skills_in(home: &Path, network: Network) -> Vec<PathBuf> {
+    if network != Network::On || !home.is_absolute() {
+        return Vec::new();
+    }
+    as_given_and_real(home.join(APP_DATA))
+}
+
+/// The folders that must stay where they are for `never_read` to hold: each never-read folder
+/// and every folder above it, up to but not including the root. A folder that does not exist
+/// holds no secret and can still be made.
+pub(crate) fn secret_folders(never_read: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for secret in never_read {
+        if std::fs::symlink_metadata(secret).is_err() {
+            continue;
+        }
+        for folder in secret.ancestors() {
+            if folder.parent().is_none() {
+                break;
             }
+            push_unique(&mut out, folder.to_path_buf());
         }
     }
     out
@@ -181,18 +262,33 @@ pub(crate) fn rewrite(
     confinement: &Confinement,
     profile: &dyn Fn(&Shape) -> String,
 ) -> io::Result<SpawnSpec> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    rewrite_in_home(spec, confinement, profile, home.as_deref())
+}
+
+/// [`rewrite`] for the person whose home folder is `home`.
+pub(crate) fn rewrite_in_home(
+    spec: &SpawnSpec,
+    confinement: &Confinement,
+    profile: &dyn Fn(&Shape) -> String,
+    home: Option<&Path>,
+) -> io::Result<SpawnSpec> {
     let program = absolute_program(spec)?;
-    let folders = resolve(confinement)?;
-    let never_read = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .map(|home| secret_read_paths(&home, confinement.network))
-        .unwrap_or_default();
+    let mut folders = resolve(confinement)?;
+    let network = confinement.network;
+    let never_read = home.map_or_else(Vec::new, |home| secret_read_paths(home, network));
+    for folder in secret_folders(&never_read) {
+        push_unique(&mut folders.parents, folder);
+    }
+    let app_data = home.map_or_else(Vec::new, |home| readable_skills_in(home, network));
+    let skills: Vec<PathBuf> = app_data.iter().map(|folder| folder.join(SKILLS)).collect();
     let shape = Shape {
         write: folders.write.len(),
         never_write: folders.never_write.len(),
         parents: folders.parents.len(),
         never_read: never_read.len(),
-        network: confinement.network,
+        app_data: app_data.len(),
+        network,
     };
     let mut args: Vec<OsString> = vec!["-p".into(), profile(&shape).into()];
     for (letter, paths) in [
@@ -200,6 +296,8 @@ pub(crate) fn rewrite(
         ('N', &folders.never_write),
         ('P', &folders.parents),
         ('R', &never_read),
+        ('A', &app_data),
+        ('S', &skills),
     ] {
         for (index, path) in paths.iter().enumerate() {
             // sandbox-exec splits at the first `=`, so any later one stays in the path.
@@ -907,6 +1005,7 @@ mod tests {
             never_write: 1,
             parents: 1,
             never_read: 0,
+            app_data: 0,
             network: Network::Off,
         };
         assert_ne!(
@@ -945,6 +1044,52 @@ mod tests {
         assert!(ran.refused(), "{ran:?}");
         assert!(!p.w.join("link.txt").exists());
         assert_eq!(read(&secret), "orig\n");
+    }
+
+    /// With the network on, a secret can be read neither in its place nor after a rename or a
+    /// link, while its folder's neighbours and the imported skills work as ever.
+    #[tokio::test]
+    async fn a_secret_cannot_be_renamed_or_linked_to_where_it_can_be_read() {
+        let p = place();
+        let home = &p.w;
+        for folder in [".aws", ".config/gcloud"] {
+            std::fs::create_dir_all(home.join(folder)).expect("mkdir");
+            std::fs::write(home.join(folder).join("key"), "secret\n").expect("write");
+        }
+        let skill = home.join(APP_DATA).join(SKILLS).join("pdf");
+        std::fs::create_dir_all(&skill).expect("mkdir");
+        std::fs::write(skill.join("run.sh"), "print -r -- from-skill\n").expect("write");
+        std::fs::write(home.join(APP_DATA).join("app.db"), "secret\n").expect("write");
+        let confinement = Confinement {
+            write: vec![home.clone()],
+            never_write: Vec::new(),
+            network: Network::On,
+        };
+        let online = |script: &str| {
+            let spec = zsh(script, &[home], None);
+            rewrite_in_home(&spec, &confinement, &profile, Some(home)).expect("rewrite")
+        };
+        for script in [
+            "cat \"$1/.aws/key\"",
+            "mv \"$1/.aws\" \"$1/x\" && cat \"$1/x/key\"",
+            "mv \"$1/.config\" \"$1/x\" && cat \"$1/x/gcloud/key\"",
+            "mv \"$1/.aws/key\" \"$1/x\" && cat \"$1/x\"",
+            "ln \"$1/.aws/key\" \"$1/x\" && cat \"$1/x\"",
+            "cat \"$1/Library/Application Support/io.github.sugarhappy8.harnessui/app.db\"",
+        ] {
+            let ran = run(online(script)).await;
+            assert!(ran.refused(), "{script}: {ran:?}");
+            assert!(!ran.stdout.contains("secret"), "{script}: {ran:?}");
+            assert!(!home.join("x").exists(), "{script}");
+        }
+        let ran = run(online(
+            "print x > \"$1/.config/other\" && mv \"$1/.config/other\" \"$1/moved\" \
+             && cd \"$1/Library/Application Support/io.github.sugarhappy8.harnessui/skills/pdf\" \
+             && /bin/pwd -P && zsh -f run.sh",
+        ))
+        .await;
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        assert!(ran.stdout.contains("from-skill"), "{ran:?}");
     }
 
     #[tokio::test]
@@ -1553,6 +1698,7 @@ mod tests {
             never_write: 0,
             parents: 0,
             never_read: 0,
+            app_data: 0,
             network: Network::Off,
         };
         let garbage = |_: &Shape| String::from("(version 1) (allow");

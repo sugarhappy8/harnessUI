@@ -716,6 +716,26 @@ describe("the pause that ends a turn", () => {
   });
 });
 
+describe("the utterance so far", () => {
+  it("is all of what `end` gives, from the pre-roll on, and nothing between utterances", () => {
+    const vad = createVad();
+    const sound = join(noise(ms(500), 0.002), tone(ms(1000), 0.1), silence(ms(1200)));
+    expect(vad.pending()).toHaveLength(0);
+    let so = new Int16Array(0);
+    let at = 0;
+    // Pieces that are no whole frame: the samples carried are part of it.
+    while (so.length === 0) {
+      vad.push(sound.subarray(at, at + 43));
+      at += 43;
+      so = vad.pending() as typeof so;
+    }
+    const end = audioOf(vad.push(sound.subarray(at)).find((e) => e.type === "end"));
+    expect(so.length).toBeGreaterThan(ms(300 + 150) - 1);
+    expect(Array.from(so)).toEqual(Array.from(end.subarray(0, so.length)));
+    expect(vad.pending()).toHaveLength(0);
+  });
+});
+
 describe("options", () => {
   it("can be changed one at a time", () => {
     const vad = createVad({ limitMs: 2000 });

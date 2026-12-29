@@ -19,6 +19,11 @@ use crate::error::AppError;
 /// An inspect token stays valid for 10 minutes.
 pub const TOKEN_TTL: Duration = Duration::from_secs(600);
 
+/// Starts the name of the temporary database copy a backup is made from (in `<data>/backups`).
+pub(crate) const BACKUP_COPY_PREFIX: &str = ".backup-";
+/// Starts the name of the temporary copy of the current database that staging a restore reads.
+pub(crate) const CURRENT_COPY_PREFIX: &str = ".restore-cur-";
+
 struct HeldInspect {
     token: String,
     path: PathBuf,

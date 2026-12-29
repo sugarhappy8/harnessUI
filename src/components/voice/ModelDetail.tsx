@@ -2,13 +2,13 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { RadioGroup } from "radix-ui";
 import clsx from "clsx";
 import { CircleCheck, RotateCw } from "lucide-react";
-import type { ErrorInfo } from "../../lib/types";
+import type { ErrorInfo, Verdict } from "../../lib/types";
 import { MODEL_DETAIL, VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useVoice } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
-import { GateLine, TONE_DOT, useTokenSaved } from "../studio/ModelCard";
+import { GateLine, useTokenSaved } from "../studio/ModelCard";
 import { ActionBar, ChoiceBody, FilesLink, RadioMark, Summary, TILE, TILES, Why, type TileLayout } from "../studio/ModelDetail";
 import { Licences, Section } from "../studio/PlanParts";
 import { SECONDARY_BUTTON } from "../studio/styles";
@@ -36,13 +36,13 @@ import type { VoiceDownloadGroup, VoicePair, VoiceRepoDetail } from "./types";
 // Studio's own page is not used as it is: it plans a picture model's parts and its file list,
 // which a voice model (always two files, chosen as a pair) does not have.
 
-/** The fit dot's colour of a pair: green when it fits, amber when only just, red when it may
- *  not fit, and grey while not known. */
-const FIT_DOT: Record<VoicePair["fit"], string> = {
-  comfortable: TONE_DOT.green,
-  tight: TONE_DOT.amber,
-  tooBig: TONE_DOT.red,
-  unknown: "bg-border-strong",
+/** What a pair's fit gauge shows: green when it fits, amber when only just, red when it may not fit,
+ *  and none while not known. */
+const FIT_VERDICT: Record<VoicePair["fit"], Verdict | null> = {
+  comfortable: "green",
+  tight: "yellow",
+  tooBig: "red",
+  unknown: null,
 };
 
 /** A repository's licence alone is shown; it has no gate of its own to say beside it (a gated
@@ -326,7 +326,7 @@ function Pairs(props: { pairs: VoicePair[]; value: number; onChange(index: numbe
           value: pair.backbone,
           label,
           sizeBytes: pair.sizeBytes,
-          fit: { dot: FIT_DOT[pair.fit] ?? FIT_DOT.unknown, words: VOICE.detail.fit[pair.fit] ?? VOICE.detail.fit.unknown },
+          fit: { verdict: FIT_VERDICT[pair.fit] ?? null, words: VOICE.detail.fit[pair.fit] ?? VOICE.detail.fit.unknown },
           best: false,
         }}
         name={label}

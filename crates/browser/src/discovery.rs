@@ -312,9 +312,72 @@ pub fn playwright_chromium(root: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The program to start for `path`, when there is one. A macOS application bundle (what the
+/// person picks there: the file dialog shows `Brave Browser.app` as one file) gives the
+/// program inside it.
 fn usable(path: &Path) -> Option<PathBuf> {
     let canonical = dunce::canonicalize(path).ok()?;
-    canonical.is_file().then_some(canonical)
+    if canonical.is_dir() {
+        return bundle_program(&canonical);
+    }
+    if !canonical.is_file() {
+        return None;
+    }
+    // A snap's command is a link to `snap` itself, which tells the application from the name
+    // it is started by, so the link is what has to be started.
+    if cfg!(target_os = "linux")
+        && path.is_absolute()
+        && canonical.file_name() == Some("snap".as_ref())
+    {
+        return Some(path.to_path_buf());
+    }
+    Some(canonical)
+}
+
+/// The main program of the macOS application bundle `app`: the one its `Info.plist` names
+/// (when that is text), the one named like the bundle, or the only one there.
+fn bundle_program(app: &Path) -> Option<PathBuf> {
+    if !app
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+    {
+        return None;
+    }
+    let programs = app.join("Contents").join("MacOS");
+    let named = std::fs::read_to_string(app.join("Contents").join("Info.plist"))
+        .ok()
+        .and_then(|t| plist_executable(&t));
+    let stem = app.file_stem().map(|s| s.to_string_lossy().into_owned());
+    let found = named
+        .into_iter()
+        .chain(stem)
+        .map(|name| programs.join(name))
+        .find(|p| p.is_file())
+        .or_else(|| {
+            let mut files = std::fs::read_dir(&programs)
+                .ok()?
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.is_file());
+            let only = files.next()?;
+            files.next().is_none().then_some(only)
+        })?;
+    dunce::canonicalize(found).ok()
+}
+
+/// `CFBundleExecutable` of an XML property list, when it is a plain file name.
+fn plist_executable(text: &str) -> Option<String> {
+    let after = text.split_once("<key>CFBundleExecutable</key>")?.1;
+    let name = after
+        .trim_start()
+        .strip_prefix("<string>")?
+        .split_once("</string>")?
+        .0
+        .trim()
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    (!name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])).then_some(name)
 }
 
 /// Finds the browser: the user's choice, `HARNESS_BROWSER_PATH` (tests and CI), the
@@ -537,6 +600,70 @@ mod tests {
         let err = find_browser_in(Some(&dir.path().join("nope")), Os::Linux, &env).unwrap_err();
         assert!(err.message.contains("was not found"), "{err}");
         assert!(err.next_step.contains("Settings"));
+    }
+
+    #[test]
+    fn a_chosen_mac_application_is_the_program_inside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = |name: &str, programs: &[&str], plist: Option<&str>| {
+            let app = dir.path().join(name);
+            std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+            for p in programs {
+                std::fs::write(app.join("Contents/MacOS").join(p), "x").unwrap();
+            }
+            if let Some(p) = plist {
+                std::fs::write(app.join("Contents/Info.plist"), p).unwrap();
+            }
+            app
+        };
+        let plist = "<plist><dict><key>CFBundleExecutable</key>\n\t<string>Main &amp; Co</string></dict></plist>";
+        let climbs =
+            "<plist><dict><key>CFBundleExecutable</key><string>../../x</string></dict></plist>";
+        for (app, want) in [
+            (
+                bundle("Brave Browser.app", &["Brave Browser", "helper"], None),
+                Some("Brave Browser"),
+            ),
+            (
+                bundle("Renamed.app", &["Main & Co", "Renamed"], Some(plist)),
+                Some("Main & Co"),
+            ),
+            (
+                bundle("Other name.app", &["Chromium"], None),
+                Some("Chromium"),
+            ),
+            (
+                bundle("Climbs.app", &["Climbs", "b"], Some(climbs)),
+                Some("Climbs"),
+            ),
+            (bundle("Unclear.app", &["a", "b"], None), None),
+            (bundle("A folder", &["a"], None), None),
+        ] {
+            let found = find_browser_in(Some(&app), Os::Mac, &DiscoveryEnv::default());
+            let want =
+                want.map(|w| dunce::canonicalize(app.join("Contents/MacOS").join(w)).unwrap());
+            assert_eq!(found.ok().map(|f| f.path), want, "{}", app.display());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_snap_command_is_started_by_its_own_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("usr")).unwrap();
+        for (target, link, own_name) in [("snap", "chromium", true), ("chrome-1", "chrome", false)]
+        {
+            let target = dir.path().join("usr").join(target);
+            let link = dir.path().join(link);
+            std::fs::write(&target, "x").unwrap();
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let want = if own_name {
+                link.clone()
+            } else {
+                dunce::canonicalize(&target).unwrap()
+            };
+            assert_eq!(usable(&link), Some(want));
+        }
     }
 
     #[test]

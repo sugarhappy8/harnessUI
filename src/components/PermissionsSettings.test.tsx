@@ -294,7 +294,11 @@ describe("Settings: terminal confinement (0.6.5 E3.6)", () => {
     expect(
       screen.getByText(/When this is off, a command can change files only in this chat's folders/),
     ).toBeTruthy();
-    expect(screen.getByText("Confined commands can still read your files.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Confined commands can still read your files. Commands with internet can't read your SSH, GPG and cloud credential folders.",
+      ),
+    ).toBeTruthy();
 
     await act(async () => {
       fireEvent.click(sw);

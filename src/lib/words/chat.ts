@@ -54,6 +54,8 @@ export const AUDIT_REDACTED = {
  *  (the backend's `MAX_IMAGES`, for pictures and for other files). */
 export const COMPOSER_WORDS = {
   attachments: "Attachments",
+  /** While files are held over the window. */
+  dropHere: "Drop files to attach them",
   /** A drop, a paste or *Send to chat* that went past the limit. */
   tooManyPictures: (max: number) => `${max} pictures at most in one message. The rest were not added.`,
   /** [0.3.0 F3] The same for files that are not pictures (PDFs, text files). */
@@ -93,11 +95,13 @@ export const NO_REPLY_WORDS = {
 
 /** [WW2] The chat's own words that are not the message box's. */
 export const CHAT_WORDS = {
+  /** A link in an answer, when the browser could not be opened: said under the link's address. */
+  linkNotOpened: "The page could not be opened in your browser. Copy the address above and open it there.",
   /** [R2-17] The message box after the chat's own model failed to load: the failure's own next
    *  step (`nextStep`), else what the header offers for it. */
   loadFailed: (nextStep: string) => `The model didn't load. ${nextStep}`,
   /** The header offers Try again: a new load may work (out of memory, a port in use). */
-  loadAgain: "Choose Try again at the top.",
+  loadAgain: "Choose Try again above.",
   /** The header offers another model: a new load fails the same way (an unreadable file, a kind
    *  of model this runner has not learned). */
   loadAnother: "Choose another model at the top.",
@@ -110,6 +114,8 @@ export const CHAT_WORDS = {
       ? `The reply is waiting for your approval: ${what}. The question is at the end of the chat.`
       : `The reply is waiting for ${n} approvals. The newest is ${what}. The questions are at the end of the chat.`;
   },
+  /** The note's box on an approval card: only a refusal takes the note to the model. */
+  approvalNote: "Note for the model (optional, sent only if you deny it)",
   /** [R2-23] Read before each message's text, for a screen reader: who wrote it. [0.5.0 A5] Each
    *  is a level-2 heading, so the heading keys of a screen reader jump from message to message. */
   you: "You",
@@ -153,6 +159,10 @@ export const CHAT_WORDS = {
     /** [0.6.0 B6] Shown in the card after Load it is pressed while the model loads. */
     loadingTitle: (name: string) => `Loading ${name}`,
     loadingPct: (pct: number) => `${pct}%`,
+    /** The card's heading after the chat's own model failed to load; the reason goes under it. */
+    failed: (name: string) => `${name} did not load`,
+    tryAgain: "Try again",
+    settings: "Model settings…",
   },
   /** [0.6.0 B6] One short line beside the dots saying what the model is doing, and time left under the box. */
   wait: {
@@ -345,18 +355,18 @@ export const TOOL_CARD = {
   rawName: "Tool name",
   /**
    * Why a call failed, in one line for the closed card: the first line of its result that says
-   * something (an empty line and the app's "[Shortened: ...]" line do not). A command that
-   * stopped with an exit code says so, with the last line it printed. `null` when there is
-   * nothing to say.
+   * something (an empty line and the app's "[Shortened: ...]" and "[output beyond ...]" lines do
+   * not). A command that stopped with an exit code says so, with the last line it printed.
+   * `null` when there is nothing to say.
    */
   failureReason(text: string): string | null {
     const lines = text
       .split("\n")
       .map((l) => l.trim())
-      .filter((l) => l !== "" && !l.startsWith("[Shortened:"));
+      .filter((l) => l !== "" && !l.startsWith("[Shortened:") && !l.startsWith("[output beyond"));
     const first = lines[0];
     if (first === undefined) return null;
-    const exit = /^Exit code (\d+)/u.exec(first);
+    const exit = /^Exit code (-?\d+)/u.exec(first);
     let reason = first;
     if (exit) {
       const last = lines.length > 1 ? lines[lines.length - 1] : undefined;
@@ -504,7 +514,7 @@ export const EXPORT_WORDS = {
   backupHint: "One file with your chats, the files attached to them and your voices.",
   backupNote: "This file holds your chats and voices without a password. Keep it somewhere private.",
   backupLeavesOut:
-    "Downloaded models, imported skills and saved keys (in your system's keychain) are not in the backup. You may need to add keys again after restoring.",
+    "Downloaded models, audiobook recordings, imported skills and saved keys (in your system's keychain) are not in the backup. You may need to add keys again after restoring.",
   includeGallery: (size: string | null) =>
     size ? `Include Studio pictures and videos (${size})` : "Include Studio pictures and videos",
   save: "Save backup…",
@@ -512,8 +522,8 @@ export const EXPORT_WORDS = {
   backedUp: (path: string, size: string) => `Saved backup (${size}) to ${path}.`,
   missing: (n: number) =>
     n === 1
-      ? "1 file was missing and is not in the backup."
-      : `${n} files were missing and are not in the backup.`,
+      ? "1 file is not in the backup: it was missing, damaged or over 4 GB."
+      : `${n} files are not in the backup: they were missing, damaged or over 4 GB.`,
   restore: "Restore from a backup…",
   restoreTitle: "Restore from a backup",
   restoreSummary: (date: string, version: string, chats: number, voices: number) =>
@@ -744,6 +754,8 @@ export const LIBRARY_WORDS = {
   needsModel: "Searching by meaning needs the library model.",
   getModel: (size: string) => `Get the library model (${size})`,
   gettingModel: (pct: number) => `Getting the library model… ${pct}%`,
+  cannotStart: (waiting: number) =>
+    `The library model could not start, so ${waiting === 1 ? "1 file is" : `${waiting} files are`} still waiting to be read. It is tried again at the next check.`,
   devModel: "Test library model (development build)",
   reading: (done: number, total: number) => `Reading your files: ${done} of ${total}`,
   waitingForReply: "Paused while a reply is being written",
@@ -810,7 +822,8 @@ export const CONFINE = {
   switchLabel: "Run terminal commands unconfined",
   switchHelp:
     "When this is off, a command can change files only in this chat's folders and the temporary folders, and goes online only when you allow it for that command. When it is on, commands can change any of your files and use the internet. Turn it on only for a tool that does not work confined.",
-  readsNote: "Confined commands can still read your files.",
+  readsNote:
+    "Confined commands can still read your files. Commands with internet can't read your SSH, GPG and cloud credential folders.",
   notOnThisSystem:
     "On this system terminal commands are not confined: they can change any of your files and use the internet.",
   badge: "Unconfined",
@@ -905,24 +918,28 @@ export const STARTERS = [
     id: "understand-project",
     title: "Understand a project",
     text: "Look through my project folder and explain what it does and how it is organised.",
+    caption: EMPTY.needsFolder,
     needsFolder: true,
   },
   {
     id: "run-and-fix",
     title: "Run and fix",
     text: "Run the tests in my project folder and fix whatever fails.",
+    caption: EMPTY.needsFolder,
     needsFolder: true,
   },
   {
     id: "research-web",
     title: "Research on the web",
     text: "Search the web for the latest on this topic and summarise it with sources: ",
+    caption: "You add the topic",
     needsFolder: false,
   },
   {
     id: "summarise-doc",
     title: "Summarise a document",
     text: "Summarise the document I attach in ten short points.",
+    caption: "You attach the file",
     needsFolder: false,
   },
 ] as const;
@@ -992,15 +1009,42 @@ export const SCHEDULES = {
   historyTitle: "Recent runs",
   noRuns: "Has not run yet.",
   states: {
+    started: "Running",
     running: "Running",
     done: "Finished",
     missed: "Missed",
     skipped: "Skipped",
     interrupted: "Interrupted",
+    stopped: "Stopped",
+    failed: "Failed",
   },
+  /** Why a run did not happen, by the code the backend stores with it. */
+  reasons: {
+    busy: "another reply was running",
+    closed: "harnessUI was closed or the computer was asleep",
+    model_missing: "the model file is missing",
+    stepCap: "the model reached the step limit",
+    mistakes: "the model made too many mistakes with its tools",
+    loop: "the model kept repeating the same step",
+  } as Record<string, string>,
+  skippedOther: "it could not start",
   approvalReason: "Started by a scheduled task — actions outside read-only access wait for your approval.",
   noModelYet: "Choose a model in this chat first before repeating it on a schedule.",
 } as const;
+
+/** How a scheduled run ended, and why when there are words for it. A run that was stopped, cut off
+ *  or failed is stored as "done" with a reason. */
+export function scheduleRunWords(run: { state: string; reason: string | null }): { state: string; why: string | null } {
+  const { states, reasons } = SCHEDULES;
+  const known = run.reason !== null && Object.hasOwn(reasons, run.reason) ? reasons[run.reason]! : null;
+  if (run.state === "done" && run.reason !== null) {
+    if (run.reason === "interrupted") return { state: states.interrupted, why: null };
+    if (run.reason === "stopped") return { state: states.stopped, why: null };
+    return { state: states.failed, why: known };
+  }
+  const state = Object.hasOwn(states, run.state) ? states[run.state as keyof typeof states] : run.state;
+  return { state, why: known ?? (run.state === "skipped" && run.reason !== null ? SCHEDULES.skippedOther : null) };
+}
 
 /** [0.7.0 C15] Quick ask floating box and Settings -> Quick ask. */
 export const QUICK_ASK = {
@@ -1008,7 +1052,11 @@ export const QUICK_ASK = {
   badge: "Quick ask",
   placeholder: "Ask a quick question…",
   includeCopied: "Include what I copied",
-  copiedChip: (chars: number) => `Using copied text (${chars.toLocaleString()} chars).`,
+  /** Only the first 20,000 characters are sent (MAX_COPIED_CHARS in quickask_cmd.rs). */
+  copiedChip: (chars: number) =>
+    chars > 20_000
+      ? `Using the first ${(20_000).toLocaleString()} of ${chars.toLocaleString()} copied characters.`
+      : `Using copied text (${chars.toLocaleString()} chars).`,
   startsWith: "Starts with:",
   noModel: "No local chat model is loaded right now.",
   openApp: "Open harnessUI",
@@ -1029,6 +1077,7 @@ export const QUICK_ASK = {
   shortcutRecord: "Set shortcut",
   shortcutRecording: "Press keys…",
   shortcutClear: "Turn off",
+  shortcutNotWorking: "This shortcut does not work right now. Another app may be using it. Choose a different one.",
   defaultCopiedLabel: "Include what I copied by default",
   defaultCopiedHelp: "When turned on, opening Quick ask previews what is on your clipboard so you can ask about it immediately.",
   tryIt: "Open Quick ask now",

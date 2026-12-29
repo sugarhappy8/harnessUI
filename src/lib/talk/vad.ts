@@ -187,6 +187,9 @@ export interface Vad {
   push(samples: Int16Array): VadEvent[];
   /** Raises the bar to start (for while the reply plays through the speakers). */
   setStrict(on: boolean): void;
+  /** The utterance under way, all of it so far: the pre-roll, the speech that started it and the
+   *  samples still carried. A copy; empty while there is none. */
+  pending(): Int16Array;
   /** Forgets the sound so far (a pending utterance, carried samples); keeps what was learned of
    *  the room (floor, running extremes, room level) and the strict setting, and does not
    *  calibrate again. */
@@ -463,6 +466,13 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
     },
     setStrict(on) {
       strict = on;
+    },
+    pending() {
+      if (!inUtt) return new Int16Array(0);
+      const out = new Int16Array(uttLen + remLen);
+      out.set(utt.subarray(0, uttLen));
+      out.set(rem.subarray(0, remLen), uttLen);
+      return out;
     },
     reset() {
       remLen = 0;

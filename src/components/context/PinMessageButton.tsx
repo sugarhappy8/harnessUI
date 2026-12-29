@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Check, Pin } from "lucide-react";
+import { Pin } from "lucide-react";
 import { toErrorInfo, useApp } from "../../store/app";
+import { DoneMark } from "../light/Marks";
 import { ICON_BUTTON } from "../studio/styles";
 import { Tip } from "../ui/Tip";
 import { pinMessage } from "./api";
@@ -38,7 +39,7 @@ export function PinMessageButton(props: { messageId: number }) {
         className={`${ICON_BUTTON} disabled:pointer-events-none`}
         data-pin-message={props.messageId}
       >
-        {done ? <Check size={14} aria-hidden className="text-accent" /> : <Pin size={14} aria-hidden />}
+        {done ? <DoneMark size={14} draw /> : <Pin size={14} aria-hidden />}
       </button>
     </Tip>
   );

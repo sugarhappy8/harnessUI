@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import * as ipc from "../../lib/ipc";
-import type { ConnectStatus, ModelOption } from "../../lib/types";
+import type { ConnectStatus, ModelOption, PairResultDto } from "../../lib/types";
 import { CONNECT, MODEL_MENU } from "../../lib/words";
 import { useApp } from "../../store/app";
-import { useConnect } from "../../store/connect";
+import { followConnect, useConnect } from "../../store/connect";
 import { QrPicture } from "./QrPicture";
 import qrSource from "./QrPicture.tsx?raw";
 import { ScanCamera } from "./ScanCamera";
@@ -93,6 +93,87 @@ describe("Connect Part 1 UI", () => {
     unmount();
     expect(stopTrack).toHaveBeenCalledTimes(1);
     expect(endSpy).toHaveBeenCalled();
+  });
+
+  it("tells a camera another app holds from one that is not allowed", async () => {
+    vi.spyOn(ipc, "connectScanBegin").mockResolvedValue(undefined);
+    vi.spyOn(ipc, "connectScanEnd").mockResolvedValue(undefined);
+    const getUserMedia = vi.fn().mockRejectedValue(new DOMException("in use", "NotReadableError"));
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+    render(<ScanCamera onDecoded={() => undefined} />);
+    expect(await screen.findByText(CONNECT.cameraFailed)).toBeTruthy();
+    expect(screen.queryByText(CONNECT.cameraDenied)).toBeNull();
+
+    getUserMedia.mockRejectedValue(new DOMException("no", "NotAllowedError"));
+    fireEvent.click(screen.getByRole("button", { name: CONNECT.scanAgain }));
+    expect(await screen.findByText(CONNECT.cameraDenied)).toBeTruthy();
+  });
+
+  it("switches the camera off and says so when the five-minute scan window ends", async () => {
+    vi.useFakeTimers();
+    try {
+      const stopTrack = vi.fn();
+      const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] });
+      Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+      const begin = vi.spyOn(ipc, "connectScanBegin").mockResolvedValue(undefined);
+      const end = vi.spyOn(ipc, "connectScanEnd").mockResolvedValue(undefined);
+      render(<ScanCamera onDecoded={() => undefined} />);
+      await act(() => vi.advanceTimersByTimeAsync(290_000));
+      expect(stopTrack).not.toHaveBeenCalled();
+
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(stopTrack).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(CONNECT.scanEnded)).toBeTruthy();
+      expect(end).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole("button", { name: CONNECT.scanAgain }));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(begin).toHaveBeenCalledTimes(2);
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      // No second end, which could close the window just opened.
+      expect(end).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(CONNECT.scanEnded)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes the host's question when its pairing ended without an answer", async () => {
+    vi.spyOn(ipc, "isTauri").mockReturnValue(true);
+    vi.spyOn(ipc, "connectStatus").mockResolvedValue(baseStatus());
+    vi.spyOn(ipc, "onConnectStatus").mockResolvedValue(() => undefined);
+    vi.spyOn(ipc, "onConnectNotice").mockResolvedValue(() => undefined);
+    vi.spyOn(ipc, "onConnectPairRequest").mockResolvedValue(() => undefined);
+    let push!: (res: PairResultDto) => void;
+    vi.spyOn(ipc, "onConnectPairResult").mockImplementation((cb) => {
+      push = cb;
+      return Promise.resolve(() => undefined);
+    });
+    const stop = followConnect();
+    try {
+      const request = { name: "MacBook", check: "1234" };
+      const asking = () => useConnect.getState().pairRequest;
+      useConnect.setState({ pairRequest: request });
+      // Another computer trying the same code, and this one pairing as a guest, end nothing.
+      push({ ok: false, reason: "used" });
+      push({ ok: false, reason: "wrong" });
+      push({ ok: false, check: "9999" });
+      push({ ok: false, check: "9999", reason: "declined" });
+      expect(asking()).toEqual(request);
+
+      push({ ok: false, reason: "timedOut" });
+      expect(asking()).toBeNull();
+      expect(useConnect.getState().pairResult?.reason).toBe("timedOut");
+
+      // Told outright: another computer that dropped off leaves the question, its own guest ends it.
+      useConnect.setState({ pairRequest: request });
+      push({ ok: false, reason: "unreachable", requestEnded: false });
+      expect(asking()).toEqual(request);
+      push({ ok: false, reason: "unreachable", requestEnded: true });
+      expect(asking()).toBeNull();
+    } finally {
+      stop();
+    }
   });
 
   it("MyComputers refuses empty name without saving, shows first-time notice, blocked Settings button, and remove confirmation", async () => {
@@ -451,6 +532,15 @@ describe("Connect Part 1 UI", () => {
     });
     rerender(<RuntimeIndicator />);
     expect(screen.getByText(new RegExp(CONNECT.splitLoading(58, "MacBook Air", 42)))).toBeTruthy();
+
+    // With As much as fits the engine works out the split: no shares, but still a split.
+    const fitted = { state: "active" as const, peerName: "MacBook Air" };
+    useApp.setState({ runtime: { ...baseRuntime, state: "starting", progress: 0.4, split: fitted } });
+    rerender(<RuntimeIndicator />);
+    expect(screen.getByText(/Split with MacBook Air/)).toBeTruthy();
+    useApp.setState({ runtime: { ...baseRuntime, split: fitted } });
+    rerender(<RuntimeIndicator />);
+    expect(screen.getByText("Split · MacBook Air")).toBeTruthy();
 
     useApp.setState({
       runtime: {

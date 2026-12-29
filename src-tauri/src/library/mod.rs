@@ -49,6 +49,9 @@ pub struct LibraryChangedEvent {
     pub state: LibraryState,
     pub done: u64,
     pub total: u64,
+    /// With `NeedsModel`: the model is there, but its engine could not start.
+    #[serde(default)]
+    pub cannot_start: bool,
 }
 
 /// Model availability state shown on Settings → Library.
@@ -87,6 +90,9 @@ pub struct LibraryStatus {
     pub total: u64,
     pub passages: u64,
     pub last_checked_at: Option<i64>,
+    /// See [`LibraryChangedEvent::cannot_start`].
+    #[serde(default)]
+    pub cannot_start: bool,
 }
 
 /// One skipped or failed file row returned by `library_files`.
@@ -124,12 +130,64 @@ pub async fn stop_if_on_card(app: &AppHandle) {
     }
 }
 
-/// Stops both library engines and shuts down the background queue (called on quit / update).
+/// A download of one file from `repo` finished: when it is a library model, it is recorded and
+/// reading goes on at once, whether or not the Library page is open.
+pub async fn file_downloaded(app: &AppHandle, catalog: &::models::catalog::Catalog, repo: &str) {
+    let Some(state) = app.try_state::<crate::state::AppState>() else {
+        return;
+    };
+    let models_dir = crate::hub::models_dir(app).await;
+    match models::record_downloaded(&state.store, &models_dir, catalog, repo).await {
+        Ok(true) => {
+            if let Some(queue) = app.try_state::<Arc<queue::Queue>>() {
+                queue.wake();
+            }
+        }
+        Ok(false) => {}
+        Err(e) => tracing::warn!(code = %e.code, "a library model could not be recorded"),
+    }
+}
+
+/// While it lives, the library starts no engine and reads no files ([`hold_starts`]).
+#[must_use = "the library is held only while this lives"]
+pub struct Held {
+    // In this order: the queue goes on once the engines may start again.
+    _engines: Option<[engine::StartsHeld; 2]>,
+    _queue: Option<queue::Held>,
+}
+
+/// Before an update is installed or a restore restarts the app, ahead of [`stop`]: the library
+/// starts nothing new while the returned guard lives. Dropped (the install failed), it goes on
+/// by itself.
+pub fn hold_starts(app: &AppHandle) -> Held {
+    Held {
+        _engines: app
+            .try_state::<Arc<engine::LibraryEngines>>()
+            .map(|engines| engines.hold_starts()),
+        _queue: app
+            .try_state::<Arc<queue::Queue>>()
+            .map(|queue| queue.hold()),
+    }
+}
+
+/// As the app quits: the library engines start nothing new from now on.
+pub fn hold_starts_for_good(app: &AppHandle) {
+    if let Some(engines) = app.try_state::<Arc<engine::LibraryEngines>>() {
+        engines.hold_starts_for_good();
+    }
+}
+
+/// Stops both library engines. They start again at their next use.
+pub async fn stop(app: &AppHandle) {
+    if let Some(engines) = app.try_state::<Arc<engine::LibraryEngines>>() {
+        engines.stop_all().await;
+    }
+}
+
+/// Stops both library engines and shuts down the background queue for good (called on quit).
 pub async fn stop_all(app: &AppHandle) {
     if let Some(q) = app.try_state::<Arc<queue::Queue>>() {
         q.shutdown();
     }
-    if let Some(engines) = app.try_state::<Arc<engine::LibraryEngines>>() {
-        engines.stop_all().await;
-    }
+    stop(app).await;
 }

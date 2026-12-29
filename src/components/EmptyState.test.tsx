@@ -39,6 +39,19 @@ describe("EmptyState & Starters (0.7.0 B10)", () => {
     expect(container.querySelector("[data-empty-model-card]")).toBeNull();
   });
 
+  it("leaves the model card to the one under it that is about the chat's own model: always for a failed load, in a narrow chat for Load it", () => {
+    const { rerender, container } = render(<EmptyState gate="failed" />);
+    expect(container.querySelector("h1")?.textContent).toBe(EMPTY.greeting);
+    expect(container.querySelector("[data-empty-model-card]")).toBeNull();
+    const card = () => container.querySelector("[data-empty-model-card]") as HTMLElement;
+    rerender(<EmptyState gate="notLoaded" />);
+    expect(card().className).toContain("@max-[26rem]/empty:hidden");
+    rerender(<EmptyState />);
+    expect(card().className).not.toContain("hidden");
+    // Its drawing goes in a chat too narrow for it beside the words.
+    expect(card().querySelector("[data-scene]")?.parentElement?.className).toContain("@max-[26rem]/empty:hidden");
+  });
+
   it("marks folder starters with Needs a folder and opens the picker for the new chat", async () => {
     const composed: string[] = [];
     const onCompose = (e: Event) => composed.push((e as CustomEvent<string>).detail);

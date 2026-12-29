@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import { AlertDialog, DropdownMenu } from "radix-ui";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   AppWindow,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -22,6 +21,11 @@ import { ARTIFACT_EDIT, RUN_SCRIPTS } from "../../lib/words";
 import * as ipc from "../../lib/ipc";
 import { toErrorInfo, turnChatId, useApp } from "../../store/app";
 import { isLoadedNow } from "../../store/modelChange";
+import { useCopied } from "../light/Copied";
+import { DoneMark } from "../light/Marks";
+import { MovingLight } from "../light/MovingLight";
+import { EmptyPanel } from "../light/Scene";
+import { Skeleton, SkeletonLines } from "../light/Skeleton";
 import { Markdown } from "../Markdown";
 import * as api from "../artifacts/api";
 import { ArtifactFrame, type Settled } from "../artifacts/ArtifactFrame";
@@ -53,7 +57,7 @@ const KIND_ICON: Record<ArtifactKind, ComponentType<{ size?: number; className?:
 type Mode = "preview" | "source";
 
 const SMALL_BUTTON =
-  "rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:border-border-strong hover:bg-bg-muted disabled:opacity-50";
+  "raised rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-50";
 const ICON_BUTTON = "rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40";
 
 /**
@@ -201,6 +205,7 @@ export function ArtifactsTab(props: { chatId: number }) {
   const [list, setList] = useState<ArtifactDto[] | null>(null);
   const [detail, setDetail] = useState<ArtifactDetail | null>(null);
   const [mode, setMode] = useState<Mode>("preview");
+  const views = useRef<HTMLDivElement>(null);
   const [problems, setProblems] = useState<{ key: string; list: Problem[] }>({ key: "", list: [] });
   /** Counts the user's own changes here, so the list and the artifact are read again. */
   const [edits, setEdits] = useState(0);
@@ -211,9 +216,10 @@ export function ArtifactsTab(props: { chatId: number }) {
   const chatDetail = useApp((s) => s.detail);
   const activeTurnChatId = useApp(turnChatId);
   const [selectionState, setSelectionState] = useState<{ key: string; range: TextRange } | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [copied, setCopied] = useState(false);
+  // Each with the artifact it is about: a request can show another one while it is open.
+  const [renaming, setRenaming] = useState<{ id: number; text: string } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<ArtifactDto | null>(null);
+  const [copied, flashCopied] = useCopied();
   const [busy, setBusy] = useState(false);
 
   // A request to show an artifact (the model just saved it, or "Open artifact" on a tool
@@ -328,14 +334,21 @@ export function ArtifactsTab(props: { chatId: number }) {
   );
 
   if (list === null) {
-    return <p className="p-6 text-sm text-fg-muted">Loading…</p>;
+    return (
+      <div className="space-y-3 p-3">
+        <p className="sr-only">Loading…</p>
+        <Skeleton rests className="h-8" />
+        <Skeleton rests className="h-8" />
+        <SkeletonLines rests lines={5} className="px-2 pt-4" />
+      </div>
+    );
   }
   if (list.length === 0) {
     return (
-      <div className="p-6 text-sm text-fg-muted">
+      <EmptyPanel scene="documents" className="h-full justify-center">
         <p className="mb-2">Documents, pages and diagrams the model makes in this chat appear here.</p>
         <p>Ask for one, for example a page that converts units, a diagram of a process, or a written plan.</p>
-      </div>
+      </EmptyPanel>
     );
   }
 
@@ -368,8 +381,8 @@ export function ArtifactsTab(props: { chatId: number }) {
                 aria-current={chosen ? "true" : undefined}
                 onClick={() => select(a.id, null)}
                 className={
-                  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm " +
-                  (chosen ? "bg-bg-muted font-medium" : "hover:bg-bg-muted/70")
+                  "relative flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm " +
+                  (chosen ? "row-lit font-medium" : "hover:bg-bg-muted/70")
                 }
               >
                 <Icon size={14} className="shrink-0 text-accent" aria-hidden />
@@ -385,11 +398,14 @@ export function ArtifactsTab(props: { chatId: number }) {
       </ul>
 
       {!shown || !artifact ? (
-        <p className="p-6 text-sm text-fg-muted">Loading…</p>
+        <div className="p-6">
+          <p className="sr-only">Loading…</p>
+          <SkeletonLines rests lines={6} />
+        </div>
       ) : (
         <>
           <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1.5">
-            {renaming === null ? (
+            {renaming?.id !== artifact.id ? (
               <>
                 <h2
                   className="min-w-0 flex-1 truncate text-sm font-semibold"
@@ -402,7 +418,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                     type="button"
                     aria-label="Rename"
                     className={ICON_BUTTON}
-                    onClick={() => setRenaming(artifact.title)}
+                    onClick={() => setRenaming({ id: artifact.id, text: artifact.title })}
                   >
                     <Pencil size={14} aria-hidden />
                   </button>
@@ -412,7 +428,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                     type="button"
                     aria-label="Delete artifact"
                     className={ICON_BUTTON}
-                    onClick={() => setConfirmDelete(true)}
+                    onClick={() => setConfirmDelete(artifact)}
                   >
                     <Trash2 size={14} aria-hidden />
                   </button>
@@ -423,7 +439,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                 className="flex min-w-0 flex-1 items-center gap-1.5"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  const title = renaming.trim();
+                  const title = renaming.text.trim();
                   if (title === "" || title === artifact.title) {
                     setRenaming(null);
                     return;
@@ -438,16 +454,16 @@ export function ArtifactsTab(props: { chatId: number }) {
                 <input
                   autoFocus
                   aria-label="Title"
-                  value={renaming}
+                  value={renaming.text}
                   maxLength={120}
-                  onChange={(event) => setRenaming(event.target.value)}
+                  onChange={(event) => setRenaming({ id: artifact.id, text: event.target.value })}
                   onKeyDown={(event) => {
                     if (event.key === "Escape") {
                       event.stopPropagation();
                       setRenaming(null);
                     }
                   }}
-                  className="min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 py-1 text-sm"
+                  className="niche min-w-0 flex-1 rounded-lg px-2 py-1 text-sm"
                 />
                 <button type="submit" className={SMALL_BUTTON} disabled={busy}>
                   Rename
@@ -460,7 +476,8 @@ export function ArtifactsTab(props: { chatId: number }) {
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5 text-xs">
-            <div role="tablist" aria-label="Artifact view" className="flex rounded-lg bg-bg-muted p-0.5">
+            <div ref={views} role="tablist" aria-label="Artifact view" className="niche relative isolate flex rounded-lg p-0.5">
+              <MovingLight within={views} watch={mode} />
               {(["preview", "source"] as const).map((m) => (
                 <button
                   key={m}
@@ -470,7 +487,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                   onClick={() => setMode(m)}
                   className={
                     "rounded-md px-2.5 py-1 font-medium " +
-                    (mode === m ? "bg-surface text-fg shadow-soft" : "text-fg-muted hover:text-fg")
+                    (mode === m ? "text-fg" : "text-fg-muted hover:text-fg")
                   }
                 >
                   {m === "preview" ? "Preview" : "Source"}
@@ -574,8 +591,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                       void act(async () => {
                         if (inApp()) await writeText(sourceText);
                         else await navigator.clipboard.writeText(sourceText);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
+                        flashCopied("source");
                       })
                     }
                   >
@@ -584,9 +600,9 @@ export function ArtifactsTab(props: { chatId: number }) {
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            {copied && (
+            {copied !== null && (
               <span role="status" className="flex items-center gap-1 text-fg-muted">
-                <Check size={12} aria-hidden /> Copied
+                <DoneMark size={13} draw /> Copied
               </span>
             )}
           </div>
@@ -614,17 +630,24 @@ export function ArtifactsTab(props: { chatId: number }) {
               const modelRef = chatDetail?.chat.id === chatId ? (chatDetail.chat.modelRef ?? null) : null;
               const noTools =
                 modelRef !== null &&
-                isLoadedNow(runtime, modelRef) &&
+                modelRef.startsWith("local:") &&
+                isLoadedNow(runtime, modelRef.slice("local:".length)) &&
                 runtime?.state === "ready" &&
                 !runtime.supportsTools;
-              const replyBusy = activeTurnChatId === chatId;
+              // The app writes one reply at a time: nothing is sent while any chat's is written.
+              const replyBusy = activeTurnChatId !== null;
               return (
                 <div className="flex h-full min-h-0 flex-col">
                   <div className="min-h-0 flex-1">
                     <SourceEditor
                       label={`Source of ${artifact.title}`}
                       value={sourceText}
-                      onChange={(text) => setDraft(artifact.id, { base: draft?.base ?? shown.version, text })}
+                      onChange={(text) => {
+                        // Shown without having been chosen: it is from now on, so that an artifact
+                        // saved meanwhile does not take the place of the one being written in.
+                        if (remembered === null) setSelected({ id: artifact.id, version: currentVersion });
+                        setDraft(artifact.id, { base: draft?.base ?? shown.version, text });
+                      }}
                       onSelectionChange={(range) =>
                         setSelectionState(range ? { key: selKey, range } : null)
                       }
@@ -716,27 +739,29 @@ export function ArtifactsTab(props: { chatId: number }) {
             />
           ))}
 
-      <AlertDialog.Root open={confirmDelete} onOpenChange={setConfirmDelete}>
+      <AlertDialog.Root open={confirmDelete !== null} onOpenChange={(open) => !open && setConfirmDelete(null)}>
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
-          <AlertDialog.Content className="fixed top-1/2 left-1/2 w-96 max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-surface p-5 shadow-pop">
-            <AlertDialog.Title className="mb-2 font-semibold">Delete this artifact?</AlertDialog.Title>
+          <AlertDialog.Content className="fixed top-1/2 left-1/2 w-96 max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
+            <AlertDialog.Title className="mb-2 text-title">Delete this artifact?</AlertDialog.Title>
             <AlertDialog.Description className="mb-4 text-sm text-fg-muted">
-              {artifact
-                ? `"${artifact.title}" and ${artifact.versions === 1 ? "its one version" : `its ${artifact.versions} versions`} are removed from this computer. This cannot be undone.`
+              {confirmDelete
+                ? `"${confirmDelete.title}" and ${confirmDelete.versions === 1 ? "its one version" : `its ${confirmDelete.versions} versions`} are removed from this computer. This cannot be undone.`
                 : ""}
             </AlertDialog.Description>
             <div className="flex justify-end gap-2">
-              <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 text-sm">Cancel</AlertDialog.Cancel>
+              <AlertDialog.Cancel className="raised rounded-lg px-3 py-1.5 text-sm">Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-danger px-3 py-1.5 text-sm text-danger-fg hover:bg-danger-hover"
+                className="rounded-lg bg-danger px-3 py-1.5 text-sm text-danger-fg hover:bg-danger-hover"
                 onClick={() => {
-                  if (!artifact) return;
+                  if (!confirmDelete) return;
+                  const { id } = confirmDelete;
                   void act(async () => {
-                    await api.deleteArtifact(chatId, artifact.id);
-                    setDraft(artifact.id, null);
-                    setSelected(null);
-                    setDetail(null);
+                    await api.deleteArtifact(chatId, id);
+                    setDraft(id, null);
+                    // Another one shown meanwhile stays.
+                    if (useArtifacts.getState().opened[chatId]?.id === id) setSelected(null);
+                    setDetail((d) => (d?.artifact.id === id ? null : d));
                     setEdits((n) => n + 1);
                   });
                 }}

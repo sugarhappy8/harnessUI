@@ -52,11 +52,15 @@ function settingsWords(model: MediaModel | null, params: Values, kind: MediaKind
 export function ConfirmRun(props: {
   open: boolean;
   tab: StudioTab;
+  /** The press to ask about, when it is not Studio's own `pending` (a Remix shot). */
+  press?: { request: StartRequest; estimate: Estimate } | null;
   onCancel(): void;
   onConfirm(dontAskVideos: boolean): void;
 }) {
-  const pending = useStudio((s) => s.pending);
-  const estimate = useStudio((s) => s.pendingEstimate);
+  const studioPending = useStudio((s) => s.pending);
+  const studioEstimate = useStudio((s) => s.pendingEstimate);
+  const pending = props.press ? props.press.request : studioPending;
+  const estimate = props.press ? props.press.estimate : studioEstimate;
   const local = useStudio((s) => s.local);
   const endpoints = useStudio((s) => s.endpoints);
   const shown = props.open && pending !== null && estimate !== null;
@@ -108,7 +112,7 @@ function Body(props: {
   const videoOnly = estimate.reasons.length === 1 && estimate.reasons[0] === "video";
   return (
     <>
-      <AlertDialog.Title className="shrink-0 text-base font-semibold">
+      <AlertDialog.Title className="shrink-0 text-title">
         {STUDIO_CONFIRM.title(kind, countOf(model, req.params))}
       </AlertDialog.Title>
       <AlertDialog.Description asChild>

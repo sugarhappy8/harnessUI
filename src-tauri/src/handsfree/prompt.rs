@@ -28,6 +28,11 @@ pub fn system_prompt(
     confirm_sensitive: bool,
 ) -> String {
     let coords = convention.instructions(image_size);
+    let (pt_ex, box_ex, from_ex, to_ex) = if convention == Convention::Box1000Yx {
+        ("[y,x]", "[y1,x1,y2,x2]", "[y1,x1]", "[y2,x2]")
+    } else {
+        ("[x,y]", "[x1,y1,x2,y2]", "[x1,y1]", "[x2,y2]")
+    };
     let schema = match mode {
         HandsFreeMode::Act => {
             let confirm_line = if confirm_sensitive {
@@ -37,17 +42,17 @@ pub fn system_prompt(
             };
             format!(
                 r#"Reply with ONE compact JSON object and NO markdown or extra prose:
-{{"caption":"short 4-7 word status","confirm":false,"target":"short element name & screen area","actions":[{{"type":"click","coord":[x,y]}}]}}
+{{"caption":"short 4-7 word status","confirm":false,"target":"short element name & screen area","actions":[{{"type":"click","coord":{pt_ex}}}]}}
 Precision rules:
-- Aim at the exact visual center of the clickable button, icon, or input field (a box [x1,y1,x2,y2] is also accepted and its center is clicked).
+- Aim at the exact visual center of the clickable button, icon, or input field (a box {box_ex} is also accepted and its center is clicked).
 - Prefer ONE action per step so you can verify the screen changed before clicking again.
 - Only batch click + type (+ optional key Enter) for an already-visible text input. Never batch multiple clicks on UI that has not opened yet.
 - If a previous click missed, check where the white cursor arrow landed in the screenshot and adjust your coordinates.
 Action types:
-- {{"type":"click","coord":[x,y]}} (optional "button":"right" or "clicks":2)
-- {{"type":"move","coord":[x,y]}}
-- {{"type":"drag","from":[x1,y1],"to":[x2,y2]}}
-- {{"type":"scroll","coord":[x,y],"direction":"down|up|left|right","amount":3}}
+- {{"type":"click","coord":{pt_ex}}} (optional "button":"right" or "clicks":2)
+- {{"type":"move","coord":{pt_ex}}}
+- {{"type":"drag","from":{from_ex},"to":{to_ex}}}
+- {{"type":"scroll","coord":{pt_ex},"direction":"down|up|left|right","amount":3}}
 - {{"type":"type","text":"..."}}
 - {{"type":"key","keys":"Enter"}} (e.g. "ctrl+s", "cmd+l", "Escape")
 - {{"type":"wait","ms":400}}
@@ -57,12 +62,14 @@ Action types:
             )
         }
         HandsFreeMode::Guide => {
-            r#"You are in GUIDE mode. NEVER click or type. Only highlight where the user should act next.
+            format!(
+                r#"You are in GUIDE mode. NEVER click or type. Only highlight where the user should act next.
 Reply with ONE compact JSON object and NO markdown or extra prose:
-{"caption":"short 4-7 word status","type":"annotate","coord":[x,y],"label":"short clear instruction","style":"ring"}
-Use "coord":[x1,y1,x2,y2] with "style":"box" to highlight a whole button or panel.
-When the user's goal looks complete, reply: {"type":"done","message":"brief congratulations"}
-If you need clarification, reply: {"type":"ask_user","question":"short question"}"#.to_string()
+{{"caption":"short 4-7 word status","type":"annotate","coord":{pt_ex},"label":"short clear instruction","style":"ring"}}
+Use "coord":{box_ex} with "style":"box" to highlight a whole button or panel.
+When the user's goal looks complete, reply: {{"type":"done","message":"brief congratulations"}}
+If you need clarification, reply: {{"type":"ask_user","question":"short question"}}"#
+            )
         }
     };
 
@@ -124,6 +131,9 @@ pub fn build_request(input: PromptInput<'_>) -> ChatRequest {
         format!("\n\nRecent steps:\n{}", recent_history.join("\n"))
     };
     let cursor_block = match input.cursor_model_coord {
+        Some((a, b)) if input.convention == Convention::Box1000Yx => {
+            format!("\nCurrent cursor (white arrow on screen, [y, x]): [{a}, {b}].")
+        }
         Some((cx, cy)) => format!("\nCurrent cursor (white arrow on screen): [{cx}, {cy}]."),
         None => String::new(),
     };
@@ -259,5 +269,54 @@ mod tests {
             text.contains("did not visibly change"),
             "missing unchanged hint: {text}"
         );
+    }
+
+    #[test]
+    fn box1000_yx_prompt_and_cursor_use_yx_order() {
+        let frames = vec![FrameRecord {
+            png: vec![1, 2, 3],
+            width: 1000,
+            height: 500,
+        }];
+        let req_yx = build_request(PromptInput {
+            model: "local:gemma-3",
+            mode: HandsFreeMode::Act,
+            speed: HandsFreeSpeed::Balanced,
+            convention: Convention::Box1000Yx,
+            goal: "Click OK",
+            history: &[],
+            frames: &frames,
+            custom_instructions: "",
+            confirm_sensitive: false,
+            cursor_model_coord: Some((200, 800)),
+            screen_unchanged: false,
+        });
+        let sys_yx = match req_yx.messages[0].content.as_ref().unwrap() {
+            MessageContent::Text(t) => t.as_str(),
+            _ => "",
+        };
+        assert!(sys_yx.contains(r#""coord":[y,x]"#), "{sys_yx}");
+        assert!(sys_yx.contains("[y1,x1,y2,x2]"), "{sys_yx}");
+        let user_yx = match req_yx.messages[1].content.as_ref().unwrap() {
+            MessageContent::Parts(parts) => parts
+                .iter()
+                .find_map(|p| match p {
+                    ContentPart::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .unwrap_or(""),
+            _ => "",
+        };
+        assert!(user_yx.contains("[y, x]): [200, 800]"), "{user_yx}");
+
+        let sys_grid = system_prompt(
+            HandsFreeMode::Act,
+            Convention::Grid1000,
+            (1000, 500),
+            "",
+            false,
+        );
+        assert!(sys_grid.contains(r#""coord":[x,y]"#), "{sys_grid}");
+        assert!(sys_grid.contains("[x1,y1,x2,y2]"), "{sys_grid}");
     }
 }

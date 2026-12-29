@@ -404,6 +404,63 @@ pub(crate) fn guard_computer_provider(kind: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Removes the saved lists of an endpoint that now names another company or address: its
+/// chat models (the model picker) and its picture and video models. The next Test that
+/// works gets the new ones.
+async fn forget_lists(store: &store::Store, id: store::ProviderId) {
+    catalog::forget(store, id).await;
+    let key = crate::settings::provider_models_key(id);
+    if let Err(err) = store.delete_setting(&key).await {
+        tracing::warn!(
+            "the model list of endpoint {} could not be removed: {err}",
+            id.0
+        );
+    }
+}
+
+/// The parts of an endpoint kept beside its row: the key typed for it, if any, and the
+/// context size chosen for it (none means Automatic). When one of them cannot be saved, a
+/// `new` endpoint is taken back, so saving again does not make a second one.
+async fn save_key_and_context(
+    store: &store::Store,
+    secrets: &dyn store::secrets::SecretStore,
+    id: store::ProviderId,
+    new: bool,
+    api_key: Option<&str>,
+    context_length: Option<u32>,
+) -> AppResult<store::Provider> {
+    let save = async {
+        if let Some(api_key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+            secrets.set(&secret_key(id), api_key).map_err(|e| {
+                AppError::new(
+                    "keychain",
+                    "The API key could not be saved to the system keychain.",
+                    "Unlock the keychain and try again.",
+                    e.to_string(),
+                )
+            })?;
+        }
+        // [0.0.7 P5] The context size chosen for this endpoint; none means Automatic.
+        match context_length {
+            Some(n) => store.set_setting(&context_key(id), &n).await?,
+            None => {
+                store.delete_setting(&context_key(id)).await?;
+            }
+        }
+        store
+            .get_provider(id)
+            .await?
+            .ok_or_else(|| AppError::not_found("endpoint"))
+    };
+    let saved: AppResult<store::Provider> = save.await;
+    if saved.is_err() && new {
+        let _ = secrets.delete(&secret_key(id));
+        let _ = store.delete_setting(&context_key(id)).await;
+        let _ = store.delete_provider(id).await;
+    }
+    saved
+}
+
 #[tauri::command]
 pub async fn save_provider(
     app: tauri::AppHandle,
@@ -466,31 +523,17 @@ pub async fn save_provider(
     // [0.1.0] After the endpoint is saved, as `delete_provider` does: the lists come back on
     // the next Test or *Get the list*.
     if lists_stale {
-        catalog::forget(&state.store, id).await;
+        forget_lists(&state.store, id).await;
     }
-    let key = secret_key(id);
-    if let Some(api_key) = provider.api_key.filter(|k| !k.trim().is_empty()) {
-        state.secrets.set(&key, api_key.trim()).map_err(|e| {
-            AppError::new(
-                "keychain",
-                "The API key could not be saved to the system keychain.",
-                "Unlock the keychain and try again.",
-                e.to_string(),
-            )
-        })?;
-    }
-    // [0.0.7 P5] The context size chosen for this endpoint; none means Automatic.
-    match provider.context_length {
-        Some(n) => state.store.set_setting(&context_key(id), &n).await?,
-        None => {
-            state.store.delete_setting(&context_key(id)).await?;
-        }
-    }
-    let saved = state
-        .store
-        .get_provider(id)
-        .await?
-        .ok_or_else(|| AppError::not_found("endpoint"))?;
+    let saved = save_key_and_context(
+        &state.store,
+        state.secrets.as_ref(),
+        id,
+        provider.id.is_none(),
+        provider.api_key.as_deref(),
+        provider.context_length,
+    )
+    .await?;
     let has_key = may_hold_key(state.secrets.as_ref(), id);
     Ok(dto(&saved, has_key, provider.context_length))
 }
@@ -665,6 +708,32 @@ mod tests {
         ));
     }
 
+    /// The model picker never offers the old company's models at the new address.
+    #[tokio::test]
+    async fn the_saved_chat_models_go_with_the_other_lists() {
+        let store = store::Store::open_in_memory().unwrap();
+        let id = store::ProviderId(1);
+        let key = crate::settings::provider_models_key;
+        for id in [1, 2] {
+            store
+                .set_setting(&key(store::ProviderId(id)), &serde_json::json!(["gpt"]))
+                .await
+                .unwrap();
+        }
+        forget_lists(&store, id).await;
+        let left = |id| {
+            let store = store.clone();
+            async move {
+                store
+                    .get_setting::<serde_json::Value>(&key(store::ProviderId(id)))
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(left(1).await, None);
+        assert!(left(2).await.is_some(), "another endpoint keeps its list");
+    }
+
     /// A keychain double: what `get` answers, whether `delete` works, and what was deleted.
     struct Keychain {
         get: Result<Option<String>, store::secrets::SecretError>,
@@ -703,6 +772,50 @@ mod tests {
             self.deleted.lock().unwrap().push(key.to_owned());
             Ok(())
         }
+    }
+
+    /// A new endpoint whose key could not be saved is not kept, so Save again makes one
+    /// endpoint; one that was there before stays.
+    #[tokio::test]
+    async fn a_new_endpoint_is_taken_back_when_its_key_cannot_be_saved() {
+        struct NoSet;
+        impl store::secrets::SecretStore for NoSet {
+            fn get(&self, _: &str) -> Result<Option<String>, store::secrets::SecretError> {
+                Ok(None)
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), store::secrets::SecretError> {
+                Err(store::secrets::SecretError::NoAccess("locked".into()))
+            }
+            fn delete(&self, _: &str) -> Result<(), store::secrets::SecretError> {
+                Ok(())
+            }
+        }
+        let store = store::Store::open_in_memory().unwrap();
+        let add = || {
+            store.upsert_provider(store::ProviderInput {
+                id: None,
+                name: "OpenAI".into(),
+                kind: "openai".into(),
+                base_url: "https://api.openai.com/v1".into(),
+                secret_ref: None,
+                enabled: true,
+            })
+        };
+        let id = add().await.unwrap();
+        let failed = save_key_and_context(&store, &NoSet, id, true, Some("sk-1"), Some(8192));
+        assert_eq!(failed.await.unwrap_err().code, "keychain");
+        assert!(store.list_providers().await.unwrap().is_empty());
+
+        let id = add().await.unwrap();
+        let failed = save_key_and_context(&store, &NoSet, id, false, Some("sk-1"), None);
+        assert_eq!(failed.await.unwrap_err().code, "keychain");
+        assert_eq!(store.list_providers().await.unwrap().len(), 1);
+
+        // Without a key there is nothing the keychain can refuse.
+        let saved = save_key_and_context(&store, &NoSet, id, false, Some(" "), Some(8192));
+        assert_eq!(saved.await.unwrap().id, id);
+        let context: Option<u32> = store.get_setting(&context_key(id)).await.unwrap();
+        assert_eq!(context, Some(8192));
     }
 
     /// [0.0.7 P5] The key rules hold when the keychain fails: a keychain that cannot be read
@@ -1037,7 +1150,10 @@ mod tests {
             .expect("save forgets");
         assert!(saved < forgot, "forgotten before the endpoint was saved");
         assert!(
-            forgot < save.find("state.secrets.set(").expect("the key is saved"),
+            forgot
+                < save
+                    .find("save_key_and_context(")
+                    .expect("the key is saved"),
             "a key that cannot be saved must not stop the forgetting"
         );
         let delete = body("delete_provider");

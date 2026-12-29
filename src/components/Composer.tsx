@@ -16,11 +16,11 @@ import {
   Binary,
   FileText,
   FolderPlus,
+  GraduationCap,
   Loader2,
   Paperclip,
   Plug,
   Plus,
-  Sparkles,
   Square,
   Terminal,
   Wrench,
@@ -41,12 +41,13 @@ import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeIm
 import * as ipc from "../lib/ipc";
 import { CHAT_WORDS, COMPOSER_ACTION_WORDS, COMPOSER_WORDS, DICTATE, SAVED_PROMPT_WORDS } from "../lib/words";
 import { useLoadEta } from "../lib/useLoadEta";
-import { toErrorInfo, useApp } from "../store/app";
+import { newChatModel, toErrorInfo, useApp } from "../store/app";
 import { useDictate } from "../store/dictate";
 import { openToolsPanel } from "../store/header";
 import { useTalk } from "../store/talk";
 import {
   type Draft,
+  draftOf,
   editDraft,
   editDraftById,
   holdDraft,
@@ -67,6 +68,7 @@ import {
   CHIP_REMOVE,
   PICTURE_REMOVE,
 } from "./chatStyles";
+import { keyOf } from "./chat/keyOf";
 import {
   type ComposerActionRow,
   composerActions,
@@ -89,13 +91,18 @@ import {
   optionId,
   removeToken,
 } from "./MentionPicker";
-import { DictateLine, MicButton, placeSpoken, useDictateKeys } from "./MicButton";
+import { DictateLine, MicButton, insertSpoken, placeSpoken, useDictateKeys } from "./MicButton";
 import { fillBlanks, parseBlanks } from "./settings/blanks";
 import { SlashMenu, slashOptionId } from "./SlashMenu";
 import { COMPOSER_CHIP } from "./studio/styles";
 import { TalkButton } from "./talk/TalkButton";
 import { TalkPanel, talkHint, type ChatFix } from "./talk/TalkPanel";
 import { MenuButton, MenuItem, MenuSub } from "./ui/MenuButton";
+import { runGlint } from "./light/glint";
+import { DropVeil, useFilesOver } from "./light/DropVeil";
+import { ListMotion } from "./light/ListMotion";
+import { WorkingRing } from "./light/Marks";
+import { useGlide } from "./light/useGlide";
 import { FOCUS_RING } from "./ui/styles";
 
 /** Reads an optional IPC function without tripping Vitest's strict partial-mock proxy. */
@@ -150,7 +157,6 @@ type PendingFill =
       prompt: SavedPrompt;
       isPersona: boolean;
       fields: BlankField[];
-      baseText: string;
       insertAt: number;
     }
   | {
@@ -168,8 +174,10 @@ export function Composer(props: {
    *  `disabledReason` still blocks. */
   holdReason?: string | null;
   /** [0.6.5 D3.2] Set after an idle unload: pressing Send loads the chat's model and holds the
-   *  message until the load finishes (using the same queue as `holdReason`). */
-  onWakeBeforeSend?: (() => void) | null;
+   *  message until the load finishes (using the same queue as `holdReason`). Answers whether the
+   *  model is loaded (or loading) once the load has ended: with false the message stays in the
+   *  box, not sent, and the box says so. */
+  onWakeBeforeSend?: (() => Promise<boolean> | void) | null;
   /** [0.6.5 D3.2] Muted line shown under the box after an idle unload. */
   idleUnloadHint?: string | null;
   /** [0.3.0 F3] Why a message with a picture cannot be sent (the chat's model reads none);
@@ -222,7 +230,8 @@ export function Composer(props: {
   // which is read only meanwhile) and goes when the hold ends. `unsent`: the model did not
   // become ready, so it did not go.
   // `fired`: the hold has ended and the message is being sent (see the effect below).
-  const [queued, setQueued] = useState<{ chatId: number | null; fired: boolean } | null>(null);
+  // `refused`: the load asked for by Send ended without the model.
+  const [queued, setQueued] = useState<{ chatId: number | null; fired: boolean; refused?: boolean } | null>(null);
   const [unsent, setUnsent] = useState(false);
   const loadLeft = useLoadEta();
   // [0.4.0 B2] Words heard (the microphone, an attached audio file) go in at the caret. They are
@@ -271,7 +280,10 @@ export function Composer(props: {
   // in its own chat's box. The hold ended in a refusal (the model failed to load): nothing is
   // sent, and the box says so. Otherwise the message goes (`fired`).
   if (queued && queued.chatId !== chatId) setQueued(null);
-  else if (queued && !queued.fired && !props.holdReason && !props.onWakeBeforeSend) {
+  else if (queued?.refused && !queued.fired) {
+    setQueued(null);
+    setUnsent(true);
+  } else if (queued && !queued.fired && !props.holdReason && !props.onWakeBeforeSend) {
     if (props.disabledReason) {
       setQueued(null);
       setUnsent(true);
@@ -289,6 +301,10 @@ export function Composer(props: {
     setSlash(null);
     setSlashActive(0);
     setMcpPreview(null);
+    // So does the dialog that asks for a prompt's blanks: its text was for the other chat's box.
+    setPendingFill(null);
+    setFillBusy(false);
+    setFillError(null);
   }
   // The chat the box shows now, for what is decided after a wait (see `submit`).
   const shownNow = useRef(chatId);
@@ -377,14 +393,8 @@ export function Composer(props: {
   }, [chatId]);
 
   // Loads saved prompts and (without blocking) MCP prompts whenever the "/" list opens.
-  const wasSlashOpen = useRef(false);
   useEffect(() => {
-    if (!slashOpen) {
-      wasSlashOpen.current = false;
-      return;
-    }
-    if (wasSlashOpen.current) return;
-    wasSlashOpen.current = true;
+    if (!slashOpen) return;
     loadSkillSources();
     let alive = true;
     const listSavedPrompts = ipcFn("listSavedPrompts");
@@ -553,32 +563,47 @@ export function Composer(props: {
     });
   }
 
-  function triggerAddFolder() {
+  /** Does `act` for the open chat. On the first screen (no chat open) the chat is made first, as
+   *  the first Send makes it, taking what is written here, and `act` runs once it is drawn: its
+   *  Tools panel and its instructions are there only then. */
+  function withChat(act: (id: number) => void) {
     if (chatId !== null) {
-      chooseFolder(chatId);
-    } else {
-      const approveFolder = ipcFn("approveFolder");
-      if (approveFolder) {
-        void approveFolder(null).catch((e) => useApp.getState().showError(toErrorInfo(e)));
-      }
+      act(chatId);
+      return;
     }
+    useApp
+      .getState()
+      .newChat()
+      .then(() => {
+        const id = useApp.getState().activeChatId;
+        if (id !== null) requestAnimationFrame(() => act(id));
+      })
+      .catch((e: unknown) => useApp.getState().showError(toErrorInfo(e)));
+  }
+
+  function triggerAddFolder() {
+    // Approved strictly for this chat (never null, which would approve for every chat).
+    withChat(chooseFolder);
+  }
+
+  function triggerTools() {
+    withChat(() => openToolsPanel());
   }
 
   function triggerInstructions() {
-    window.dispatchEvent(new CustomEvent("app:open-chat-instructions", { detail: chatId }));
+    withChat((id) => window.dispatchEvent(new CustomEvent("app:open-chat-instructions", { detail: id })));
   }
 
   function applySavedPrompt(
     prompt: SavedPrompt,
     isPersona: boolean,
     filledText: string,
-    baseText: string,
     insertAt: number,
   ) {
     if (isPersona) {
       const startChatWithPrompt = ipcFn("startChatWithPrompt");
       if (!startChatWithPrompt) return;
-      void startChatWithPrompt(prompt.id)
+      void startChatWithPrompt(prompt.id, newChatModel(useApp.getState()))
         .then(async (chat) => {
           editDraft(chat.id, (d) => ({ ...d, text: filledText }));
           const app = useApp.getState();
@@ -591,9 +616,12 @@ export function Composer(props: {
         });
       return;
     }
-    const nextText = baseText.slice(0, insertAt) + filledText + baseText.slice(insertAt);
     const nextCaret = insertAt + filledText.length;
-    setDraft((d) => ({ ...d, text: nextText, chips: chipsInText(d.chips, nextText) }));
+    // Into the box's text as it is now: words can have come into it while the blanks were filled.
+    setDraft((d) => {
+      const nextText = d.text.slice(0, insertAt) + filledText + d.text.slice(insertAt);
+      return { ...d, text: nextText, chips: chipsInText(d.chips, nextText) };
+    });
     requestAnimationFrame(() => {
       const box = ref.current;
       if (!box) return;
@@ -655,7 +683,7 @@ export function Composer(props: {
         triggerAddFolder();
         return;
       case "tools":
-        openToolsPanel();
+        triggerTools();
         return;
       case "instructions":
         triggerInstructions();
@@ -695,13 +723,12 @@ export function Composer(props: {
             prompt,
             isPersona,
             fields: parsed.blanks.map((name) => ({ name, required: true })),
-            baseText: removed.text,
             insertAt: removed.caret,
           });
           return;
         }
         const filled = fillBlanks(prompt.text, {});
-        applySavedPrompt(prompt, isPersona, filled, removed.text, removed.caret);
+        applySavedPrompt(prompt, isPersona, filled, removed.caret);
         return;
       }
       case "mcp": {
@@ -756,6 +783,30 @@ export function Composer(props: {
     }
   }
 
+  /** The words of the audio file `audioId` of the draft `id`, which can come after another chat was
+   *  opened: at the caret when the box shows that draft, else at the end of its own text. */
+  function placeAudioWords(id: number, audioId: number, words: string) {
+    const write = (change: (text: string) => string) =>
+      editDraftById(id, (d) => {
+        const value = change(d.text);
+        return { ...d, audios: d.audios.filter((x) => x.id !== audioId), text: value, chips: chipsInText(d.chips, value) };
+      });
+    const box = ref.current;
+    if (box === null || draftOf(shownNow.current).id !== id) {
+      write((old) => insertSpoken(old, old.length, old.length, words).value);
+      return;
+    }
+    placeSpoken(box, words, (value) => {
+      write(() => value);
+      // As `setSpoken`: a message that waits does not go with words nobody has checked.
+      setQueued((q) => (q && !q.fired ? null : q));
+      setUnsent(false);
+    });
+    useDictate.getState().say("chat", DICTATE.checkIt);
+  }
+
+  /** The last suggestion `app:compose` put in the box by itself. */
+  const composed = useRef<string | null>(null);
   // In a layout effect: a chat made a moment ago (Studio's *Send to chat* with no chat open)
   // is the one the pictures go to, as soon as the box shows it.
   useLayoutEffect(() => {
@@ -767,12 +818,19 @@ export function Composer(props: {
       const detail: unknown = (event as CustomEvent<unknown>).detail;
       // [0.4.1 T5] Not into the box hidden while Talk is on.
       if (typeof detail !== "string" || useTalk.getState().phase !== "off") return;
-      setText(detail);
+      // After what is written already, which stays; a suggestion put here a moment ago and not
+      // changed since gives way to the next one.
+      let next = detail;
+      setText((old) => {
+        next = old.trim() === "" || old === composed.current ? detail : `${old.trimEnd()}\n\n${detail}`;
+        return next;
+      });
+      composed.current = next === detail ? detail : null;
       requestAnimationFrame(() => {
         const box = ref.current;
         if (!box) return;
         box.focus();
-        box.setSelectionRange(detail.length, detail.length);
+        box.setSelectionRange(next.length, next.length);
       });
     }
     // [0.6.5 B14.3] "What can this chat do?" focuses the box; when empty, writes "/" and opens the list.
@@ -818,6 +876,17 @@ export function Composer(props: {
     };
   }, [setDraft, setText]);
 
+  // The box glides here from the middle of the home page, and a glint runs along it as a message
+  // leaves it (styles/light.css).
+  const boxRef = useRef<HTMLDivElement>(null);
+  const glintRef = useRef<HTMLSpanElement>(null);
+  useGlide(boxRef, "message-box");
+  const cardRef = useRef<HTMLDivElement>(null);
+  // What is attached, and what is mentioned: each comes in and goes by itself.
+  const attachedRef = useRef<HTMLDivElement>(null);
+  const mentionedRef = useRef<HTMLUListElement>(null);
+  const filesOver = useFilesOver(cardRef, talking);
+
   async function submit() {
     // Whatever stopped this message from going, the box is not left waiting for it.
     setQueued(null);
@@ -838,8 +907,14 @@ export function Composer(props: {
     }
     if (props.onWakeBeforeSend) {
       setUnsent(false);
-      setQueued({ chatId, fired: false });
-      props.onWakeBeforeSend();
+      const waits = { chatId, fired: false };
+      setQueued(waits);
+      Promise.resolve(props.onWakeBeforeSend())
+        .catch(() => false)
+        .then((loaded) => {
+          // The load ended without the model: nothing else would tell the box to stop waiting.
+          if (loaded === false) setQueued((q) => (q === waits ? { ...q, refused: true } : q));
+        });
       return;
     }
     // Only chips whose `@name` is still in the text are sent.
@@ -849,6 +924,7 @@ export function Composer(props: {
     // opened, or after this chat (the first screen's) got its id.
     const id = draft.id;
     setSending(true);
+    runGlint(glintRef.current);
     setPicking(null);
     setSlash(null);
     try {
@@ -929,6 +1005,7 @@ export function Composer(props: {
   return (
     <div
       // The update box under the header ends above this (UpdateBox.tsx).
+      ref={boxRef}
       data-composer
       className="px-4 pt-1 pb-3"
       onDragOver={(e) => {
@@ -991,18 +1068,21 @@ export function Composer(props: {
         )}
         {/* [0.3.0 C3] One card in two rows, as Studio's composer: what is attached and the text,
             then the buttons. It reads (and tabs) in the order it is seen. */}
-        <div className="composer flex flex-col gap-2 rounded-2xl p-2.5 hover:border-border-strong">
+        <div ref={cardRef} className="composer flex flex-col gap-2 rounded-2xl p-2.5">
+          <span ref={glintRef} aria-hidden className="glint" />
+          <DropVeil over={filesOver} label={COMPOSER_WORDS.dropHere} />
           {talking && <TalkPanel chatFix={props.talkChatFix} />}
           {/* `contents`: the box's parts are the card's own rows, as if this were not here. */}
           <div data-composer-box hidden={talking} className={talking ? "hidden" : "contents"}>
             {(images.length > 0 || documents.length > 0 || audios.length > 0) && (
               <div
+                ref={attachedRef}
                 role="group"
                 aria-label={COMPOSER_WORDS.attachments}
-                className="flex flex-wrap items-center gap-2 px-1 pt-1.5"
+                className="enter-fade relative flex flex-wrap items-center gap-2 px-1 pt-1.5"
               >
                 {images.map((img, i) => (
-                  <div key={`${img.fileName}-${i}`} className="relative">
+                  <div key={keyOf(img)} data-item={keyOf(img)} className="relative">
                     <img
                       src={`data:${img.mime};base64,${img.data}`}
                       alt={img.fileName}
@@ -1020,7 +1100,7 @@ export function Composer(props: {
                   </div>
                 ))}
                 {documents.map((d, i) => (
-                  <span key={`${d.fileName}-${i}`} className={ATTACHMENT_CHIP}>
+                  <span key={keyOf(d)} data-item={keyOf(d)} className={ATTACHMENT_CHIP}>
                     <FileText size={12} className="shrink-0 text-fg-muted" aria-hidden />
                     <span className="truncate">{d.fileName}</span>
                     <button
@@ -1040,37 +1120,38 @@ export function Composer(props: {
                   <AudioChip
                     key={a.id}
                     audio={a}
-                    onText={(words) => {
-                      setDraft((d) => ({ ...d, audios: d.audios.filter((x) => x.id !== a.id) }));
-                      placeSpoken(ref.current, words, setSpoken);
-                      useDictate.getState().say("chat", DICTATE.checkIt);
-                    }}
-                    onProblem={(message) => setDraft((d) => ({ ...d, problem: message }))}
+                    onText={(words) => placeAudioWords(draft.id, a.id, words)}
+                    onProblem={(message) => editDraftById(draft.id, (d) => ({ ...d, problem: message }))}
                     onRemove={() => setDraft((d) => ({ ...d, audios: d.audios.filter((x) => x.id !== a.id) }))}
                   />
                 ))}
               </div>
             )}
+            {/* The first ones come with their row; after that each comes, goes and makes room by itself. */}
+            <ListMotion
+              list={attachedRef}
+              items={[...images.map(keyOf), ...documents.map(keyOf), ...audios.map((a) => `audio-${a.id}`)]}
+            />
             {/* [WW2 R2-22] What the box says about what was attached, or could not be: said
                 politely, and always there (one that appears with its words is often not read).
                 Empty, it takes no room: its gap above is taken back. */}
             <div data-composer-notices aria-live="polite" className="flex flex-col gap-1 px-1 text-xs empty:-mt-2">
-              {draft.cut && <span className="text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
-              {draft.filesCut && <span className="text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>}
-              {draft.problem && <span className="text-danger">{draft.problem}</span>}
+              {draft.cut && <span className="enter-fade text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
+              {draft.filesCut && <span className="enter-fade text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>}
+              {draft.problem && <span className="enter-fade text-danger">{draft.problem}</span>}
               <DictateLine where="chat" />
               {picturesOff !== null && (
-                <span id={reasonId} className="text-warning">
+                <span id={reasonId} className="enter-fade text-warning">
                   {picturesOff}
                 </span>
               )}
               {queued !== null && (
-                <span role="status" data-queued className="text-fg-muted">
+                <span role="status" data-queued className="enter-fade text-fg-muted">
                   {COMPOSER_WORDS.queued}
                 </span>
               )}
               {unsent && queued === null && (
-                <span data-queue-unsent className="text-warning">
+                <span data-queue-unsent className="enter-fade text-warning">
                   {COMPOSER_WORDS.queueDropped}
                 </span>
               )}
@@ -1082,10 +1163,11 @@ export function Composer(props: {
               </p>
             )}
             {(chips.length > 0 || mcpItems.length > 0) && (
-              <ul aria-label="Mentions" className="flex flex-wrap gap-1.5 px-1">
+              <ul ref={mentionedRef} aria-label="Mentions" className="enter-fade relative flex flex-wrap gap-1.5 px-1">
                 {chips.map((c) => (
                   <li
                     key={c.label}
+                    data-item={c.label}
                     className={`${ATTACHMENT_CHIP} font-mono`}
                     title={c.kind === "file" ? c.input.path : `${c.kind} in ${c.input.path}`} // title: shows the whole cut-off name
                   >
@@ -1104,6 +1186,7 @@ export function Composer(props: {
                 {mcpItems.map((m) => (
                   <li
                     key={m.previewId}
+                    data-item={m.previewId}
                     data-mcp-chip={m.previewId}
                     className={ATTACHMENT_CHIP}
                   >
@@ -1126,6 +1209,7 @@ export function Composer(props: {
                 ))}
               </ul>
             )}
+            <ListMotion list={mentionedRef} items={[...chips.map((c) => c.label), ...mcpItems.map((m) => m.previewId)]} />
             <label className="sr-only" htmlFor="composer">
               Message
             </label>
@@ -1163,7 +1247,9 @@ export function Composer(props: {
                 }
               }}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
+                // Enter that accepts an input method's word is not Send. In WebKit the composition
+                // has ended by then, and only the key's code (229) tells.
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                 if (slashOpen) {
                   if (e.key === "Escape") {
                     e.preventDefault();
@@ -1246,7 +1332,12 @@ export function Composer(props: {
                         <>
                           <button
                             type="button"
-                            onClick={() => void dropped.enableReverse().then(() => setReverseOn(true))}
+                            onClick={() => {
+                              const inChat = chatId;
+                              void dropped.enableReverse().then((on) => {
+                                if (on && shownNow.current === inChat) setReverseOn(true);
+                              });
+                            }}
                             className={`${DROP_NOTE_ACTION} font-medium`}
                           >
                             Turn on Reverse engineering
@@ -1296,7 +1387,7 @@ export function Composer(props: {
                   contentClassName="max-h-64 overflow-y-auto"
                   trigger={
                     <>
-                      <Sparkles size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                      <GraduationCap size={14} className="shrink-0 text-fg-muted" aria-hidden />
                       <span>{COMPOSER_ACTION_WORDS.skill}</span>
                     </>
                   }
@@ -1306,7 +1397,7 @@ export function Composer(props: {
                       <MenuItem disabled onSelect={() => undefined}>
                         <span className="text-xs text-fg-muted">{COMPOSER_ACTION_WORDS.skillsOff}</span>
                       </MenuItem>
-                      <MenuItem onSelect={() => openToolsPanel()}>
+                      <MenuItem onSelect={triggerTools}>
                         <Wrench size={14} className="shrink-0 text-fg-muted" aria-hidden />
                         <span>{COMPOSER_ACTION_WORDS.openTools}</span>
                       </MenuItem>
@@ -1355,7 +1446,7 @@ export function Composer(props: {
                     ))}
                   </MenuSub>
                 )}
-                <MenuItem onSelect={() => openToolsPanel()}>
+                <MenuItem onSelect={triggerTools}>
                   <Wrench size={14} className="shrink-0 text-fg-muted" aria-hidden />
                   <span>{COMPOSER_ACTION_WORDS.tools}</span>
                 </MenuItem>
@@ -1387,10 +1478,11 @@ export function Composer(props: {
                       ref.current?.focus();
                       props.onStop();
                     }}
-                    className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
+                    className={`relative ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
                     aria-label="Stop"
                   >
-                    <Square size={13} fill="currentColor" aria-hidden />
+                    <WorkingRing />
+                    <Square size={13} fill="currentColor" className="swap-in" aria-hidden />
                   </button>
                 </Tip>
               ) : queued !== null ? (
@@ -1426,7 +1518,7 @@ export function Composer(props: {
                     {sending ? (
                       <Loader2 size={16} className="animate-spin" aria-hidden />
                     ) : (
-                      <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
+                      <ArrowUp size={16} strokeWidth={2.5} className="swap-in" aria-hidden />
                     )}
                   </button>
                 </Tip>
@@ -1495,17 +1587,20 @@ export function Composer(props: {
           busy={fillBusy}
           error={fillError}
           onCancel={() => {
+            // A preview still on its way is not wanted any more.
+            previewReqRef.current += 1;
             setPendingFill(null);
+            setFillBusy(false);
             setFillError(null);
             requestAnimationFrame(() => ref.current?.focus());
           }}
           onSubmit={(values) => {
             if (pendingFill.kind === "saved") {
               const filled = fillBlanks(pendingFill.prompt.text, values);
-              const { prompt, isPersona, baseText, insertAt } = pendingFill;
+              const { prompt, isPersona, insertAt } = pendingFill;
               setPendingFill(null);
               setFillError(null);
-              applySavedPrompt(prompt, isPersona, filled, baseText, insertAt);
+              applySavedPrompt(prompt, isPersona, filled, insertAt);
             } else {
               requestMcpPromptPreview(pendingFill.prompt, values);
             }

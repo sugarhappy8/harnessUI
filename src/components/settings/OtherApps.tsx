@@ -7,7 +7,13 @@ import { toErrorInfo, useApp } from "../../store/app";
 import { reloadModel, useWaiting } from "../../store/modelChange";
 import { ErrorBanner } from "../ErrorBanner";
 import { ModelSettings } from "../ModelSettings";
+import { clearModelFitCache } from "../models/fitCache";
+import { CircleAlert } from "lucide-react";
+import { MovingLight } from "../light/MovingLight";
 import { SwitchField } from "../ui/SwitchField";
+import { FOCUS_RING } from "../ui/styles";
+import { PageNotice, StatusPill } from "./parts";
+import { DANGER_BUTTON } from "./styles";
 
 // Settings → Other apps (0.0.5 item 3, direction A, experimental, off by default): Claude
 // Code, Codex or the Claude app on this computer may use the model loaded here, through the
@@ -156,7 +162,7 @@ function CopyButton(props: {
       aria-label={props.label}
       disabled={props.disabled}
       onClick={() => void copy()}
-      className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs hover:bg-bg-muted disabled:opacity-40"
+      className="shrink-0 raised rounded-lg px-2.5 py-1 text-xs disabled:opacity-60"
     >
       {shown === "copied" ? "Copied" : shown === "failed" ? COPY_FAILED : "Copy"}
     </button>
@@ -468,6 +474,7 @@ export function OtherApps() {
     try {
       const { overrides } = await ipc.modelLoadInfo(path);
       await ipc.setModelLoadSettings(path, { ...overrides, context: { fixed: WANTED_CTX } });
+      clearModelFitCache();
     } catch (e) {
       fail("memory", e);
       return;
@@ -524,7 +531,7 @@ export function OtherApps() {
         label={
           <span className="inline-flex items-center gap-2">
             <span className={enabled ? "font-medium" : ""}>{SWITCH_LABEL}</span>
-            <span className="rounded-full border border-warning/50 px-2 py-0.5 text-xs text-warning">Experimental</span>
+            <StatusPill tone="warning">Experimental</StatusPill>
           </span>
         }
         description="Lets Claude Code, Codex or the Claude app on this computer use the model loaded here instead of an online model. Only apps that have the key can use it."
@@ -546,9 +553,9 @@ export function OtherApps() {
             {status.listening ? (
               <p>On at port {status.port}. Apps on this computer that have the key can use the loaded model.</p>
             ) : (
-              <p className="rounded-md border border-danger/40 bg-danger/5 px-3 py-2 text-danger" role="alert">
-                {status.error ?? "Sharing is not reachable now. Switch it off and on again."}
-              </p>
+              <PageNotice icon={CircleAlert} tone="danger" role="alert">
+                <p className="text-sm text-fg">{status.error ?? "Sharing is not reachable now. Switch it off and on again."}</p>
+              </PageNotice>
             )}
             {status.listening && status.inUse && <p className="text-accent">Another app is using the model now.</p>}
             {status.listening && modelCtx === null && (
@@ -559,7 +566,7 @@ export function OtherApps() {
               </p>
             )}
             {choosing ? (
-              <div className="space-y-2 rounded-md border border-border p-3">
+              <div className="slab enter space-y-2 rounded-xl p-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <label htmlFor="share-port" className="text-sm">
                     Port number
@@ -572,13 +579,13 @@ export function OtherApps() {
                     max={HIGHEST_PORT}
                     value={portText}
                     onChange={(e) => setPortText(e.target.value)}
-                    className="w-28 rounded-md border border-border bg-bg px-2 py-1 text-sm"
+                    className="w-28 niche rounded-lg px-2 py-1 text-sm"
                   />
                   <button
                     type="button"
                     disabled={!portValid || working !== null}
                     onClick={() => void choosePort(portNumber)}
-                    className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-40"
+                    className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
                   >
                     Use this port
                   </button>
@@ -586,7 +593,7 @@ export function OtherApps() {
                     type="button"
                     disabled={working !== null}
                     onClick={() => void choosePort(0)}
-                    className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-40"
+                    className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
                   >
                     Pick a free port
                   </button>
@@ -609,7 +616,7 @@ export function OtherApps() {
               <button
                 type="button"
                 onClick={() => setChoosing(true)}
-                className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+                className="raised rounded-lg px-3 py-1.5"
               >
                 Choose another port
               </button>
@@ -623,7 +630,7 @@ export function OtherApps() {
 
           {short && (
             <section
-              className="space-y-2 rounded-md border border-warning/40 bg-warning/5 px-3 py-2"
+              className="space-y-2 rounded-xl bg-warning/10 px-3.5 py-3"
               aria-label="How much the model can remember"
             >
               <p>{WARNING}</p>
@@ -661,19 +668,19 @@ export function OtherApps() {
             </section>
           )}
 
-          <section className="space-y-2" aria-labelledby="share-key-title">
-            <h3 id="share-key-title" className="font-medium">
+          <section className="groove space-y-2 pt-4" aria-labelledby="share-key-title">
+            <h3 id="share-key-title" className="text-section">
               Key
             </h3>
             <p className="text-xs text-fg-muted">Apps need this key to use the model. Keep it to yourself.</p>
-            {key !== null && <p className="font-mono text-xs break-all">{key}</p>}
+            {key !== null && <p className="niche rounded-lg px-3 py-2 font-mono text-xs break-all">{key}</p>}
             <div className="flex flex-wrap items-center gap-2">
               {key === null ? (
                 <button
                   type="button"
                   disabled={working !== null}
                   onClick={() => void showKey()}
-                  className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-40"
+                  className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
                 >
                   Show key
                 </button>
@@ -681,7 +688,7 @@ export function OtherApps() {
                 <button
                   type="button"
                   onClick={hideKey}
-                  className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+                  className="raised rounded-lg px-3 py-1.5"
                 >
                   Hide key
                 </button>
@@ -699,27 +706,27 @@ export function OtherApps() {
                   type="button"
                   disabled={working !== null}
                   onClick={() => setConfirmNewKey(true)}
-                  className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-40"
+                  className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
                 >
                   Make a new key
                 </button>
               )}
             </div>
             {confirmNewKey && (
-              <div role="group" aria-label="Make a new key?" className="space-y-2 rounded-md border border-border p-3">
+              <div role="group" aria-label="Make a new key?" className="slab enter space-y-2 rounded-xl p-3">
                 <p>{OLD_KEY}</p>
                 <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={() => setConfirmNewKey(false)}
-                    className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+                    className="raised rounded-lg px-3 py-1.5"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={() => void makeNewKey()}
-                    className="rounded-md bg-danger px-3 py-1 text-danger-fg hover:bg-danger-hover"
+                    className={DANGER_BUTTON}
                   >
                     Make a new key
                   </button>
@@ -730,8 +737,8 @@ export function OtherApps() {
             {errorAt("key")}
           </section>
 
-          <section className="space-y-2" aria-labelledby="share-setup-title">
-            <h3 id="share-setup-title" className="font-medium">
+          <section className="groove space-y-2 pt-4" aria-labelledby="share-setup-title">
+            <h3 id="share-setup-title" className="text-section">
               Set up an app
             </h3>
             <p className="text-xs text-fg-muted">
@@ -750,10 +757,7 @@ export function OtherApps() {
                   type="button"
                   aria-pressed={app === a.app}
                   onClick={() => chooseApp(app === a.app ? null : a.app)}
-                  className={
-                    "rounded-md border px-3 py-1 " +
-                    (app === a.app ? "border-accent bg-accent text-accent-fg" : "border-border hover:bg-bg-muted")
-                  }
+                  className={`raised rounded-lg px-3 py-1.5 aria-pressed:font-medium ${FOCUS_RING}`}
                 >
                   {a.label}
                 </button>
@@ -802,7 +806,7 @@ function MemoryChoice(props: { info: ModelLoadInfo; disabled: boolean; onUse: ()
       type="button"
       disabled={props.disabled}
       onClick={props.onUse}
-      className="flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1 hover:bg-bg-muted disabled:opacity-40"
+      className="raised rounded-lg flex items-center gap-1.5 px-3 py-1.5 disabled:opacity-60"
     >
       <span
         aria-hidden
@@ -828,6 +832,7 @@ function SetupCard(props: {
 }) {
   const { setup } = props;
   const tabs = (["windows", "mac"] as const).filter((t) => setup.ways.some((w) => w.system === t));
+  const tabRow = useRef<HTMLDivElement>(null);
   const chosen = props.tab;
   const setChosen = props.onTab;
   const tab: Tab | null = tabs.includes(chosen) ? chosen : (tabs[0] ?? null);
@@ -865,16 +870,17 @@ function SetupCard(props: {
   );
 
   return (
-    <section aria-label={`Set up ${setup.title}`} className="space-y-3 rounded-md border border-border p-3">
+    <section aria-label={`Set up ${setup.title}`} className="slab enter space-y-3 rounded-xl p-3.5">
       <div className="flex flex-wrap items-center gap-2">
         <h4 className="font-medium">{setup.title}</h4>
         {setup.notTried && (
-          <span className="rounded-full border border-warning/50 px-2 py-0.5 text-xs text-warning">Not tried yet</span>
+          <StatusPill tone="warning">Not tried yet</StatusPill>
         )}
       </div>
       {tab !== null && tabs.length > 1 ? (
         <>
-          <div role="tablist" aria-label="Computer" className="flex gap-1 border-b border-border">
+          <div role="tablist" aria-label="Computer" ref={tabRow} className="niche relative isolate flex w-fit gap-0.5 rounded-[0.625rem] p-0.5">
+            <MovingLight within={tabRow} watch={tab} />
             {tabs.map((t) => (
               <button
                 key={t}
@@ -886,10 +892,7 @@ function SetupCard(props: {
                 tabIndex={tab === t ? 0 : -1}
                 onClick={() => setChosen(t)}
                 onKeyDown={onTabKey}
-                className={
-                  "-mb-px border-b-2 px-3 py-1 text-sm " +
-                  (tab === t ? "border-accent font-medium" : "border-transparent text-fg-muted hover:text-fg")
-                }
+                className={`h-7 rounded-lg px-3 text-sm text-fg-muted hover:text-fg aria-selected:font-medium aria-selected:text-fg ${FOCUS_RING}`}
               >
                 {TAB_LABELS[t]}
               </button>
@@ -931,7 +934,7 @@ function Step(props: { step: SetupStep; name: string; keyShown: boolean; onCopie
       )}
       {step.code !== null && (
         <div className="flex items-start gap-2">
-          <pre className="min-w-0 flex-1 overflow-x-auto rounded-md bg-bg-muted p-2 font-mono text-xs whitespace-pre">
+          <pre className="min-w-0 flex-1 overflow-x-auto niche rounded-lg p-2 font-mono text-xs whitespace-pre">
             {shown(step.code)}
           </pre>
           <CopyButton

@@ -1,17 +1,32 @@
-// [0.5.0 E1.1] Whether the Panel covers the chat: the page is under 42.5rem (680 px) wide, the
-// media query of the Panel's own classes (Workbench.tsx), so the two change in the same drawing.
-// Only a zoomed window is ever that narrow (lib/layout.ts, PANEL_COVERS_BELOW).
+// [0.5.0 E1.1] Whether the Panel covers the chat: the page is under 42.5rem (680 px) wide at the
+// 100% Text size (lib/layout.ts, PANEL_COVERS_BELOW). Only a zoomed window, or one with larger
+// text, is ever that narrow. The Panel's own classes (Workbench.tsx) and the chat's `inert`
+// (App.tsx) both follow this, so the two change in the same drawing.
 import { useSyncExternalStore } from "react";
-import { PANEL_COVERS_QUERY } from "./layout";
+import { panelCoversQuery } from "./layout";
 
 function query(): MediaQueryList | null {
-  return typeof window.matchMedia === "function" ? window.matchMedia(PANEL_COVERS_QUERY) : null;
+  return typeof window.matchMedia === "function" ? window.matchMedia(panelCoversQuery()) : null;
 }
 
 function subscribe(changed: () => void): () => void {
-  const list = query();
+  let asked = panelCoversQuery();
+  let list = query();
   list?.addEventListener("change", changed);
-  return () => list?.removeEventListener("change", changed);
+  // The Text size changed (applyTextSize says it as a resize): another width is asked about.
+  const onResize = () => {
+    if (panelCoversQuery() === asked) return;
+    asked = panelCoversQuery();
+    list?.removeEventListener("change", changed);
+    list = query();
+    list?.addEventListener("change", changed);
+    changed();
+  };
+  window.addEventListener("resize", onResize);
+  return () => {
+    window.removeEventListener("resize", onResize);
+    list?.removeEventListener("change", changed);
+  };
 }
 
 const covers = () => query()?.matches ?? false;

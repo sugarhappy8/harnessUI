@@ -8,12 +8,16 @@ import type { ChatDetail, MessageDto, ModelBusy, RuntimeStatus } from "../lib/ty
 // Who uses the loaded model, asked only while a switch to the chat's model waits for it.
 const ipcMock = vi.hoisted(() => ({
   isTauri: () => false,
+  runtimeStatus: vi.fn<() => Promise<RuntimeStatus>>(async () => {
+    throw new Error("not asked here");
+  }),
   modelBusy: vi.fn<() => Promise<ModelBusy>>(async () => ({ chatTurns: 1, modelChecks: 0, otherApps: 0 })),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
-vi.mock("./RuntimeIndicator", () => ({
+vi.mock("./RuntimeIndicator", async (original) => ({
+  ...(await original<typeof import("./RuntimeIndicator")>()),
   RuntimeIndicator: (p: { quiet?: boolean }) => <span data-testid="runtime" data-quiet={p.quiet ? "1" : "0"} />,
 }));
 // The Tools panel says what the chat tells it about the model.
@@ -35,7 +39,7 @@ vi.mock("./Composer", () => ({
     holdReason?: string | null;
     talkChatFix?: string | null;
     idleUnloadHint?: string | null;
-    onWakeBeforeSend?: (() => void) | null;
+    onWakeBeforeSend?: (() => Promise<boolean> | void) | null;
   }) => (
     <div>
       <p data-testid="composer" data-hold={String(p.holdReason != null)} data-talk-fix={String(p.talkChatFix)}>
@@ -43,7 +47,14 @@ vi.mock("./Composer", () => ({
       </p>
       {p.idleUnloadHint && <p data-testid="idle-hint">{p.idleUnloadHint}</p>}
       {p.onWakeBeforeSend && (
-        <button type="button" data-testid="wake-send" onClick={p.onWakeBeforeSend}>
+        <button
+          type="button"
+          data-testid="wake-send"
+          onClick={(e) => {
+            const button = e.currentTarget;
+            void Promise.resolve(p.onWakeBeforeSend?.()).then((woke) => (button.dataset.woke = String(woke)));
+          }}
+        >
           Wake send
         </button>
       )}
@@ -257,12 +268,12 @@ describe("the message box after the chat's own model failed to load", () => {
     expect(show(failed("out_of_memory", memory))).toBe(`The model didn't load. ${memory}`);
   });
 
-  it("without the failure's words, points at what the header offers: another model, or Try again", () => {
+  it("without the failure's words, points at another model in the header, or at Try again on the card above the box", () => {
     expect(show(failed("unknown_architecture", null))).toBe("The model didn't load. Choose another model at the top.");
     cleanup();
     expect(show(failed("model_file_invalid", null))).toBe("The model didn't load. Choose another model at the top.");
     cleanup();
-    expect(show(failed("out_of_memory", null))).toBe("The model didn't load. Choose Try again at the top.");
+    expect(show(failed("out_of_memory", null))).toBe("The model didn't load. Choose Try again above.");
   });
 });
 
@@ -489,6 +500,20 @@ describe("idle unload keeps the composer open and reloads on Send (0.6.5 D3.2b)"
     );
     screen.getByTestId("wake-send").click();
     expect(pickModel).toHaveBeenCalledWith(`local:${A}`);
+  });
+
+  it("tells the message box whether the load it asked for gave the model", async () => {
+    // Refused before anything started (the file was moved): the runtime says nothing new.
+    useApp.setState({ pickModel: vi.fn(async () => undefined) });
+    show({ ...stopped(A), unloadReason: { kind: "idle", minutes: 15 } });
+    await act(async () => screen.getByTestId("wake-send").click());
+    expect(screen.getByTestId("wake-send").dataset.woke).toBe("false");
+    // Loaded, though the runtime's own event has not come yet.
+    ipcMock.runtimeStatus.mockResolvedValueOnce(holding("ready", A));
+    const button = screen.getByTestId("wake-send");
+    await act(async () => button.click());
+    expect(button.dataset.woke).toBe("true");
+    expect(useApp.getState().runtime?.state).toBe("ready");
   });
 
   it("after a manual unload, keeps the gate and disabled composer without the idle hint", () => {

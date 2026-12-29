@@ -28,8 +28,8 @@ use serde_json::Value;
 use crate::Store;
 use crate::error::StoreError;
 use crate::ids::{
-    AuditId, JsonColumn, ProviderId, json_text, like_contains, now_ms, sql_enum, sql_limit,
-    sql_opt_text, sql_opt_u64, sql_u64, update_columns_by_text,
+    AuditId, JsonColumn, ProviderId, json_text, now_ms, sql_enum, sql_limit, sql_opt_text,
+    sql_opt_u64, sql_u64, update_columns_by_text,
 };
 
 /// Studio keeps at most this many runs. Spending stubs are not counted.
@@ -584,8 +584,8 @@ fn list_runs(conn: &Connection, q: CreationQuery) -> Result<Vec<CreationRun>, St
         );
     }
     if let Some(text) = q.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        rest.push_str(" AND prompt LIKE ? ESCAPE '\\'");
-        values.push(SqlValue::Text(like_contains(text)));
+        rest.push_str(" AND contains_ci(prompt, ?)");
+        values.push(SqlValue::Text(text.to_owned()));
     }
     if let Some(model) = q.model {
         rest.push_str(" AND model = ?");
@@ -2182,5 +2182,30 @@ mod tests {
             .insert_creation_run(run("one-more"))
             .await
             .expect("room again");
+    }
+
+    #[tokio::test]
+    async fn prompt_search_ignores_case_in_every_language() {
+        let store = Store::open_in_memory().expect("open");
+        for (id, prompt) in [("a", "Замок у моря"), ("b", "Über den Wolken")] {
+            store
+                .insert_creation_run(NewCreationRun {
+                    prompt: prompt.into(),
+                    ..run(id)
+                })
+                .await
+                .expect("insert");
+        }
+        for (text, expected) in [("замок", "a"), ("über", "b")] {
+            let found = store
+                .list_creation_runs(CreationQuery {
+                    text: Some(text.into()),
+                    ..CreationQuery::default()
+                })
+                .await
+                .expect("list");
+            let found: Vec<&str> = found.iter().map(|r| r.id.as_str()).collect();
+            assert_eq!(found, [expected], "{text}");
+        }
     }
 }

@@ -37,10 +37,6 @@ const MEDIA_TYPES: [(&str, &str); 7] = [
     (WEBM, "webm"),
 ];
 
-/// The types an added picture can be kept as.
-const PICTURE_TYPES: [(&str, &str); 4] =
-    [(PNG, "png"), (JPEG, "jpg"), (WEBP, "webp"), (GIF, "gif")];
-
 /// Every media type kept in `refs/`: pictures, video clips (for Ref2VA / VACE), and audio
 /// clips (for Ref2VA / Wan 2.2 S2V).
 const MEDIA_REF_TYPES: [(&str, &str); 11] = [
@@ -214,6 +210,77 @@ pub fn sniff_media_ref(bytes: &[u8]) -> Option<&'static str> {
         Some(WEBM)
     } else {
         None
+    }
+}
+
+/// Whether ISO media file `bytes` holds sound and no picture track: an `.m4a` recording whose
+/// major brand is a general one (`mp42`, `isom`, `dash`), as Android's recorder and DASH
+/// downloads write it. Its tracks say so (the handler of each `trak` in `moov`); a file
+/// without any goes by an M4A brand among its compatible ones.
+fn is_sound_only_mp4(bytes: &[u8]) -> bool {
+    let mut handlers = Vec::new();
+    for_each_box(bytes, &mut |kind, moov| {
+        if kind == b"moov" {
+            for_each_box(moov, &mut |kind, trak| {
+                if kind == b"trak" {
+                    for_each_box(trak, &mut |kind, mdia| {
+                        if kind == b"mdia" {
+                            for_each_box(mdia, &mut |kind, hdlr| {
+                                // After its version, flags and one unused field.
+                                if kind == b"hdlr"
+                                    && let Some(handler) = hdlr.get(8..12)
+                                {
+                                    handlers.push(handler.to_vec());
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+        }
+    });
+    if !handlers.is_empty() {
+        return handlers.iter().any(|h| h == b"soun") && !handlers.iter().any(|h| h == b"vide");
+    }
+    let mut m4a = false;
+    for_each_box(bytes, &mut |kind, ftyp| {
+        if kind == b"ftyp" {
+            // The major brand and its version come first.
+            let (brands, _) = ftyp.get(8..).unwrap_or_default().as_chunks::<4>();
+            m4a |= brands
+                .iter()
+                .any(|brand| M4A_BRANDS.contains(&brand.as_slice()));
+        }
+    });
+    m4a
+}
+
+/// Gives `each` the type and content of every box in ISO media `bytes`, in order, up to the
+/// first that does not fit.
+fn for_each_box(bytes: &[u8], each: &mut dyn FnMut(&[u8], &[u8])) {
+    let mut rest = bytes;
+    while let Some((head, _)) = rest.split_first_chunk::<8>() {
+        let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
+        let (header, size) = match size {
+            // To the end of the file.
+            0 => (8, rest.len()),
+            // A 64-bit size follows the type.
+            1 => {
+                let Some(large) = rest.get(8..16).and_then(|b| b.try_into().ok()) else {
+                    return;
+                };
+                let Ok(large) = usize::try_from(u64::from_be_bytes(large)) else {
+                    return;
+                };
+                (16, large)
+            }
+            size => (8, size as usize),
+        };
+        let Some(content) = rest.get(header..size) else {
+            return;
+        };
+        each(&head[4..8], content);
+        rest = &rest[size..];
     }
 }
 
@@ -514,8 +581,15 @@ impl Gallery {
         self.root.join(".thumbs").join(format!("{output_id}.jpg"))
     }
 
+    /// The file recorded as `recorded` (an output's `path` or `thumb_path`). It is recorded with
+    /// its whole path; a picture made bigger by 0.7.0 was recorded relative to this folder.
+    pub fn recorded_file(&self, recorded: &str) -> PathBuf {
+        // Joining a whole path gives that path.
+        self.root.join(recorded)
+    }
+
     /// The folder of the month `created_ms` falls in, on this computer's clock.
-    fn month_dir(&self, created_ms: i64) -> PathBuf {
+    pub fn month_dir(&self, created_ms: i64) -> PathBuf {
         self.root.join(month_in(&TimeZone::system(), created_ms))
     }
 
@@ -617,7 +691,7 @@ impl Gallery {
     /// Checks raw video or audio reference bytes against [`MAX_MEDIA_REF_BYTES`] and magic-byte
     /// sniffing ([`sniff_media_ref`]) and stores them content-addressed under `refs/<sha256>.<ext>`.
     /// When `expected_prefix` is `Some("video/")` or `Some("audio/")`, bytes of another media class
-    /// are refused.
+    /// are refused; an MP4 file with sound only then counts as audio (`is_sound_only_mp4`).
     pub fn add_media_ref_bytes(
         &self,
         bytes: &[u8],
@@ -630,7 +704,11 @@ impl Gallery {
         if size_bytes > MAX_MEDIA_REF_BYTES {
             return Err(GalleryError::TooLarge(MAX_MEDIA_REF_BYTES));
         }
-        let mime = sniff_media_ref(bytes).ok_or(GalleryError::NotMedia)?;
+        let mut mime = sniff_media_ref(bytes).ok_or(GalleryError::NotMedia)?;
+        // An `.m4a` whose major brand does not say it is sound only.
+        if mime == MP4 && expected_prefix == Some("audio/") && is_sound_only_mp4(bytes) {
+            mime = M4A;
+        }
         if let Some(prefix) = expected_prefix
             && !mime.starts_with(prefix)
         {
@@ -697,30 +775,30 @@ impl Gallery {
     /// Files already gone are fine; other failures go to the log.
     pub fn remove_files(&self, deleted: &store::Deleted) {
         for out in &deleted.outputs {
-            remove_quietly(Path::new(&out.path));
+            remove_quietly(&self.recorded_file(&out.path));
             if let Some(thumb) = &out.thumb_path {
-                remove_quietly(Path::new(thumb));
+                remove_quietly(&self.recorded_file(thumb));
             }
             remove_quietly(&self.thumb_path(&out.id));
         }
         for run in &deleted.runs {
             remove_quietly(&self.sidecar_path(run.created_at, &run.id));
             for out in &run.outputs {
-                if let Some(dir) = Path::new(&out.path).parent() {
+                if let Some(dir) = self.recorded_file(&out.path).parent() {
                     remove_quietly(&dir.join(format!("{}.json", run.id)));
                 }
             }
         }
     }
 
-    /// Removes each added picture in `refs/` (`<sha256>.<ext>` of a picture type) that is
-    /// not `in_use` by a run still kept. Any other file is left as it is.
+    /// Removes each added picture, video or sound clip in `refs/` (`<sha256>.<ext>` of a kept
+    /// type) that is not `in_use` by a run still kept. Any other file is left as it is.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn remove_unused_refs(&self, in_use: &BTreeSet<String>) {
         self.remove_unused_refs_with_mode(in_use, &crate::set_aside::SweepMode::Delete);
     }
 
-    /// Like [`Self::remove_unused_refs`], but moves unused pictures to `<gallery>/<name>/refs/`
+    /// Like [`Self::remove_unused_refs`], but moves unused files to `<gallery>/<name>/refs/`
     /// when `mode` is [`crate::set_aside::SweepMode::SetAside`] (0.6.5 A1.5c).
     pub fn remove_unused_refs_with_mode(
         &self,
@@ -739,8 +817,8 @@ impl Gallery {
             let Some((sha256, ext)) = name.to_str().and_then(|name| name.split_once('.')) else {
                 continue;
             };
-            let a_picture = PICTURE_TYPES.iter().any(|(_, known)| *known == ext);
-            if a_picture && is_sha256(sha256) && !in_use.contains(sha256) {
+            let added = MEDIA_REF_TYPES.iter().any(|(_, known)| *known == ext);
+            if added && is_sha256(sha256) && !in_use.contains(sha256) {
                 let path = dir.join(&name);
                 match mode {
                     crate::set_aside::SweepMode::Delete => remove_quietly(&path),
@@ -1395,6 +1473,100 @@ mod tests {
         );
     }
 
+    /// Video and sound clips no run uses go as pictures do.
+    #[test]
+    fn a_clip_no_run_uses_any_more_is_removed() {
+        let scratch = Scratch::new();
+        let g = Gallery::new(scratch.path().into());
+        let refs = scratch.path().join("refs");
+        std::fs::create_dir_all(&refs).unwrap();
+        let (gone, kept) = ("a".repeat(64), "b".repeat(64));
+        for ext in ["mp4", "webm", "wav", "mp3", "ogg", "flac", "m4a"] {
+            for sha in [&gone, &kept] {
+                std::fs::write(refs.join(format!("{sha}.{ext}")), b"clip").unwrap();
+            }
+        }
+        g.remove_unused_refs(&BTreeSet::from([kept.clone()]));
+        let left = files_in(&refs);
+        assert_eq!(left.len(), 7, "{left:?}");
+        assert!(left.iter().all(|name| name.starts_with(&kept)), "{left:?}");
+        g.remove_unused_refs(&BTreeSet::new());
+        assert!(!g.holds_refs());
+    }
+
+    /// One ISO media box.
+    fn iso_box(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+        let mut out = u32::try_from(content.len() + 8)
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(content);
+        out
+    }
+
+    /// An ISO media file of brand `brand` with one track per handler type.
+    fn iso_tracks(brand: &[u8; 4], handlers: &[&[u8; 4]]) -> Vec<u8> {
+        let tracks: Vec<u8> = handlers
+            .iter()
+            .flat_map(|handler| {
+                let hdlr = iso_box(b"hdlr", &[&[0; 8][..], &handler[..], &[0; 13]].concat());
+                iso_box(b"trak", &iso_box(b"mdia", &hdlr))
+            })
+            .collect();
+        let mut file = iso_box(b"ftyp", &[&brand[..], &[0; 4], b"isom"].concat());
+        // A box with a 64-bit size before the tracks, as large recordings have.
+        file.extend_from_slice(&1u32.to_be_bytes());
+        file.extend_from_slice(b"mdat");
+        file.extend_from_slice(&20u64.to_be_bytes());
+        file.extend_from_slice(b"data");
+        file.extend(iso_box(b"moov", &tracks));
+        file
+    }
+
+    #[test]
+    fn a_recording_in_a_general_mp4_file_is_sound() {
+        let scratch = Scratch::new();
+        let g = Gallery::new(scratch.path().into());
+        for brand in [b"mp42", b"isom", b"dash"] {
+            let sound = iso_tracks(brand, &[b"soun"]);
+            let kept = g.add_media_ref_bytes(&sound, Some("audio/")).unwrap();
+            assert_eq!(kept.mime, "audio/mp4");
+            let (path, mime) = g.ref_file(&kept.sha256).unwrap();
+            assert_eq!(
+                (path.extension().unwrap().to_str(), mime.as_str()),
+                (Some("m4a"), "audio/mp4")
+            );
+            // A film with sound is still a video.
+            let film = iso_tracks(brand, &[b"vide", b"soun"]);
+            assert!(matches!(
+                g.add_media_ref_bytes(&film, Some("audio/")),
+                Err(GalleryError::Mismatch { .. })
+            ));
+            assert_eq!(
+                g.add_media_ref_bytes(&film, Some("video/")).unwrap().mime,
+                "video/mp4"
+            );
+        }
+        // No track to ask: the compatible brands say it.
+        let brands = iso_box(b"ftyp", b"mp42\0\0\0\0isomM4A mp42");
+        assert_eq!(
+            g.add_media_ref_bytes(&brands, Some("audio/")).unwrap().mime,
+            "audio/mp4"
+        );
+        // Cut-off and nonsense boxes are not read past the end.
+        for bytes in [
+            mp4(),
+            [&mp4()[..], &[0, 0, 0, 1, b'm', b'o', b'o', b'v', 0xFF]].concat(),
+            [&mp4()[..], &[0, 0, 0, 3, b'm', b'o', b'o', b'v', 0xFF]].concat(),
+        ] {
+            assert!(matches!(
+                g.add_media_ref_bytes(&bytes, Some("audio/")),
+                Err(GalleryError::Mismatch { .. })
+            ));
+        }
+    }
+
     #[test]
     fn unused_refs_are_moved_aside_after_a_replacement() {
         let scratch = Scratch::new();
@@ -1457,5 +1629,25 @@ mod tests {
         assert!(!g.sidecar_path(made, "r1").exists());
         assert!(p2b.exists() && g.sidecar_path(made, "r2").exists());
         assert!(kept_path.exists());
+    }
+
+    /// 0.7.0 recorded a picture made bigger relative to the gallery folder: it is read and
+    /// deleted there, not in the folder the app runs in.
+    #[test]
+    fn a_file_recorded_relative_to_the_gallery_is_the_gallerys() {
+        let scratch = Scratch::new();
+        let g = Gallery::new(scratch.path().into());
+        let path = g.output_path(ms(2026, 11, 17), "r1", 0, "png");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, png(2, 2)).unwrap();
+        let relative = path.strip_prefix(g.root()).unwrap();
+        let old = output("r1", 0, relative, None);
+        assert_eq!(g.recorded_file(&old.path), path);
+        assert_eq!(g.recorded_file(&path.display().to_string()), path);
+        g.remove_files(&store::Deleted {
+            outputs: vec![old],
+            runs: Vec::new(),
+        });
+        assert!(!path.exists());
     }
 }

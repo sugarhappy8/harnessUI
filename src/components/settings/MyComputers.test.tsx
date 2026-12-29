@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ConnectStatus } from "../../lib/types";
@@ -123,6 +123,33 @@ describe("MyComputers (0.6.5 CN2.3)", () => {
     expect(setRelayMock).toHaveBeenCalledWith({ kind: "n0", region: "euc1" });
   });
 
+  it("shows_the_saved_relay_when_the_page_opens", () => {
+    useConnect.setState({
+      status: makeStatus({
+        relayNoticeSeen: true,
+        relay: { kind: "own", region: null, url: "https://relay.example.com", state: "ready", failure: null },
+      }),
+    });
+    const { unmount } = render(<MyComputers />);
+    expect((screen.getByRole("radio", { name: CONNECT.relayKindOwn }) as HTMLInputElement).getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByLabelText(CONNECT.relayUrlLabel) as HTMLInputElement).value).toBe("https://relay.example.com");
+    unmount();
+
+    useConnect.setState({
+      status: makeStatus({
+        relayNoticeSeen: true,
+        relay: { kind: "n0", region: "euc1", url: null, state: "ready", failure: null },
+      }),
+    });
+    render(<MyComputers />);
+    expect(screen.getByRole("combobox", { name: CONNECT.relayRegionLabel }).textContent).toContain(CONNECT.relayRegionEuc1);
+  });
+
+  it("names_only_controls_that_are_on_the_page", () => {
+    expect(CONNECT.pairGuideStep2).toContain(CONNECT.pairButton);
+    expect(CONNECT.splitFallback("Desk", "notAllowed")).toContain(CONNECT.canUseMine);
+  });
+
   it("this_computers_id_copies_in_full", async () => {
     render(<MyComputers />);
     const copyBtn = screen.getByRole("button", { name: CONNECT.copy });
@@ -182,5 +209,16 @@ describe("MyComputers (0.6.5 CN2.3)", () => {
     refreshMock.mockClear();
     fireEvent.click(checkBtn);
     await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+  });
+
+  it("says ready only while something listens", () => {
+    useConnect.setState({ status: makeStatus({ sharing: true, state: "off" }), refresh: vi.fn().mockResolvedValue(null) });
+    const { container } = render(<MyComputers />);
+    const pill = () => container.querySelector("[data-connect-status-pill]")?.textContent;
+    expect(pill()).toBe(CONNECT.stateNotRunning);
+    act(() => useConnect.setState({ status: makeStatus({ sharing: true, state: "ready" }) }));
+    expect(pill()).toBe(CONNECT.stateReady);
+    act(() => useConnect.setState({ status: makeStatus({}) }));
+    expect(pill()).toBe(CONNECT.stateOff);
   });
 });

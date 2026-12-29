@@ -348,7 +348,7 @@ describe("StudioView", () => {
   it("the top bar shows the title, Pictures and Video, the gallery's controls and the menu", async () => {
     await show();
     const bar = screen.getByRole("banner");
-    expect(within(bar).getByRole("heading", { name: "Studio" }).className).toContain("text-title");
+    expect(within(bar).getByRole("heading", { name: "Studio" }).className).toContain("text-view-title");
     within(bar).getByRole("tab", { name: "Pictures" });
     within(bar).getByRole("tab", { name: "Video" });
     within(bar).getByRole("searchbox", { name: "Search" });
@@ -388,7 +388,8 @@ describe("StudioView", () => {
     await click(getModels);
     expect(useStudio.getState().localView).toBe(true);
     expect(getModels.getAttribute("aria-pressed")).toBe("true");
-    expect(getModels.className).toContain("aria-pressed:bg-accent/10");
+    // Its pressed look is the raised button's own (`.raised[aria-pressed="true"]` in light.css).
+    expect(getModels.className.split(" ")).toContain("raised");
     // The view's own filter stands in for the tabs, and the gallery's controls go.
     expect(within(screen.getByRole("banner")).queryByRole("tab", { name: "Pictures" })).toBeNull();
     expect(within(screen.getByRole("banner")).queryByRole("button", { name: "Grid" })).toBeNull();
@@ -859,6 +860,66 @@ describe("StudioView", () => {
     await click(screen.getByRole("tab", { name: "Video" }));
     expect(cards()).toEqual(["clip"]);
     expect(document.querySelector("[data-queue-strip]")).toBeNull();
+  });
+
+  it("the search and Starred leave out this session's finished runs that they do not let through", async () => {
+    const cards = () => [...document.querySelectorAll("[data-run-card]")].map((c) => c.getAttribute("data-run-card"));
+    const ended = (id: string, prompt: string): Run => ({ ...RUN, id, prompt, outputs: RUN.outputs.map((o) => ({ ...o, id: `${id}-${o.idx}`, runId: id, starred: false })) });
+    const fox = ended("fox", "A fox in snow");
+    const boat = ended("boat", "A boat at sea");
+    const making: Run = { ...ended("making", "A bird"), status: "running", outputs: [], finishedAt: null };
+    await show({ runs: [] });
+    act(() => useStudio.setState({ live: { fox, boat, making } }));
+    expect([...cards()].sort()).toEqual(["boat", "fox", "making"]);
+    await act(async () => useStudio.getState().setFilter({ text: "fox" }));
+    await flush();
+    // One still being made always shows.
+    expect([...cards()].sort()).toEqual(["fox", "making"]);
+    await act(async () => useStudio.getState().setFilter({ text: "", starred: true }));
+    await flush();
+    expect(cards()).toEqual(["making"]);
+    // One started with the filter on keeps its card once it is done.
+    act(() => useStudio.setState((s) => ({ startedRun: "making", live: { ...s.live, making: { ...making, status: "done" } } })));
+    await flush();
+    expect(cards()).toEqual(["making"]);
+  });
+
+  it("with Starred on, every run being made or started since keeps its card, with how it ended", async () => {
+    const cards = () => [...document.querySelectorAll("[data-run-card]")].map((c) => c.getAttribute("data-run-card"));
+    const made = (id: string, at: number): Run => ({ ...RUN, id, seq: 1, status: "running", outputs: [], finishedAt: null, createdAt: RUN.createdAt + at });
+    const end = (run: Run, status: Run["status"]) => useStudio.getState().applyProgress({ ...run, seq: 2, status, finishedAt: Date.now() });
+    await show({ runs: [] });
+    act(() => useStudio.setState({ live: { before: made("before", 1) } }));
+    await act(async () => useStudio.getState().setFilter({ starred: true }));
+    await flush();
+    act(() => {
+      useStudio.getState().applyProgress(made("bigger", 2));
+      useStudio.getState().applyProgress(made("last", 3));
+      useStudio.setState({ startedRun: "last" });
+    });
+    act(() => {
+      end(made("before", 1), "done");
+      end(made("bigger", 2), "failed");
+      end(made("last", 3), "done");
+    });
+    await flush();
+    expect(cards()).toEqual(["before", "bigger", "last"]);
+    // Set again, the filter counts for them too.
+    await act(async () => useStudio.getState().setFilter({ starred: true }));
+    await flush();
+    expect(cards()).toEqual([]);
+  });
+
+  it("the grid's date does not stay on the cards when Add to Remix leaves the grid", async () => {
+    await show({ runs: [RUN] });
+    await act(async () => useStudio.getState().setGrid(true));
+    await act(async () => useStudio.getState().setFilter({ kind: "image", since: 1_700_000_000_000 }));
+    await act(async () => useStudio.getState().showRemix(true));
+    await act(async () => useStudio.getState().showRemix(false));
+    await flush();
+    expect(useStudio.getState().grid).toBe(false);
+    expect(useStudio.getState().filter.since ?? null).toBeNull();
+    expect(vi.mocked(api.studioRuns).mock.lastCall?.[0]).toEqual({ kind: "image", since: null });
   });
 
   it("the Video tab offers a local video model first, and OpenRouter as the backup", async () => {

@@ -20,7 +20,7 @@
       "returns": "ConnectStatus"
     },
     "connect_pair_open": { "args": {}, "returns": "PairWindowDto" },
-    "connect_pair_cancel": { "args": {}, "returns": "void" },
+    "connect_pair_cancel": { "args": { "windowOnly?": "boolean" }, "returns": "void" },
     "connect_pair_answer": { "args": { "accept": "boolean" }, "returns": "void" },
     "connect_pair_list_nearby": { "args": {}, "returns": "NearbyPairComputerDto[]" },
     "connect_pair_with_code": {

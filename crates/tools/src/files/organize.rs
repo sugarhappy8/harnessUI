@@ -130,6 +130,50 @@ fn plural(n: usize, one: &str) -> String {
     }
 }
 
+/// Copies the file `from` to `to`, which does not exist. A copy that fails (a full drive)
+/// leaves nothing behind: the part that was written would fill the drive and be in the way
+/// of the next try.
+fn copy_whole(from: &Path, to: &Path) -> std::io::Result<u64> {
+    std::fs::copy(from, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
+}
+
+/// The new path when moving `src` to `to` only changes the letter case of its name, on a file
+/// system that ignores case: `to` exists there, and the folder has no entry spelled like it.
+fn case_only_rename(src: &Path, to: &Path) -> Option<PathBuf> {
+    let folder = src.parent()?;
+    let (old, new) = (src.file_name()?.to_str()?, to.file_name()?.to_str()?);
+    if old == new || old.to_lowercase() != new.to_lowercase() {
+        return None;
+    }
+    // The same folder, however it is written.
+    let same_folder =
+        std::fs::canonicalize(to.parent()?).ok()? == std::fs::canonicalize(folder).ok()?;
+    if !same_folder || folder.join(new).symlink_metadata().is_err() {
+        return None;
+    }
+    let names = std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.file_name());
+    is_respelled(old, new, names).then(|| folder.join(new))
+}
+
+/// Whether, of the names in a folder where both `old` and `new` are found, only `old` is
+/// there: then `new` is found as another spelling of it. (Where case counts, two files of
+/// these names are both listed.)
+fn is_respelled(old: &str, new: &str, names: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    let mut has_old = false;
+    for name in names {
+        if name == new {
+            return false;
+        }
+        has_old |= name == old;
+    }
+    has_old
+}
+
 impl FilesServer {
     /// The app folder (or skill folder) that is `target` or lies inside it, if any: such a
     /// folder is never moved or deleted. The comparison ignores letter case, so it refuses
@@ -310,8 +354,19 @@ impl FilesServer {
             Err(why) => return Self::hard_limit(tool, &to, why),
         };
         let mut written_to = self.written(chat, &sb, &to);
+        // "Photos" for "photos" where the file system ignores letter case: `to` is found, but
+        // it is the item itself, and the wish is a new spelling of its name.
+        let respelled = case_only_rename(&src_path, Path::new(&written_to));
+        if let Some(target) = &respelled {
+            dst = CheckedPath {
+                canonical: target.display().to_string(),
+                root: src.root,
+                exists: true,
+                was_symlink: false,
+            };
+        }
         // Into an existing folder, under the item's own name.
-        if Path::new(&dst.canonical).is_dir() {
+        if respelled.is_none() && Path::new(&dst.canonical).is_dir() {
             let Some(name) = src_path.file_name() else {
                 return Described::Invalid(root_refusal(&said_from));
             };
@@ -340,7 +395,7 @@ impl FilesServer {
                 "{said_from} is already there, so nothing was moved."
             ));
         }
-        if dst_path.symlink_metadata().is_ok() {
+        if respelled.is_none() && dst_path.symlink_metadata().is_ok() {
             return Described::Invalid(format!(
                 "{said_to} already exists, and move_path never replaces anything. Pick another name, or move or delete what is there first."
             ));
@@ -468,7 +523,13 @@ impl FilesServer {
                     }
                 }
             }
-            "move_path" => self.run_move(&path, action, &ctx.chat),
+            // A move to another drive copies the file, which can take minutes.
+            "move_path" => {
+                let (server, action, chat) = (self.clone(), action.clone(), ctx.chat.clone());
+                tokio::task::spawn_blocking(move || server.run_move(&path, &action, &chat))
+                    .await
+                    .unwrap_or_else(|e| ToolOutput::error(e.to_string()))
+            }
             "delete_folder" => {
                 if let Some(why) = self.protected_inside(&path.display().to_string(), &ctx.chat) {
                     return ToolOutput::error(why);
@@ -549,7 +610,7 @@ impl FilesServer {
         if is_root(from) {
             return ToolOutput::error(root_refusal(&shown_from));
         }
-        if to.symlink_metadata().is_ok() {
+        if to.symlink_metadata().is_ok() && case_only_rename(from, &to).as_ref() != Some(&to) {
             return ToolOutput::error(format!(
                 "{shown_to} exists now, and move_path never replaces anything. Nothing was moved."
             ));
@@ -573,7 +634,7 @@ impl FilesServer {
             }
             Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices && from.is_file() => {
                 // Another drive: a file is copied, checked and then removed.
-                match std::fs::copy(from, &to) {
+                match copy_whole(from, &to) {
                     Ok(n) if Some(n) == std::fs::metadata(from).ok().map(|m| m.len()) => {
                         match std::fs::remove_file(from) {
                             Ok(()) => {
@@ -595,7 +656,7 @@ impl FilesServer {
                         ))
                     }
                     Err(e) => ToolOutput::error(format!(
-                        "could not copy {shown_from} to the other drive: {}",
+                        "could not copy {shown_from} to the other drive: {}. Nothing was moved.",
                         io_reason(&e)
                     )),
                 }
@@ -722,6 +783,68 @@ mod tests {
         for t in TOOLS {
             assert!(names.contains(&t.to_string()), "{t} is listed");
         }
+    }
+
+    /// On macOS and Windows "README.md" finds "readme.md": that is a rename, not a file in
+    /// the way. Where case counts, the two are different files.
+    #[tokio::test]
+    async fn a_rename_that_only_changes_letter_case() {
+        let names = |v: &[&str]| {
+            v.iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert!(is_respelled("a.md", "A.md", names(&["x", "a.md"])));
+        assert!(!is_respelled("a.md", "A.md", names(&["a.md", "A.md"])));
+        assert!(!is_respelled("a.md", "A.md", names(&["x"])));
+
+        let s = setup();
+        let fs = FilesServer::default();
+        std::fs::write(s.root.join("readme.md"), "r").unwrap();
+        std::fs::create_dir_all(s.root.join("photos/in")).unwrap();
+        let spelled = |s: &Setup, name: &str| {
+            std::fs::read_dir(&s.root)
+                .unwrap()
+                .any(|e| e.unwrap().file_name() == name)
+        };
+        for (from, to) in [("readme.md", "README.md"), ("photos", "Photos")] {
+            ok(run(&fs, &s.chat, "move_path", json!({"from": from, "to": to})).await);
+            assert!(spelled(&s, to) && !spelled(&s, from), "{from} to {to}");
+        }
+        assert!(s.root.join("Photos/in").is_dir());
+
+        // Two files where case counts: nothing is replaced.
+        std::fs::write(s.root.join("one"), "1").unwrap();
+        if s.root.join("ONE").symlink_metadata().is_err() {
+            std::fs::write(s.root.join("ONE"), "2").unwrap();
+            assert_eq!(
+                case_only_rename(&s.root.join("one"), &s.root.join("ONE")),
+                None
+            );
+            let why = run(
+                &fs,
+                &s.chat,
+                "move_path",
+                json!({"from": "one", "to": "ONE"}),
+            )
+            .await
+            .unwrap_err();
+            assert!(why.contains("never replaces"), "{why}");
+        }
+    }
+
+    /// A read that fails part of the way (as a full drive fails the write).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_copy_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("copy");
+        assert!(copy_whole(Path::new("/proc/self/mem"), &to).is_err());
+        assert!(!to.exists());
+        let from = dir.path().join("from");
+        std::fs::write(&from, "text").unwrap();
+        assert_eq!(copy_whole(&from, &to).unwrap(), 4);
     }
 
     /// Create, move, rename and delete: the organising a model does in Full access.

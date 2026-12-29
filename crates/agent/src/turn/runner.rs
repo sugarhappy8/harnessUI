@@ -29,7 +29,7 @@ use crate::history::{
 };
 use crate::parse::{
     Recovered, RecoveryContext, ToolInfo, cut_off_call, recover_tool_calls, repair_arguments,
-    strip_tool_markup, writes_tool_result,
+    strip_tool_markup, unfinished_call, writes_tool_result,
 };
 use crate::prompt::{
     Preamble, Projection, RUN_SUBAGENT, Reach, SystemParts, ToolGuide, append_result_note,
@@ -1483,22 +1483,45 @@ impl<'a> Turn<'a> {
                 .run_calls(content, reasoning, pending, output_tokens)
                 .await;
         }
+        let at_limit = finish == Some(FinishReason::Length);
         if self.tools_on {
-            if finish == Some(FinishReason::Length)
-                && let Some(cut) = cut_off_call(&content)
-            {
-                let record = CallRecord {
-                    id: new_call_id(),
-                    name: cut.name.unwrap_or_else(|| UNKNOWN_TOOL_NAME.to_owned()),
-                    arguments: Map::new(),
-                    recovered: true,
-                };
-                let pending = vec![Pending {
-                    record,
-                    verdict: Verdict::CutOff,
-                }];
+            // A call the output limit or a closed connection cut must not run with the part
+            // of its arguments that arrived.
+            let cut = if at_limit {
+                cut_off_call(&content).map(|cut| (cut, Verdict::CutOff))
+            } else if unfinished {
+                unfinished_call(&content).map(|cut| {
+                    let error = "The server closed the connection before this call was \
+                                 finished, so it was not run. Make the call again."
+                        .to_owned();
+                    (cut, Verdict::Invalid(error))
+                })
+            } else {
+                None
+            };
+            if let Some((cut, verdict)) = cut {
+                // The whole calls written before it run first, as native ones do.
+                let mut text = cut.text_before;
+                let earlier = self.recover(&cut.calls_before).calls;
+                if earlier.is_empty() && !cut.calls_before.is_empty() {
+                    // Not calls to run (they quote text in the chat): they stay text.
+                    text = format!("{text}\n{}", cut.calls_before).trim().to_owned();
+                }
+                let mut pending: Vec<Pending> = earlier
+                    .into_iter()
+                    .map(|recovered| self.check_recovered(recovered))
+                    .collect();
+                pending.push(Pending {
+                    record: CallRecord {
+                        id: new_call_id(),
+                        name: cut.name.unwrap_or_else(|| UNKNOWN_TOOL_NAME.to_owned()),
+                        arguments: Map::new(),
+                        recovered: true,
+                    },
+                    verdict,
+                });
                 return self
-                    .run_calls(cut.text_before, reasoning, pending, output_tokens)
+                    .run_calls(text, reasoning, pending, output_tokens)
                     .await;
             }
             let recovery = self.recover(&content);
@@ -1512,6 +1535,11 @@ impl<'a> Turn<'a> {
                     .run_calls(recovery.text, reasoning, pending, output_tokens)
                     .await;
             }
+        }
+        if at_limit {
+            self.emit(TurnEvent::AppNote {
+                text: super::REPLY_AT_LIMIT_NOTE.to_owned(),
+            });
         }
         let mut message = HistoryMessage::assistant(content);
         message.reasoning = reasoning;
@@ -1851,28 +1879,9 @@ impl<'a> Turn<'a> {
         let args = record.arguments.clone();
         let key = (name.clone(), Value::Object(args.clone()));
 
-        // A call identical to one the user denied earlier in the turn.
-        if let Some((_, _, note)) = self
-            .denied
-            .iter()
-            .find(|(n, a, _)| *n == key.0 && *a == key.1)
-        {
-            let mut text =
-                "You made this exact call earlier in this turn and the user denied it.".to_owned();
-            if let Some(note) = note {
-                text.push_str(&format!(" Their note: {note}"));
-            }
-            let mut processed =
-                Processed::synthetic(record, CallStatus::Refused, vec![text], Flow::Continue);
-            processed.decision = CallDecision::Refused {
-                reason: "denied earlier in this turn".to_owned(),
-            };
-            processed.flow = Flow::StopRest("Not run: the call before it was refused.".to_owned());
-            return processed;
-        }
-
         // Loop detection, at the user's repeat limit (0.0.7), held to its range whatever was
-        // stored.
+        // stored. A call the user denied counts too, so a model that keeps making it cannot go on
+        // to the step cap.
         let stop_at = repeat_limit(self.input.repeat_limit);
         if self.last_call.as_ref() == Some(&key) {
             self.repeats += 1;
@@ -1902,6 +1911,28 @@ impl<'a> Turn<'a> {
                     self.repeats
                 )
             });
+
+        // A call identical to one the user denied earlier in the turn.
+        if let Some((_, _, note)) = self
+            .denied
+            .iter()
+            .find(|(n, a, _)| *n == key.0 && *a == key.1)
+        {
+            let mut text =
+                "You made this exact call earlier in this turn and the user denied it.".to_owned();
+            if let Some(note) = note {
+                text.push_str(&format!(" Their note: {note}"));
+            }
+            let mut notes = vec![text];
+            notes.extend(loop_note);
+            let mut processed =
+                Processed::synthetic(record, CallStatus::Refused, notes, Flow::Continue);
+            processed.decision = CallDecision::Refused {
+                reason: "denied earlier in this turn".to_owned(),
+            };
+            processed.flow = Flow::StopRest("Not run: the call before it was refused.".to_owned());
+            return processed;
+        }
 
         // Describe.
         let described = tokio::select! {
@@ -2138,6 +2169,11 @@ impl<'a> Turn<'a> {
                 }
                 if !text.is_empty() {
                     self.emit(TurnEvent::ContentDelta { text: text.clone() });
+                    if reply.finish == Some(FinishReason::Length) {
+                        self.emit(TurnEvent::AppNote {
+                            text: super::REPLY_AT_LIMIT_NOTE.to_owned(),
+                        });
+                    }
                 }
                 let mut message = HistoryMessage::assistant(if text.is_empty() {
                     STOPPED_TEXT.to_owned()

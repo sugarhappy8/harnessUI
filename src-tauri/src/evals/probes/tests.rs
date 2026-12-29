@@ -264,3 +264,31 @@ async fn a_cancelled_check_stops_before_the_next_probe() {
     assert!(results.is_empty());
     assert!(endpoint.requests().is_empty());
 }
+
+/// The bug: with the endpoint offline or its key refused, every probe failed and the check saved
+/// "no setting" over the settings an earlier check had found.
+#[test]
+fn a_check_the_model_never_answered_checked_nothing() {
+    let probe = |status: &str| ProbeResult {
+        status: status.into(),
+        ..not_run(Probe::Editing, "The model could not answer: offline".into())
+    };
+    let variant = |statuses: &[&str]| VariantResult {
+        label: "Default".into(),
+        settings: Settings::default(),
+        passed: 0,
+        tool_failures: 0,
+        probes: statuses.iter().map(|s| probe(s)).collect(),
+    };
+    assert_eq!(
+        nothing_checked(&[variant(&["failed", "failed"]), variant(&["failed"])]),
+        Some("The model could not answer: offline")
+    );
+    // One probe the model answered, even wrong, is a check.
+    assert_eq!(
+        nothing_checked(&[variant(&["failed", "failed"]), variant(&["completed"])]),
+        None
+    );
+    assert_eq!(nothing_checked(&[variant(&["timeLimit", "failed"])]), None);
+    assert_eq!(nothing_checked(&[]), None);
+}

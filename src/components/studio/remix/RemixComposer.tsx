@@ -1,25 +1,14 @@
 import { useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import {
-  ArrowLeftRight,
-  AudioLines,
-  Camera,
-  Clapperboard,
-  Download,
-  Film,
-  ImagePlus,
-  Layers,
-  Sparkles,
-  Volume2,
-  Wand2,
-  X,
-} from "lucide-react";
+import { ArrowLeftRight, AudioLines, Camera, Clapperboard, Download, Film, ImagePlus, Layers, PackagePlus, Volume2, X } from "lucide-react";
 import { STUDIO_REMIX } from "../../../lib/words";
 import { composeRemixPrompt, matchingRemixModels, useRemix } from "../../../store/remix";
 import { useStudio } from "../../../store/studio";
 import { readImage } from "../../Composer";
 import { CheckboxField } from "../../ui/CheckboxField";
 import { SelectField } from "../../ui/SelectField";
+import { MovingLight } from "../../light/MovingLight";
+import { Reveal } from "../../light/Reveal";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
 import * as api from "../api";
@@ -32,7 +21,7 @@ const MODES: readonly { id: RemixFlowMode; icon: typeof Layers }[] = [
   { id: "frames", icon: Clapperboard },
   { id: "motion", icon: Film },
   { id: "sound", icon: AudioLines },
-  { id: "image", icon: Wand2 },
+  { id: "image", icon: PackagePlus },
 ];
 
 const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
@@ -91,6 +80,7 @@ export function RemixComposer(props: {
     [props.ingredients, activeIngredientIds],
   );
 
+  const effectiveSound = mode === "image" ? null : sound;
   const composedPreview = useMemo(
     () =>
       composeRemixPrompt({
@@ -99,9 +89,9 @@ export function RemixComposer(props: {
         includeBible,
         camera,
         framing,
-        sound,
+        sound: effectiveSound,
       }),
-    [prompt, props.visualBible, includeBible, camera, framing, sound],
+    [prompt, props.visualBible, includeBible, camera, framing, effectiveSound],
   );
 
   async function pickSlotFile(
@@ -129,12 +119,12 @@ export function RemixComposer(props: {
     if (!chosen || busy) return;
     setBusy(true);
     try {
-      await generateShot(chosen);
-      props.onNotice(
-        mode === "image"
-          ? "Creating asset — it will appear in your Ingredients Bin when ready."
-          : "Generating shot — it will drop onto your SceneBuilder timeline when ready.",
-      );
+      const run = await generateShot(chosen);
+      // `null`: cancelled at its confirmation.
+      if (run === null) return;
+      const words = STUDIO_REMIX.composer;
+      if (mode === "image") props.onNotice(autoAddOutput ? words.startedAsset : words.startedAssetLoose);
+      else props.onNotice(autoAddOutput ? words.startedShot : words.startedShotLoose);
     } catch (e) {
       props.onError(e);
     } finally {
@@ -142,19 +132,21 @@ export function RemixComposer(props: {
     }
   }
 
+  const modes = useRef<HTMLDivElement>(null);
   const modeMeta = STUDIO_REMIX.modes[mode];
-  const hasDirectorCues = camera !== null || framing !== null || sound !== null;
+  const hasDirectorCues = camera !== null || framing !== null || effectiveSound !== null;
   const needRecommended = !chosen || !chosen.supportsRole;
 
   return (
     <section
       aria-label="Remix shot composer"
       data-remix-composer
-      className="flex shrink-0 flex-col gap-2.5 rounded-2xl border border-border bg-surface p-3.5 shadow-soft"
+      className="flex shrink-0 flex-col gap-2.5 slab rounded-2xl p-4"
     >
       {/* Flow mode tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="group" aria-label="Flow mode" className="flex flex-wrap items-center gap-1">
+        <div ref={modes} role="group" aria-label="Flow mode" className="relative isolate flex flex-wrap items-center gap-1">
+          <MovingLight within={modes} watch={mode} className="lit-chip" />
           {MODES.map(({ id, icon: Icon }) => {
             const active = mode === id;
             const info = STUDIO_REMIX.modes[id];
@@ -165,10 +157,8 @@ export function RemixComposer(props: {
                   aria-pressed={active}
                   onClick={() => setMode(id)}
                   className={clsx(
-                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                    active
-                      ? "border-accent bg-accent/10 text-accent"
-                      : "border-border bg-bg text-fg-muted hover:border-border-strong hover:text-fg",
+                    "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium",
+                    active ? "text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
                     FOCUS_RING,
                   )}
                 >
@@ -185,18 +175,16 @@ export function RemixComposer(props: {
           aria-expanded={directorOpen}
           onClick={() => setDirectorOpen((v) => !v)}
           className={clsx(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-            hasDirectorCues
-              ? "border-accent/50 bg-accent/10 text-accent"
-              : "border-border bg-bg text-fg-muted hover:text-fg",
+            "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
+            hasDirectorCues ? "bg-accent/10 text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
             FOCUS_RING,
           )}
         >
           <Camera size={12} aria-hidden />
           Director controls
           {hasDirectorCues && (
-            <span className="rounded-full bg-accent px-1.5 text-xs text-white">
-              {[camera, framing, sound].filter(Boolean).length}
+            <span className="rounded-full bg-accent px-1.5 text-xs text-accent-fg">
+              {[camera, framing, effectiveSound].filter(Boolean).length}
             </span>
           )}
         </button>
@@ -256,7 +244,7 @@ export function RemixComposer(props: {
               onClear={() => setDrivingAudio(null)}
             />
             <SlotTile
-              label="Portrait / Scene"
+              label={STUDIO_REMIX.composer.portrait}
               kind="image"
               item={startFrame}
               onFile={(f) => void pickSlotFile(f, "image", (r) => setStartFrame({ ...r, role: "startFrame" }))}
@@ -269,7 +257,7 @@ export function RemixComposer(props: {
           activeIngredients.map((ing) => (
             <span
               key={ing.id}
-              className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 py-0.5 pr-1.5 pl-1 text-xs font-medium text-accent"
+              className="enter-fade inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 py-0.5 pr-1.5 pl-1 text-xs font-medium text-accent"
             >
               <RefThumb sha256={ing.refSha256} mime={ing.mime} alt={ing.name} className="size-5 rounded-full" />
               @{ing.name}
@@ -290,10 +278,10 @@ export function RemixComposer(props: {
       </div>
 
       {/* Camera, Framing & Sound Director Bar */}
-      {directorOpen && (
+      <Reveal open={directorOpen}>
         <div
           data-remix-director
-          className="flex flex-col gap-1.5 rounded-xl border border-border bg-bg-subtle/70 px-3 py-2"
+          className="flex flex-col gap-1.5 niche rounded-xl px-3 py-2.5"
         >
           <DirectorRow
             label={STUDIO_REMIX.director.camera}
@@ -318,7 +306,7 @@ export function RemixComposer(props: {
             )}
           </div>
         </div>
-      )}
+      </Reveal>
 
       {/* Shot Prompt Input */}
       <textarea
@@ -330,10 +318,11 @@ export function RemixComposer(props: {
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
+            if (!chosen || busy || !composedPreview.trim()) return;
             void handleGenerate();
           }
         }}
-        className={`w-full resize-none rounded-xl border border-border bg-bg px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-border-strong ${FOCUS_RING}`}
+        className={`niche w-full resize-none rounded-xl px-3 py-2 text-sm text-fg placeholder:text-fg-muted ${FOCUS_RING}`}
       />
 
       {/* Model picker + auto-add + Generate */}
@@ -397,7 +386,7 @@ export function RemixComposer(props: {
             onClick={() => void handleGenerate()}
             className={`btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-medium disabled:opacity-50 ${FOCUS_RING}`}
           >
-            <Sparkles size={15} aria-hidden />
+            <Clapperboard size={15} aria-hidden />
             {busy
               ? STUDIO_REMIX.composer.generating
               : mode === "image"
@@ -417,8 +406,8 @@ function DirectorRow(props: {
   onSelect(id: string): void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      <span className="mr-1 text-xs font-medium text-fg-muted">{props.label}</span>
+    <div className="flex flex-wrap items-center gap-0.5">
+      <span className="mr-1.5 text-xs font-medium text-fg">{props.label}</span>
       {props.items.map((item) => {
         const active = props.selected === item.id;
         return (
@@ -428,10 +417,8 @@ function DirectorRow(props: {
             aria-pressed={active}
             onClick={() => props.onSelect(item.id)}
             className={clsx(
-              "rounded-full border px-2 py-0.5 text-xs font-medium transition-colors",
-              active
-                ? "border-accent bg-accent/15 text-accent"
-                : "border-border bg-surface text-fg-muted hover:border-border-strong hover:text-fg",
+              "rounded-md px-2 py-0.5 text-xs transition-colors",
+              active ? "bg-surface font-medium text-accent shadow-soft" : "text-fg-muted hover:bg-surface/60 hover:text-fg",
               FOCUS_RING,
             )}
           >

@@ -256,6 +256,25 @@ impl Gatekeeper {
         }
     }
 
+    fn is_allowed(&self, id: &DeviceId) -> bool {
+        self.inner
+            .allowed_peers
+            .read()
+            .map(|s| s.contains(id))
+            .unwrap_or(false)
+    }
+
+    /// Tracks a new link from an allowed peer; `false` when the peer is not allowed. The set is
+    /// read again once the link is tracked: a peer revoked in between either finds the link in
+    /// `active_links` and closes it, or is seen here.
+    fn admit_link(&self, id: DeviceId, handle: impl FnOnce() -> WeakConnectionHandle) -> bool {
+        if !self.is_allowed(&id) {
+            return false;
+        }
+        self.track_link(id, handle());
+        self.is_allowed(&id)
+    }
+
     fn track_link(&self, id: DeviceId, weak: WeakConnectionHandle) {
         if let Ok(mut links) = self.inner.active_links.lock() {
             let entry = links.entry(id).or_default();
@@ -305,14 +324,7 @@ impl EndpointHooks for Gatekeeper {
         }
 
         if alpn == ALPN_LINK || alpn == ALPN_MEDIA || alpn == ALPN_RPC {
-            let allowed = self
-                .inner
-                .allowed_peers
-                .read()
-                .map(|s| s.contains(&peer))
-                .unwrap_or(false);
-            if allowed {
-                self.track_link(peer, conn.weak_handle());
+            if self.admit_link(peer, || conn.weak_handle()) {
                 return AfterHandshakeOutcome::Accept;
             }
             let known = self
@@ -748,6 +760,60 @@ mod tests {
         let _ = host_task.await;
         guest.close().await;
         host.close().await;
+    }
+
+    /// A peer revoked between the allowed check and the link being tracked: `revoke_peer` finds
+    /// no link to close, so the handshake itself must refuse.
+    #[tokio::test]
+    async fn a_device_switched_off_during_its_handshake_is_refused() {
+        let host_key = DeviceKey::generate();
+        let guest_key = DeviceKey::generate();
+        let guest_id = guest_key.device_id();
+        let host_gk = Gatekeeper::new();
+        host_gk.allow_peer(guest_id);
+        let mut eps = Vec::new();
+        for (key, gk) in [(&host_key, host_gk), (&guest_key, Gatekeeper::new())] {
+            eps.push(
+                build_endpoint(
+                    key,
+                    BindMode::Loopback(0),
+                    MemoryLookup::new(),
+                    BlindedLookup::new(),
+                    gk,
+                    LinkTimes::default(),
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        let host_task = tokio::spawn({
+            let host = eps[0].clone();
+            async move {
+                let conn = host.accept().await.unwrap().await.unwrap();
+                conn.closed().await
+            }
+        });
+        let target = EndpointAddr {
+            id: host_key.device_id().to_endpoint_id(),
+            addrs: [TransportAddr::Ip(eps[0].bound_sockets()[0])]
+                .into_iter()
+                .collect(),
+        };
+        let conn = eps[1].connect(target, ALPN_LINK).await.unwrap();
+
+        let gk = Gatekeeper::new();
+        gk.allow_peer(guest_id);
+        assert!(gk.admit_link(guest_id, || conn.weak_handle()));
+        assert!(!gk.admit_link(guest_id, || {
+            gk.revoke_peer(&guest_id, false);
+            conn.weak_handle()
+        }));
+
+        conn.close(VarInt::from_u32(0), b"done");
+        let _ = host_task.await;
+        for ep in eps {
+            ep.close().await;
+        }
     }
 
     #[tokio::test]

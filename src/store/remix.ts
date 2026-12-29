@@ -4,6 +4,7 @@ import { create } from "zustand";
 import * as api from "../components/studio/api";
 import { defaultsFor } from "../components/studio/canonical";
 import type {
+  Estimate,
   LocalModels,
   MediaKind,
   MediaModel,
@@ -24,8 +25,10 @@ import type {
   StudioEndpoint,
   UpdateRemixClipInput,
 } from "../components/studio/types";
-import { STUDIO_REMIX } from "../lib/words";
-import { useStudio } from "./studio";
+import type { ErrorInfo } from "../lib/types";
+import { STUDIO_REFS, STUDIO_REMIX } from "../lib/words";
+import { toErrorInfo } from "./app";
+import { cloudModelsFor, pictureRoles, useStudio } from "./studio";
 
 /** One model candidate ranked for a Remix Flow mode. */
 export interface RemixModelChoice {
@@ -47,6 +50,23 @@ export interface TrackedRemixRun {
   label: string;
   role?: RemixIngredientRole;
   added: boolean;
+  failed?: boolean;
+  /** The run ended without a result, and that was said (`error`). */
+  reported?: boolean;
+  /** Why the shot was not made, or not added, until it is dismissed. */
+  error?: ErrorInfo | null;
+}
+
+/** A cloud shot waiting for the user's confirmation, with the estimate asked for it. */
+export interface RemixConfirm {
+  request: StartRequest;
+  estimate: Estimate;
+}
+
+/** The first `max` characters of `text`. Never half of one: a cut UTF-16 pair cannot be sent to
+ *  the backend. */
+export function clipText(text: string, max: number): string {
+  return Array.from(text).slice(0, max).join("");
 }
 
 export interface RemixState {
@@ -63,6 +83,8 @@ export interface RemixState {
   framing: string | null;
   sound: string | null;
   activeIngredientIds: string[];
+  /** Assets finished while a picture was being written: they join the next video shot. */
+  joinVideoShotIds: string[];
   startFrame: RefItem | null;
   endFrame: RefItem | null;
   motionVideo: RefItem | null;
@@ -72,9 +94,13 @@ export interface RemixState {
   activeClipIndex: number;
   highlightEndFrame: boolean;
   trackedRuns: Record<string, TrackedRemixRun>;
+  /** The shot whose confirmation is open; `null` while none is. */
+  confirming: RemixConfirm | null;
 
   // Actions
   load(): Promise<void>;
+  /** The active project; the first one is made when there is none, with the shot being written
+   *  left as it is. */
   ensureActiveProject(): Promise<RemixProjectFull>;
   selectProject(id: string): void;
   createProject(name: string, visualBible?: string, aspectRatio?: RemixAspectRatio): Promise<RemixProjectFull>;
@@ -84,6 +110,7 @@ export interface RemixState {
   ): Promise<void>;
   deleteProject(id: string): Promise<void>;
 
+  /** Adds to the bin, and to the shot being written unless `intoShot` is false. */
   addIngredient(input: {
     projectId?: string;
     kind: RemixIngredientKind;
@@ -92,7 +119,7 @@ export interface RemixState {
     refSha256: string;
     mime: string;
     outputId?: string | null;
-  }): Promise<RemixIngredient>;
+  }, intoShot?: boolean): Promise<RemixIngredient>;
   updateIngredient(id: string, patch: { name?: string; role?: RemixIngredientRole }): Promise<void>;
   deleteIngredient(id: string): Promise<void>;
   toggleIngredientActive(id: string): void;
@@ -128,8 +155,14 @@ export interface RemixState {
 
   /** Adds a Studio picture (as ingredient) or video (as timeline clip) into the active Remix project. */
   addStudioOutputToRemix(run: Run, output: Output): Promise<void>;
-  /** Starts a Studio run from the active Remix composer state. */
-  generateShot(choice: RemixModelChoice): Promise<Run>;
+  /** Starts a Studio run from the active Remix composer state. A cloud run that needs confirming
+   *  first opens the confirmation (`confirming`). `null` when it was cancelled there. Rejects,
+   *  with nothing sent, when the model cannot use something in the shot. */
+  generateShot(choice: RemixModelChoice): Promise<Run | null>;
+  /** The open confirmation's answer: send the shot, or (`null`) do not. */
+  answerConfirm(answer: { dontAskVideos: boolean } | null): void;
+  /** Puts away why shot `runId` was not made or not added. */
+  dismissRunError(runId: string): void;
   /** Watches Studio live runs and automatically appends completed Remix runs to timeline/ingredients. */
   syncCompletedRuns(live: Record<string, Run>): Promise<void>;
 }
@@ -226,8 +259,7 @@ export function matchingRemixModels(
     });
   }
   for (const ep of endpoints) {
-    for (const model of ep.models) {
-      if (model.kind !== wantKind || model.usable !== null) continue;
+    for (const model of cloudModelsFor(ep, wantKind)) {
       raw.push({
         target: { endpoint: ep.providerId },
         model,
@@ -322,13 +354,55 @@ function activeProjectOf(state: Pick<RemixState, "projects" | "activeProjectId">
   return state.projects.find((p) => p.project.id === state.activeProjectId) ?? state.projects[0] ?? null;
 }
 
+/** Where the clip selected in `s` is once its projects are `next`; when it is gone, the clip now in
+ *  its place (else the last one). */
+function sameClipIndex(
+  s: Pick<RemixState, "projects" | "activeProjectId" | "activeClipIndex">,
+  next: RemixProjectFull[],
+): number {
+  const before = activeProjectOf(s)?.clips ?? [];
+  const after = activeProjectOf({ projects: next, activeProjectId: s.activeProjectId })?.clips ?? [];
+  const selected = before[Math.min(s.activeClipIndex, before.length - 1)];
+  const at = selected ? after.findIndex((c) => c.id === selected.id) : -1;
+  return at >= 0 ? at : Math.min(s.activeClipIndex, Math.max(0, after.length - 1));
+}
+
 export function useActiveRemixProject(): RemixProjectFull | null {
   return useRemix((s) => activeProjectOf(s));
 }
 
+/** Why a shot was not sent, as an error the banner can show in its own words. */
+function shotProblem(message: string, nextStep = ""): Error {
+  return Object.assign(new Error(message), { code: "remix_shot", nextStep, details: "" });
+}
+
+/** The backend's refusal of a cloud run that needs the user's confirmation first. */
+const NEEDS_CONFIRMATION = "studio_needs_confirmation";
+
+/** How a run ends without a result the user did not ask for (Cancel is their own). */
+const UNFINISHED: ReadonlySet<Run["status"]> = new Set<Run["status"]>(["failed", "blocked", "interrupted"]);
+
 let loadInFlight: Promise<void> | null = null;
+let firstProjectInFlight: Promise<RemixProjectFull> | null = null;
+/** Answers the confirmation that is open. */
+let answerOpenConfirm: ((answer: { dontAskVideos: boolean } | null) => void) | null = null;
 
 const syncingRuns = new Set<string>();
+
+const EMPTY_REMIX_DRAFT = {
+  prompt: "",
+  camera: null,
+  framing: null,
+  sound: null,
+  activeIngredientIds: [] as string[],
+  joinVideoShotIds: [] as string[],
+  startFrame: null,
+  endFrame: null,
+  motionVideo: null,
+  drivingAudio: null,
+  activeClipIndex: 0,
+  highlightEndFrame: false,
+};
 
 export const useRemix = create<RemixState>((set, get) => ({
   projects: [],
@@ -337,21 +411,12 @@ export const useRemix = create<RemixState>((set, get) => ({
   loading: false,
 
   mode: "ingredients",
-  prompt: "",
   includeBible: true,
-  camera: null,
-  framing: null,
-  sound: null,
-  activeIngredientIds: [],
-  startFrame: null,
-  endFrame: null,
-  motionVideo: null,
-  drivingAudio: null,
   selectedModelKey: null,
   autoAddOutput: true,
-  activeClipIndex: 0,
-  highlightEndFrame: false,
   trackedRuns: {},
+  confirming: null,
+  ...EMPTY_REMIX_DRAFT,
 
   load: async () => {
     if (loadInFlight) return loadInFlight;
@@ -384,15 +449,23 @@ export const useRemix = create<RemixState>((set, get) => ({
     }
     const existing = activeProjectOf(get());
     if (existing) return existing;
-    return get().createProject(STUDIO_REMIX.defaultProjectName, "", "16:9");
+    firstProjectInFlight ??= (async () => {
+      try {
+        const created = await api.studioRemixCreateProject(STUDIO_REMIX.defaultProjectName, "", "16:9");
+        // Not `createProject`: what is written in the composer is for this project.
+        set((s) => ({ projects: [created, ...s.projects], activeProjectId: created.project.id, loaded: true }));
+        return created;
+      } finally {
+        firstProjectInFlight = null;
+      }
+    })();
+    return firstProjectInFlight;
   },
 
   selectProject: (id) =>
     set({
       activeProjectId: id,
-      activeIngredientIds: [],
-      activeClipIndex: 0,
-      highlightEndFrame: false,
+      ...EMPTY_REMIX_DRAFT,
     }),
 
   createProject: async (name, visualBible = "", aspectRatio = "16:9") => {
@@ -400,8 +473,7 @@ export const useRemix = create<RemixState>((set, get) => ({
     set((s) => ({
       projects: [created, ...s.projects],
       activeProjectId: created.project.id,
-      activeIngredientIds: [],
-      activeClipIndex: 0,
+      ...EMPTY_REMIX_DRAFT,
       loaded: true,
     }));
     return created;
@@ -418,23 +490,26 @@ export const useRemix = create<RemixState>((set, get) => ({
     await api.studioRemixDeleteProject(id);
     set((s) => {
       const remaining = s.projects.filter((p) => p.project.id !== id);
+      const deletedActive = s.activeProjectId === id;
       return {
         projects: remaining,
-        activeProjectId: s.activeProjectId === id ? (remaining[0]?.project.id ?? null) : s.activeProjectId,
-        activeIngredientIds: s.activeProjectId === id ? [] : s.activeIngredientIds,
-        activeClipIndex: 0,
+        activeProjectId: deletedActive ? (remaining[0]?.project.id ?? null) : s.activeProjectId,
+        ...(deletedActive ? EMPTY_REMIX_DRAFT : {}),
       };
     });
   },
 
-  addIngredient: async (input) => {
+  addIngredient: async (input, intoShot = true) => {
     const projectId = input.projectId ?? (await get().ensureActiveProject()).project.id;
     const added = await api.studioRemixAddIngredient({ ...input, projectId });
     set((s) => ({
       projects: s.projects.map((p) =>
         p.project.id === projectId ? { ...p, ingredients: [...p.ingredients, added] } : p,
       ),
-      activeIngredientIds: s.activeProjectId === projectId ? [...s.activeIngredientIds, added.id] : s.activeIngredientIds,
+      activeIngredientIds:
+        intoShot && s.activeProjectId === projectId ? [...s.activeIngredientIds, added.id] : s.activeIngredientIds,
+      joinVideoShotIds:
+        !intoShot && s.activeProjectId === projectId ? [...s.joinVideoShotIds, added.id] : s.joinVideoShotIds,
     }));
     return added;
   },
@@ -458,6 +533,7 @@ export const useRemix = create<RemixState>((set, get) => ({
         ingredients: p.ingredients.filter((i) => i.id !== id),
       })),
       activeIngredientIds: s.activeIngredientIds.filter((x) => x !== id),
+      joinVideoShotIds: s.joinVideoShotIds.filter((x) => x !== id),
     }));
   },
 
@@ -466,9 +542,11 @@ export const useRemix = create<RemixState>((set, get) => ({
       activeIngredientIds: s.activeIngredientIds.includes(id)
         ? s.activeIngredientIds.filter((x) => x !== id)
         : [...s.activeIngredientIds, id],
+      // The user has chosen for this one.
+      joinVideoShotIds: s.joinVideoShotIds.filter((x) => x !== id),
     })),
 
-  clearActiveIngredients: () => set({ activeIngredientIds: [] }),
+  clearActiveIngredients: () => set({ activeIngredientIds: [], joinVideoShotIds: [] }),
 
   addClip: async (input) => {
     const projectId = input.projectId ?? (await get().ensureActiveProject()).project.id;
@@ -494,9 +572,10 @@ export const useRemix = create<RemixState>((set, get) => ({
 
   reorderClips: async (projectId, clipIds) => {
     const reordered = await api.studioRemixReorderClips(projectId, clipIds);
-    set((s) => ({
-      projects: s.projects.map((p) => (p.project.id === projectId ? { ...p, clips: reordered } : p)),
-    }));
+    set((s) => {
+      const projects = s.projects.map((p) => (p.project.id === projectId ? { ...p, clips: reordered } : p));
+      return { projects, activeClipIndex: sameClipIndex(s, projects) };
+    });
   },
 
   removeClip: async (id) => {
@@ -506,18 +585,23 @@ export const useRemix = create<RemixState>((set, get) => ({
         ...p,
         clips: p.clips.filter((c) => c.id !== id).map((c, idx) => ({ ...c, position: idx })),
       }));
-      const active = activeProjectOf({ projects: nextProjects, activeProjectId: s.activeProjectId });
-      const maxIdx = Math.max(0, (active?.clips.length ?? 1) - 1);
-      return {
-        projects: nextProjects,
-        activeClipIndex: Math.min(s.activeClipIndex, maxIdx),
-      };
+      return { projects: nextProjects, activeClipIndex: sameClipIndex(s, nextProjects) };
     });
   },
 
   setActiveClipIndex: (index) => set({ activeClipIndex: Math.max(0, index) }),
 
-  setMode: (mode) => set({ mode, highlightEndFrame: false }),
+  setMode: (mode) =>
+    set((s) => ({
+      mode,
+      highlightEndFrame: false,
+      ...(mode === "image"
+        ? {}
+        : {
+            activeIngredientIds: [...new Set([...s.activeIngredientIds, ...s.joinVideoShotIds])],
+            joinVideoShotIds: [],
+          }),
+    })),
   setPrompt: (prompt) => set({ prompt }),
   appendPromptToken: (token) =>
     set((s) => {
@@ -541,7 +625,7 @@ export const useRemix = create<RemixState>((set, get) => ({
   addStudioOutputToRemix: async (run, output) => {
     const project = await get().ensureActiveProject();
     if (output.mime.startsWith("video/")) {
-      const label = run.prompt.trim().slice(0, 48) || `Shot ${project.clips.length + 1}`;
+      const label = clipText(run.prompt.trim(), 48) || `Shot ${project.clips.length + 1}`;
       await get().addClip({
         projectId: project.project.id,
         runId: run.id,
@@ -551,7 +635,7 @@ export const useRemix = create<RemixState>((set, get) => ({
       });
     } else {
       const ref = await api.studioRefFromOutput(output.id);
-      const name = run.prompt.trim().slice(0, 36) || `Asset ${project.ingredients.length + 1}`;
+      const name = clipText(run.prompt.trim(), 36) || `Asset ${project.ingredients.length + 1}`;
       await get().addIngredient({
         projectId: project.project.id,
         kind: "image",
@@ -574,7 +658,7 @@ export const useRemix = create<RemixState>((set, get) => ({
       includeBible: state.includeBible,
       camera: state.camera,
       framing: state.framing,
-      sound: state.sound,
+      sound: state.mode === "image" ? null : state.sound,
     });
     if (!finalPrompt.trim()) {
       throw new Error("Write a shot description first.");
@@ -582,41 +666,56 @@ export const useRemix = create<RemixState>((set, get) => ({
 
     const activeIngredients = project.ingredients.filter((i) => state.activeIngredientIds.includes(i.id));
     const refs: RefInput[] = [];
-    const pushIfSupported = (sha256: string, preferred: RefRole, fallback?: RefRole) => {
-      if (modelHasRole(choice.model, preferred)) {
-        refs.push({ sha256, role: preferred });
-      } else if (fallback && modelHasRole(choice.model, fallback)) {
-        refs.push({ sha256, role: fallback });
-      }
+    const roles = pictureRoles(choice.model).filter((r) => r.max > 0);
+    // What the model cannot take at all, and what is past how many it takes of a role.
+    const unusable: string[] = [];
+    const noRoom = new Map<RefRole, { max: number; names: string[] }>();
+    const push = (name: string, sha256: string, preferred: RefRole, fallback?: RefRole) => {
+      const to = roles.find((r) => r.role === preferred) ?? roles.find((r) => r.role === fallback);
+      if (!to) unusable.push(name);
+      else if (refs.filter((r) => r.role === to.role).length < to.max) refs.push({ sha256, role: to.role });
+      else noRoom.set(to.role, { max: to.max, names: [...(noRoom.get(to.role)?.names ?? []), name] });
     };
+    const pushIngredient = (ing: RemixIngredient, preferred: RefRole, fallback?: RefRole) =>
+      push(`@${ing.name}`, ing.refSha256, preferred, fallback);
+    const slots = STUDIO_REMIX.composer;
 
     if (state.mode === "ingredients") {
       for (const ing of activeIngredients) {
-        if (ing.kind === "image") pushIfSupported(ing.refSha256, "reference", "startFrame");
-        else if (ing.kind === "video") pushIfSupported(ing.refSha256, "refVideo", "controlVideo");
-        else if (ing.kind === "audio") pushIfSupported(ing.refSha256, "refAudio", "drivingAudio");
+        if (ing.kind === "image") pushIngredient(ing, "reference", "startFrame");
+        else if (ing.kind === "video") pushIngredient(ing, "refVideo", "controlVideo");
+        else if (ing.kind === "audio") pushIngredient(ing, "refAudio", "drivingAudio");
       }
     } else if (state.mode === "frames") {
-      if (state.startFrame) pushIfSupported(state.startFrame.sha256, "startFrame", "reference");
-      if (state.endFrame) pushIfSupported(state.endFrame.sha256, "endFrame");
+      if (state.startFrame) push(slots.startFrame, state.startFrame.sha256, "startFrame", "reference");
+      if (state.endFrame) push(slots.endFrame, state.endFrame.sha256, "endFrame");
     } else if (state.mode === "motion") {
-      if (state.motionVideo) pushIfSupported(state.motionVideo.sha256, "controlVideo", "refVideo");
+      const inSlot = state.motionVideo?.sha256 ?? null;
+      if (inSlot !== null) push(slots.motionVideo, inSlot, "controlVideo", "refVideo");
       for (const ing of activeIngredients) {
-        if (ing.kind === "image") pushIfSupported(ing.refSha256, "reference", "startFrame");
-        else if (ing.kind === "audio") pushIfSupported(ing.refSha256, "refAudio");
+        if (ing.kind === "image") pushIngredient(ing, "reference", "startFrame");
+        else if (ing.kind === "audio") pushIngredient(ing, "refAudio");
+        // A clip activated without the slot is the motion video too (the one in the slot, once).
+        else if (ing.refSha256 !== inSlot) pushIngredient(ing, "controlVideo", "refVideo");
       }
     } else if (state.mode === "sound") {
-      if (state.drivingAudio) pushIfSupported(state.drivingAudio.sha256, "drivingAudio", "refAudio");
-      if (state.startFrame) pushIfSupported(state.startFrame.sha256, "startFrame", "reference");
-      else {
-        const firstImg = activeIngredients.find((i) => i.kind === "image");
-        if (firstImg) pushIfSupported(firstImg.refSha256, "startFrame", "reference");
-      }
+      const firstAudio = activeIngredients.find((i) => i.kind === "audio");
+      if (state.drivingAudio) push(slots.drivingAudio, state.drivingAudio.sha256, "drivingAudio", "refAudio");
+      else if (firstAudio) pushIngredient(firstAudio, "drivingAudio", "refAudio");
+      const firstImg = activeIngredients.find((i) => i.kind === "image");
+      if (state.startFrame) push(slots.portrait, state.startFrame.sha256, "startFrame", "reference");
+      else if (firstImg) pushIngredient(firstImg, "startFrame", "reference");
     } else {
       for (const ing of activeIngredients) {
-        if (ing.kind === "image") pushIfSupported(ing.refSha256, "reference", "source");
+        if (ing.kind === "image") pushIngredient(ing, "reference", "source");
       }
     }
+    // Nothing in the shot is left out unsaid: the run may be a paid one.
+    const left = [
+      ...(unusable.length > 0 ? [slots.cannotUse(choice.label, unusable)] : []),
+      ...[...noRoom].map(([role, { max, names }]) => slots.noRoom(STUDIO_REFS.takes(max, role), names)),
+    ];
+    if (left.length > 0) throw shotProblem(left.join(" "), slots.takeOut);
 
     const req: StartRequest = {
       clientToken: crypto.randomUUID(),
@@ -630,10 +729,24 @@ export const useRemix = create<RemixState>((set, get) => ({
       routing: null,
     };
 
-    const run = await api.studioStart(req, false);
+    let run: Run;
+    try {
+      run = await api.studioStart(req, false);
+    } catch (e) {
+      if (toErrorInfo(e).code !== NEEDS_CONFIRMATION) throw e;
+      const estimate = await api.studioEstimate(req);
+      answerOpenConfirm?.(null);
+      const answer = await new Promise<{ dontAskVideos: boolean } | null>((resolve) => {
+        answerOpenConfirm = resolve;
+        set({ confirming: { request: req, estimate } });
+      });
+      if (answer === null) return null;
+      if (answer.dontAskVideos) await useStudio.getState().setPrefs({ confirmEveryVideo: false });
+      run = await api.studioStart(req, true, estimate.confirmToken);
+    }
     useStudio.getState().applyProgress(run);
     if (state.autoAddOutput) {
-      const label = state.prompt.trim().slice(0, 48) || `Shot ${project.clips.length + 1}`;
+      const label = clipText(state.prompt.trim(), 48) || `Shot ${project.clips.length + 1}`;
       set((s) => ({
         trackedRuns: {
           ...s.trackedRuns,
@@ -650,11 +763,39 @@ export const useRemix = create<RemixState>((set, get) => ({
     return run;
   },
 
+  answerConfirm: (answer) => {
+    const settle = answerOpenConfirm;
+    answerOpenConfirm = null;
+    set({ confirming: null });
+    settle?.(answer);
+  },
+
+  dismissRunError: (runId) =>
+    set((s) => {
+      const info = s.trackedRuns[runId];
+      return info ? { trackedRuns: { ...s.trackedRuns, [runId]: { ...info, error: null } } } : s;
+    }),
+
   syncCompletedRuns: async (live) => {
     const tracked = get().trackedRuns;
     for (const [runId, info] of Object.entries(tracked)) {
-      if (info.added || syncingRuns.has(runId)) continue;
+      if (info.added || info.failed || syncingRuns.has(runId)) continue;
       const run = live[runId];
+      if (run && UNFINISHED.has(run.status) && !info.reported) {
+        // Said once. It is still followed: *Get it anyway* may yet bring its result.
+        const why = run.error;
+        const error: ErrorInfo = {
+          code: why?.code ?? "remix_shot",
+          message: STUDIO_REMIX.shotNotMade(info.label, why?.message ?? null),
+          nextStep: why?.nextStep || STUDIO_REMIX.shotNotMadeNext,
+          details: why?.details ?? "",
+        };
+        set((s) => {
+          const current = s.trackedRuns[runId];
+          return current ? { trackedRuns: { ...s.trackedRuns, [runId]: { ...current, reported: true, error } } } : s;
+        });
+        continue;
+      }
       if (!run || run.status !== "done" || run.outputs.length === 0) continue;
       const first = run.outputs[0]!;
       syncingRuns.add(runId);
@@ -669,15 +810,20 @@ export const useRemix = create<RemixState>((set, get) => ({
           });
         } else {
           const ref = await api.studioRefFromOutput(first.id);
-          await get().addIngredient({
-            projectId: info.projectId,
-            kind: "image",
-            role: info.role ?? "character",
-            name: info.label.slice(0, 40) || "New asset",
-            refSha256: ref.sha256,
-            mime: ref.mime,
-            outputId: first.id,
-          });
+          // While the next asset is written, the last one is not in its shot unless the user puts
+          // it there: a model that takes no picture would refuse it. It joins the next video shot.
+          await get().addIngredient(
+            {
+              projectId: info.projectId,
+              kind: "image",
+              role: info.role ?? "character",
+              name: clipText(info.label, 40) || "New asset",
+              refSha256: ref.sha256,
+              mime: ref.mime,
+              outputId: first.id,
+            },
+            get().mode !== "image",
+          );
         }
         set((s) => {
           const current = s.trackedRuns[runId];
@@ -685,19 +831,26 @@ export const useRemix = create<RemixState>((set, get) => ({
           return {
             trackedRuns: {
               ...s.trackedRuns,
-              [runId]: { ...current, added: true },
+              [runId]: { ...current, added: true, error: null },
             },
           };
         });
       } catch (e) {
         console.warn("Studio Remix: could not auto-attach completed run", e);
+        const why = toErrorInfo(e);
+        const error: ErrorInfo = {
+          ...why,
+          message: STUDIO_REMIX.shotNotAdded(info.label),
+          nextStep: STUDIO_REMIX.shotNotAddedNext,
+          details: [why.message, why.details].filter(Boolean).join("\n"),
+        };
         set((s) => {
           const current = s.trackedRuns[runId];
           if (!current) return s;
           return {
             trackedRuns: {
               ...s.trackedRuns,
-              [runId]: { ...current, added: false },
+              [runId]: { ...current, added: false, failed: true, error },
             },
           };
         });

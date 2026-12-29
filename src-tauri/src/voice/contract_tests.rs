@@ -954,6 +954,7 @@ fn a_download_group_carries_what_voice_reads_of_it() {
         generator_kind: None,
         gen_model_id: None,
         lora_id: None,
+        upscaler_id: None,
         voice_model_id: Some("repo:0123456789abcdef".into()),
         voice_backbone: Some("voices-Q8_0.gguf".into()),
         voice_mmproj: Some("mmproj-voices-F16.gguf".into()),

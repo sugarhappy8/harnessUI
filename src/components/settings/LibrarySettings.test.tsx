@@ -150,4 +150,147 @@ describe("LibrarySettings (0.6.5 C1.7)", () => {
     });
     expect(screen.getByText(LIBRARY_WORDS.reading(42, 100))).toBeTruthy();
   });
+
+  it("follows the model's download to its end, then has the folders read", async () => {
+    vi.useFakeTimers();
+    try {
+      libraryStatusMock.mockResolvedValue(makeStatus({ model: { state: "downloading", pct: 0 }, state: "needsModel" }));
+      libraryRescanMock.mockResolvedValue(
+        makeStatus({ model: { state: "ready", name: "bge-m3", size: 350_000_000, dev: false }, state: "needsModel" }),
+      );
+      await act(async () => {
+        render(<LibrarySettings />);
+      });
+      expect(screen.getByText(LIBRARY_WORDS.gettingModel(0))).toBeTruthy();
+      libraryStatusMock.mockResolvedValue(makeStatus({ model: { state: "downloading", pct: 60 }, state: "needsModel" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(screen.getByText(LIBRARY_WORDS.gettingModel(60))).toBeTruthy();
+      expect(libraryRescanMock).not.toHaveBeenCalled();
+      libraryStatusMock.mockResolvedValue(
+        makeStatus({ model: { state: "ready", name: "bge-m3", size: 350_000_000, dev: false }, state: "needsModel" }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(screen.getByText("bge-m3")).toBeTruthy();
+      const asked = libraryStatusMock.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      // Asked for no more, and the reading started once.
+      expect(libraryStatusMock.mock.calls.length).toBe(asked);
+      expect(libraryRescanMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a download that does not move is asked for less and less often, and never has the folders looked through", async () => {
+    vi.useFakeTimers();
+    try {
+      libraryStatusMock.mockResolvedValue(makeStatus({ reranker: { state: "downloading", pct: 40 } }));
+      await act(async () => {
+        render(<LibrarySettings />);
+      });
+      libraryStatusMock.mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+      });
+      const asked = libraryStatusMock.mock.calls;
+      expect(asked.length).toBeGreaterThan(5);
+      expect(asked.length).toBeLessThan(25);
+      // The second word is "and look through the folders again if the last look is old".
+      expect(asked.every(([, rescan]) => rescan === false)).toBe(true);
+      // It moves again: it is followed closely again.
+      libraryStatusMock.mockImplementation(async () =>
+        makeStatus({ reranker: { state: "downloading", pct: libraryStatusMock.mock.calls.length % 100 } }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      libraryStatusMock.mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(libraryStatusMock.mock.calls.length).toBeGreaterThanOrEqual(7);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a read that failed leaves no shape of what never comes, also once its message is dismissed", async () => {
+    libraryStatusMock.mockRejectedValue({ kind: "other", message: "The library could not be read." });
+    const { container } = render(<LibrarySettings />);
+    expect(container.querySelector(".skeleton")).not.toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(container.querySelector(".skeleton")).toBeNull();
+  });
+
+  it("the end of a check asks for no other one", async () => {
+    libraryStatusMock.mockResolvedValue(makeStatus());
+    await act(async () => {
+      render(<LibrarySettings />);
+    });
+    libraryStatusMock.mockClear();
+    await act(async () => {
+      changedListener?.({ state: "idle", done: 3, total: 3 });
+    });
+    // The second word is "and look through the folders again if the last look is old".
+    expect(libraryStatusMock.mock.calls).toEqual([[undefined, false]]);
+  });
+
+  it("says that the model could not start, and how many files wait", async () => {
+    const model = { state: "ready", name: "bge-m3", size: 350_000_000, dev: false } as const;
+    const waiting = makeStatus({ model, state: "needsModel", done: 5, total: 8 });
+    libraryStatusMock.mockResolvedValue(waiting);
+    libraryRescanMock.mockResolvedValue(waiting);
+    await act(async () => {
+      render(<LibrarySettings />);
+    });
+    // The model has only just come, and reading has not begun.
+    expect(screen.queryByText(LIBRARY_WORDS.cannotStart(3))).toBeNull();
+    await act(async () => {
+      changedListener?.({ state: "needsModel", done: 5, total: 8, cannotStart: true });
+    });
+    expect(screen.getByText(LIBRARY_WORDS.cannotStart(3))).toBeTruthy();
+    await act(async () => {
+      changedListener?.({ state: "reading", done: 5, total: 8 });
+    });
+    expect(screen.queryByText(LIBRARY_WORDS.cannotStart(3))).toBeNull();
+  });
+
+  it("lists every failed file, page by page, after the skipped ones", async () => {
+    libraryStatusMock.mockResolvedValue(makeStatus());
+    const all = (state: "skipped" | "failed", n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        docId: (state === "failed" ? 10_000 : 0) + i,
+        folderName: "Work",
+        relPath: `${state}-${i}.pdf`,
+        kind: "pdf",
+        state,
+        reason: null,
+      }));
+    const files = { skipped: all("skipped", 250), failed: all("failed", 350) };
+    libraryFilesMock.mockImplementation(async (filter: "skipped" | "failed", offset: number, limit: number) =>
+      files[filter].slice(offset, offset + limit),
+    );
+    await act(async () => {
+      render(<LibrarySettings />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: LIBRARY_WORDS.showWhich }));
+    });
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      });
+    }
+    expect(screen.getByText("Work/skipped-249.pdf")).toBeTruthy();
+    expect(screen.getByText("Work/failed-349.pdf")).toBeTruthy();
+    expect(document.querySelectorAll("li p.break-all")).toHaveLength(600);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
 });

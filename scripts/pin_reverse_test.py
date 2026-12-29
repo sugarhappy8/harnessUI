@@ -18,6 +18,7 @@ import argparse
 import contextlib
 import copy
 import email.message
+import hashlib
 import io
 import json
 import re
@@ -313,6 +314,20 @@ class Minimums(unittest.TestCase):
         # The bumped Kuna's builds still carry 1.990's assets; only the versions matter here.
         problems = [p for p in pr.check(lock, fixtures={"rea-6.10.0-catalog.json": fixture_for("6.10.0")}) if "dir" not in p]
         self.assertEqual(problems, [])
+
+    def test_pinning_the_same_rea_again_keeps_the_previous_one_accepted(self):
+        def entry(v):
+            return {"version": v, "schema_fixture": f"rea-{v}-catalog.json"}
+
+        self.assertEqual(pr.accepted_versions("6.9.0", None), [entry("6.9.0")])
+        first = {"version": "6.9.0", "accepted_rea_versions": [entry("6.9.0")]}
+        self.assertEqual(pr.accepted_versions("6.9.0", first), [entry("6.9.0")])
+        both = [entry("6.10.0"), entry("6.9.0")]
+        self.assertEqual(pr.accepted_versions("6.10.0", first), both)
+        # Only Node.js or Java moves: rea 6.9.0 stays usable.
+        again = {"version": "6.10.0", "accepted_rea_versions": both}
+        self.assertEqual(pr.accepted_versions("6.10.0", again), both)
+        self.assertEqual(pr.accepted_versions("6.11.0", again), [entry("6.11.0"), entry("6.10.0")])
 
     def test_a_security_fix_raises_the_minimum_with_its_reason(self):
         parts = self.bumped(["rea=6.10.0"], "rea 6.9.0 reads files outside the folder it was given")
@@ -904,6 +919,45 @@ class HttpGetRedirects(unittest.TestCase):
         self.assertNotIn("authorization", followed)
         self.assertNotIn("x-github-api-version", followed)
         self.assertEqual(followed["user-agent"], pr.USER_AGENT)
+
+
+class DownloadTo(unittest.TestCase):
+    """`--download-to` with an archive already in the folder."""
+
+    URL = "https://nodejs.org/dist/part.zip"
+    GOOD = b"the pinned bytes"
+
+    def run_it(self, cached: bytes, served: bytes) -> tuple[bool, bytes | None, int]:
+        """(finished, what is in the folder after, how many requests were made)."""
+        web = FakeWeb({self.URL: (200, None, served)})
+        file = {"name": "part.zip", "url": self.URL, "size": len(self.GOOD),
+                "sha256": hashlib.sha256(self.GOOD).hexdigest()}
+        with tempfile.TemporaryDirectory() as d:
+            lock = Path(d) / "lock.json"
+            lock.write_text(json.dumps({"parts": [{"name": "node", "builds": [{"platform": "here", "file": file}]}]}))
+            path = Path(d) / "dl" / "part.zip"
+            path.parent.mkdir()
+            path.write_bytes(cached)
+            ok = True
+            with mock.patch.object(pr, "LOCK", lock), mock.patch.object(pr, "check", return_value=[]), \
+                    mock.patch.object(pr, "current_platform", return_value="here"), \
+                    mock.patch.object(pr, "OPENER_HANDLERS", web.handlers), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    pr.cmd_download_to(str(path.parent))
+                except SystemExit:
+                    ok = False
+            return ok, path.read_bytes() if path.is_file() else None, len(web.seen)
+
+    def test_a_damaged_archive_of_the_right_size_is_fetched_again(self):
+        self.assertEqual(self.run_it(b"x" * len(self.GOOD), self.GOOD), (True, self.GOOD, 1))
+
+    def test_a_good_archive_is_not_fetched_again(self):
+        self.assertEqual(self.run_it(self.GOOD, b""), (True, self.GOOD, 0))
+
+    def test_a_download_with_other_bytes_is_refused_and_removed(self):
+        bad = b"y" * len(self.GOOD)
+        self.assertEqual(self.run_it(b"x" * len(self.GOOD), bad), (False, None, 1))
 
 
 class Helpers(unittest.TestCase):

@@ -14,9 +14,10 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use reverse::install::{Fetch, Installer, part_file_name};
 use reverse::lock::{AcceptedRea, Build, Keep, KeepAll, Part, Program, ReverseLock};
+use reverse::process::ReaProcess;
 use reverse::{
     BrokenWhy, Component, ComponentState, DirFetch, DownloadStage, Platform, Progress,
-    ReverseError, ReverseLayout, UpdateWhy,
+    ReverseError, ReverseLayout, ReverseServer, UpdateWhy,
 };
 use runtime::PackFile;
 use sha2::{Digest, Sha256};
@@ -369,6 +370,13 @@ async fn download(
         seen.0.lock().unwrap().push(p)
     })
     .await
+}
+
+/// Deletes the older versions the way the app does once rea is free.
+async fn retire(f: &Fixture, i: &Arc<Installer>) {
+    let process = ReaProcess::new(ReverseLayout::new(&f.root), Platform::LinuxX64);
+    process.set_installer(i.clone());
+    process.retire_old_versions().await;
 }
 
 #[cfg(unix)]
@@ -972,8 +980,8 @@ async fn an_update_keeps_the_old_version_until_the_new_one_is_complete() {
             .is_err()
     );
     assert!(old.join(".complete").is_file());
-    // (c) Success: the old folder still exists while the new one downloads, and is gone
-    // afterwards; Node, unchanged, is not fetched again.
+    // (c) Success: the old folder still exists while the new one downloads and until it is
+    // retired (rea may still be using it); Node, unchanged, is not fetched again.
     let mut counting = Counting::new(&f.archives);
     let old_seen = Arc::new(Mutex::new(Vec::new()));
     let (o, s) = (old.clone(), old_seen.clone());
@@ -992,6 +1000,9 @@ async fn an_update_keeps_the_old_version_until_the_new_one_is_complete() {
         old_seen.lock().unwrap().clone(),
         [("rea-agents-6.10.0.tgz".to_string(), true)]
     );
+    assert!(old.is_dir(), "deleted while rea may still use it");
+    let i = Arc::new(i);
+    retire(&f, &i).await;
     assert!(!old.exists());
     assert_eq!(
         std::fs::read(f.root.join("rea-6.10.0/scripts/rea.mjs")).unwrap(),
@@ -1054,6 +1065,79 @@ async fn remove_touches_only_its_folders() {
     assert!(f.root.join("rea-agents").is_dir());
     // Removing again, or with no folder at all, is fine.
     i.remove(Component::Rea).await.unwrap();
+}
+
+/// The copy a repair moved aside (`.old-<part>-<pid>`) stays when the app ends or a file is
+/// held during the repair. Retiring, Remove and removing a paused download all find it.
+#[tokio::test]
+async fn a_copy_left_by_a_repair_is_cleaned_up() {
+    let f = fixture();
+    let i = Arc::new(f.installer());
+    download(&i, Component::Ghidra, &Seen::default())
+        .await
+        .unwrap();
+    let leave = || {
+        for d in [
+            ".old-ghidra-12.1.4-4242",
+            ".old-java-21.0.13+9-4242",
+            ".old-rea-6.9.0-4242",
+            ".old-mine-1",
+        ] {
+            std::fs::create_dir_all(f.root.join(d).join("big")).unwrap();
+        }
+    };
+    let there = |d: &str| f.root.join(d).exists();
+    leave();
+    retire(&f, &i).await;
+    assert!(!there(".old-ghidra-12.1.4-4242") && !there(".old-java-21.0.13+9-4242"));
+    assert!(!there(".old-rea-6.9.0-4242"));
+    assert!(there(".old-mine-1") && there("ghidra-12.1.4") && there("rea-6.9.0"));
+
+    leave();
+    i.remove(Component::Ghidra).await.unwrap();
+    assert!(!there(".old-ghidra-12.1.4-4242") && !there(".old-java-21.0.13+9-4242"));
+    assert!(there(".old-rea-6.9.0-4242"), "another row's");
+
+    // The app ended after the old copy was moved aside and before the new one was in place.
+    leave();
+    std::fs::write(f.part_file("ghidra"), b"part").unwrap();
+    assert!(matches!(
+        i.state(Component::Ghidra),
+        ComponentState::Partial { .. }
+    ));
+    i.discard_partial(Component::Ghidra).await.unwrap();
+    assert!(!there(".old-ghidra-12.1.4-4242") && !there(".old-java-21.0.13+9-4242"));
+    assert!(there(".old-rea-6.9.0-4242"));
+
+    i.remove(Component::Rea).await.unwrap();
+    assert!(!there(".old-rea-6.9.0-4242"));
+    assert!(there(".old-mine-1"), "not a name of ours");
+}
+
+/// A download paused in an earlier app version, for a file no longer pinned: no row shows it
+/// or resumes it, so it goes at the next app start and after a finished download.
+#[tokio::test]
+async fn a_paused_download_of_an_earlier_pin_is_deleted() {
+    let f = fixture();
+    let i = f.installer();
+    std::fs::create_dir_all(f.downloads()).unwrap();
+    let stale = f.downloads().join("ghidra_11.0.zip.0123456789abcdef.part");
+    let paused = f.part_file("ghidra");
+    let other = f.downloads().join("notes.txt");
+    for p in [&stale, &paused, &other] {
+        std::fs::write(p, b"some bytes").unwrap();
+    }
+    download(&i, Component::Kuna, &Seen::default())
+        .await
+        .unwrap();
+    assert!(!stale.exists());
+    assert!(paused.is_file(), "still resumable");
+    assert!(other.is_file());
+
+    std::fs::write(&stale, b"some bytes").unwrap();
+    let _server = ReverseServer::with_installer(i);
+    assert!(!stale.exists());
+    assert!(paused.is_file() && other.is_file());
 }
 
 #[tokio::test]

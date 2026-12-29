@@ -1,0 +1,691 @@
+/* Living Light: the room the app is in, and the one light that falls into it.
+
+   The mark is two overlapping windows. The light comes through them from the upper left and
+   lands on the wall of the main area; how strong and how warm it is says what the model is doing
+   (`data-light` on the app's root, set by components/light/useLight.ts):
+
+     asleep    the model this section would use is not in memory: low, cool, faint
+     waking    it is loading: warmth comes up with the real progress; the sill shows how far
+     awake     ready: daylight
+     thinking  a reply asked for, no words yet: the light turns to a clear, cool blue
+     speaking  words are coming: full and warm
+     asking    the model stands still and waits for the person's answer: warm, half as strong
+     making    a picture, a video or a voice is being made: warm; the sill shows how far
+     failed    the model did not load: nearly dark, a short red line on the sill
+
+   Never both temperatures at half strength: amber over blue is olive. The old one goes first, then
+   the new one comes. Only `opacity` moves, and `transform` while a model loads; both rest as soon
+   as they are there. The one thing on the sill that keeps moving is its glint, and only while
+   something is made or loaded and nobody can say how far it is. What is said here in light is
+   always said in words somewhere too, so nothing depends on seeing it. */
+
+:root {
+  /* The two windows of the mark, each with its bars, as the light they throw: leaning, a thin
+     soft edge, brightest near the source. The near one is the lamp's or the sun's, the far one
+     holds the sky, and they never mix. Four SVG files (styles/light/*.svg): the soft edge and a
+     dither against banding are in the picture, worked out once when it is drawn and not at every
+     frame. The two of the theme in use are named by --sun and --sky in styles.css. */
+  --sun-day: url("./light/sun-day.svg");
+  --sky-day: url("./light/sky-day.svg");
+  --sun-night: url("./light/sun-night.svg");
+  --sky-night: url("./light/sky-night.svg");
+  /* A fine grain, so a wide gradient neither bands nor looks like plastic. */
+  --grain: url("./light/grain.svg");
+}
+
+/* ---- The room ------------------------------------------------------------------------ */
+.stage {
+  --fg-muted: var(--muted-in-light);
+  position: relative;
+  isolation: isolate;
+}
+
+.room {
+  /* The light is measured by the wall. */
+  container: room / inline-size;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, var(--wall-lit), transparent 26rem),
+    linear-gradient(200deg, transparent 45%, var(--room-shade) 130%),
+    linear-gradient(90deg, var(--room-shade), transparent 24rem),
+    var(--wall);
+}
+
+.room::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--grain);
+  opacity: var(--grain-strength);
+}
+
+/* Where the light lands: measured from the wall itself, so in a window of any width the light
+   stands in the upper right and the words keep a clean ground to the left of it. `--from` is
+   where the near window's upper left corner is; the picture has a margin of 0.136 of its width
+   there. The transform moves only while a model wakes or goes to sleep. At rest it has no layer of its
+   own (no `will-change`, no 3D transform): everything over it would become layers as large as the
+   window, and each blink of the caret would put them all together again, four times the work on a
+   computer without graphics acceleration. */
+.room-light {
+  --from: 55cqw;
+  --size: clamp(40rem, 64cqw, 74rem);
+  position: absolute;
+  top: calc(var(--size) * -0.15);
+  left: calc(var(--from) - var(--size) * 0.136);
+  width: var(--size);
+  aspect-ratio: 1100 / 900;
+  transition: transform 1100ms var(--ease-light);
+}
+/* A conversation: at the side of its column (44rem in the middle), never behind the lines. */
+.room[data-room="chat"] .room-light {
+  --from: min(50cqw + 18rem, 82cqw);
+}
+.room[data-room="studio"] .room-light,
+.room[data-room="voice"] .room-light {
+  --from: 64cqw;
+}
+
+.room-pane {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  /* Going: quickly. Coming: once the other has gone. */
+  transition: opacity 240ms ease-out;
+}
+.room-pane-cool {
+  background: var(--sky) center / contain no-repeat;
+}
+.room-pane-warm {
+  background: var(--sun) center / contain no-repeat;
+}
+
+/* By state: which one, and how much of it. */
+[data-light="asleep"] .room-pane-cool,
+[data-light="thinking"] .room-pane-cool,
+[data-light="failed"] .room-pane-cool,
+:is([data-light="awake"], [data-light="speaking"], [data-light="asking"], [data-light="making"]) .room-pane-warm {
+  transition: opacity 560ms ease-in-out 140ms;
+}
+[data-light="asleep"] .room-pane-cool {
+  opacity: 0.6;
+}
+[data-light="waking"] .room-pane-warm {
+  opacity: calc(0.25 + 0.6 * var(--loaded, 0));
+  transition: opacity 400ms linear;
+}
+[data-light="awake"] .room-pane-warm {
+  opacity: var(--awake);
+}
+[data-light="thinking"] .room-pane-cool {
+  opacity: 0.95;
+}
+[data-light="speaking"] .room-pane-warm {
+  opacity: 1;
+}
+[data-light="asking"] .room-pane-warm {
+  opacity: 0.6;
+}
+[data-light="making"] .room-pane-warm {
+  opacity: 0.8;
+}
+[data-light="failed"] .room-pane-cool {
+  opacity: 0.25;
+}
+
+/* By state: where it lands. The sun is low before the model wakes. */
+[data-light="asleep"] .room-light,
+[data-light="failed"] .room-light {
+  transform: translate(2.5rem, 7rem) scale(0.95);
+}
+[data-light="waking"] .room-light {
+  transform: translate(1.25rem, 3.5rem) scale(0.975);
+}
+
+/* By section: behind a conversation it is weaker, words come first. At its brightest, behind the
+   smallest grey words of any section, they still read at 4.5:1. */
+.room-day {
+  --room-light-by: 1;
+  position: absolute;
+  inset: 0;
+  opacity: var(--room-light-by);
+  /* Each section has its own (components/light/RoomLight.tsx): the light is at its place at once
+     and only comes up there. */
+  animation: fade-in 320ms ease-out;
+  transition: opacity 400ms ease-in-out;
+}
+.room[data-room="chat"] .room-day {
+  --room-light-by: var(--by-chat);
+}
+[data-light="speaking"] .room:is([data-room="home"], [data-room="chat"]) .room-day {
+  --room-light-by: var(--by-chat-spoken);
+}
+.room:is([data-room="studio"], [data-room="voice"]) .room-day {
+  --room-light-by: var(--by-work);
+}
+/* A narrow wall: only the near window's lower left corner shows, up in the right of it. */
+@container room (max-width: 66rem) {
+  .room-light {
+    --from: 66cqw;
+  }
+  .room .room-light,
+  .room-light {
+    top: calc(var(--size) * -0.2);
+  }
+  .room-day,
+  [data-light="speaking"] .room:is([data-room="home"], [data-room="chat"]) .room-day {
+    --room-light-by: var(--by-narrow);
+  }
+}
+/* A dialog stands in front: the room goes down with it, so its colours do not show through the
+   dim (.dialog-overlay in styles.css). */
+body:has(> .dialog-overlay[data-state="open"]) .room-day {
+  opacity: 0.15;
+  transition-duration: 240ms;
+}
+
+/* ---- The sill ------------------------------------------------------------------------
+   The edge of the top bar is the ledge the light comes in over. A line along it says what the
+   model does, and it is as long as something really is: whole and faint when the model is ready,
+   whole and bright while words come, as far as a model has loaded or a picture is made, cool
+   while a reply is thought about. Read from across the room; the words are elsewhere. */
+.sill {
+  position: relative;
+  box-shadow:
+    0 1px 0 var(--seam-light),
+    inset 0 -1px 0 var(--seam-dark);
+}
+
+.sill::before,
+.sill::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.sill::before {
+  right: 0;
+  background: var(--sill-line, var(--lamp));
+  transform-origin: left;
+  transition:
+    transform 500ms var(--ease-light),
+    opacity 320ms ease-in-out,
+    background-color 320ms ease;
+}
+
+[data-light="awake"] .sill::before {
+  opacity: 0.35;
+}
+[data-light="speaking"] .sill::before {
+  opacity: 1;
+}
+[data-light="thinking"] .sill::before {
+  --sill-line: var(--accent);
+  opacity: 0.55;
+}
+[data-light="asking"] .sill::before {
+  transform: scaleX(0.5);
+  opacity: 0.9;
+}
+[data-light="failed"] .sill::before {
+  --sill-line: var(--danger);
+  transform: scaleX(0.22);
+  opacity: 0.9;
+}
+/* How far it is, where that is known. */
+:is([data-light="waking"], [data-light="making"])[data-share] .sill::before {
+  transform: scaleX(var(--loaded, 0));
+  opacity: 0.95;
+}
+
+/* Where it is not: a glint goes along it. */
+.sill::after {
+  width: 26%;
+  background: linear-gradient(90deg, transparent, var(--lamp), transparent);
+}
+:is([data-light="waking"], [data-light="making"]):not([data-share]) .sill::after {
+  animation: sill-glint 1.9s var(--ease-in-out) infinite;
+}
+
+@keyframes sill-glint {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  18%,
+  76% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(385%);
+    opacity: 0;
+  }
+}
+
+/* ---- The mark -------------------------------------------------------------------------
+   Two windows in a dark wall: the near one lit warm, the far one holding the sky. */
+.brand-tile {
+  background: linear-gradient(150deg, var(--mark-hi), var(--mark-lo));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    inset 0 0 0 1px rgb(255 255 255 / 0.06),
+    1px 2px 4px hsl(var(--shadow-color) / 0.3);
+}
+
+.brand-near {
+  fill: #ffe2ab;
+}
+.brand-far {
+  fill: #7cc6dc;
+}
+.brand-near,
+.brand-far {
+  transition: opacity 500ms var(--ease-light);
+}
+/* Over a reply that is thought about only the far window is lit, once words come both are. Still:
+   while a reply is written the caret is the one thing that moves. */
+[data-light="asleep"] .brand-near,
+[data-light="failed"] .brand-near,
+[data-light="thinking"] .brand-live .brand-near {
+  opacity: 0.45;
+}
+
+@keyframes pane-near {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* The model's state as a pair of small windows (the sidebar's foot, the model chip): lit when a
+   model is in memory. Beside words that say the same. */
+.state-window {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 0.875rem;
+  height: 0.75rem;
+}
+.state-window::before,
+.state-window::after {
+  content: "";
+  position: absolute;
+  border-radius: 2.5px;
+  background: currentColor;
+  transition:
+    background-color 400ms ease,
+    box-shadow 400ms ease,
+    opacity 400ms ease;
+}
+.state-window::before {
+  inset: 0 35% 30% 0;
+}
+.state-window::after {
+  inset: 38% 0 0 38%;
+  opacity: 0.6;
+}
+.state-window[data-state="ready"]::before {
+  background: var(--lamp);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--lamp) 60%, transparent);
+}
+.state-window[data-state="ready"]::after {
+  background: var(--success);
+  opacity: 1;
+}
+.state-window[data-state="starting"]::before {
+  background: var(--lamp);
+  animation: pane-near 1.1s ease-in-out infinite;
+}
+.state-window[data-state="failed"] {
+  color: var(--danger);
+}
+
+/* ---- Lit surfaces ----------------------------------------------------------------------
+   The light comes from the upper left, so what stands in front of the wall catches it on its
+   top and left edge and throws its shadow down and to the right. */
+
+/* A slab: what you work on (the message box, a run, a clip). */
+.slab {
+  background:
+    linear-gradient(168deg, var(--surface-lit), var(--surface) 42%);
+  border: 1px solid var(--slab-edge);
+  box-shadow: var(--shadow-sm);
+}
+
+/* A slab the light rests on, the lamp at its side: a model in memory, a question that waits for the
+   person. As the open row of a list, on a whole card. */
+.slab-lit {
+  position: relative;
+  border: 1px solid var(--lit-edge);
+  background: linear-gradient(100deg, var(--row-lit), var(--surface) 46%);
+  box-shadow: var(--shadow-sm);
+}
+.slab-lit::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.875rem;
+  left: -1px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--lamp);
+}
+
+/* A small button on a slab: it stands a little off it. */
+.raised {
+  border: 1px solid var(--border);
+  background: var(--raised);
+  box-shadow: var(--shadow-sm);
+}
+.raised:not(:disabled):hover {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--raised) 88%, var(--accent));
+}
+.raised:not(:disabled):active {
+  box-shadow: none;
+}
+.raised[aria-pressed="true"],
+.raised[aria-pressed="true"]:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--raised));
+  color: var(--accent);
+  box-shadow: none;
+}
+
+/* A soft pill on a slab (what a message box or a panel offers). It must be seen as a button on the
+   slab by its ground alone, in both themes. */
+.chip {
+  background: var(--chip);
+}
+.chip:not(:disabled):hover,
+.chip[aria-expanded="true"],
+.chip[data-state="open"] {
+  background: var(--chip-hover);
+}
+
+/* A word marked off from its line, on the wall or on a card alike: code in a sentence, a small
+   count, a state. A tint of the ink, so it shows on any ground (--bg-muted is the wall's own
+   tone by day and vanished on it). */
+.tint {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+}
+
+/* A track: one of a list on the wall itself, under a groove, without a card of its own. */
+.track {
+  border-top: 1px solid var(--seam-dark);
+  box-shadow: inset 0 1px 0 var(--seam-light);
+}
+.track:first-of-type {
+  border-top-color: transparent;
+  box-shadow: none;
+}
+
+/* A niche: cut into the wall instead of standing on it (code, a picture being made, a track). */
+.niche {
+  background: var(--niche);
+  border: 1px solid var(--niche-edge);
+  box-shadow:
+    inset 1px 2px 5px hsl(var(--shadow-color) / var(--niche-shade)),
+    0 1px 0 var(--seam-light);
+}
+
+/* A groove between two parts of one surface. */
+.groove {
+  border-top: 1px solid var(--seam-dark);
+  box-shadow: inset 0 1px 0 var(--seam-light);
+}
+
+/* What has the keyboard. These surfaces have a shadow of their own, and it takes the place of
+   FOCUS_RING's (a box-shadow in the utilities layer): the same ring as an outline, outside the
+   layers. A search box has it round the whole niche its field lies in, a picture round the
+   picture. */
+:is(.raised, .slab, .slab-lit, .niche, .choice-lit, .print, .row-lit, .track, .lift, .card-interactive, .voice-orb):focus-visible,
+.niche:has(> input:focus-visible),
+.print:has(> button:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+/* The side wall: the chat list and a dialog's list of pages, out of the light. */
+.side-wall {
+  background:
+    linear-gradient(270deg, var(--side-near), var(--side) 5rem);
+  box-shadow:
+    inset -1px 0 0 var(--seam-dark),
+    1px 0 0 var(--seam-light);
+}
+
+/* The open chat in the list: a card in the light, with the lamp at its side. */
+.row-lit {
+  background: linear-gradient(100deg, var(--row-lit), var(--surface) 60%);
+  box-shadow: var(--shadow-sm);
+}
+.row-lit::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.4375rem;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--lamp);
+  animation: lamp-on 260ms var(--ease-out);
+}
+@keyframes lamp-on {
+  from {
+    transform: scaleY(0.2);
+    opacity: 0;
+  }
+}
+
+/* The top of a dialog: a bar under the same light as a section's. */
+.dialog-bar {
+  background: linear-gradient(180deg, var(--surface-lit), transparent);
+  box-shadow:
+    inset 1px 1px 0 var(--edge-lit),
+    0 1px 0 var(--seam-dark);
+}
+
+/* What the person said: a pane held up to the light. */
+.said {
+  background: linear-gradient(168deg, var(--said-lit), var(--said) 70%);
+  border: 1px solid var(--said-edge);
+  box-shadow: var(--shadow-sm);
+}
+
+/* The glint that runs along the message box once as a message leaves it (components/light/glint.ts). */
+.glint {
+  position: absolute;
+  inset: -1px;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.glint::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 42%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--lamp), transparent);
+  opacity: 0;
+}
+.glint[data-run]::before {
+  animation: glint-run 520ms var(--ease-in-out);
+}
+@keyframes glint-run {
+  from {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    transform: translateX(240%);
+    opacity: 0;
+  }
+}
+
+/* A picture or a clip being made: the light climbs in its frame as the work goes on. */
+.developing {
+  position: relative;
+  overflow: hidden;
+}
+.developing > i {
+  position: absolute;
+  inset: -30% -20% -20%;
+  transform: translateY(calc((1 - var(--done, 0)) * 82%));
+  opacity: calc(0.45 + 0.5 * var(--done, 0));
+  background: radial-gradient(
+    75% 62% at 50% 62%,
+    var(--light-warm),
+    color-mix(in srgb, var(--light-warm) 72%, transparent) 42%,
+    color-mix(in srgb, var(--light-warm) 26%, transparent) 72%,
+    transparent
+  );
+  transition:
+    transform 700ms var(--ease-out),
+    opacity 700ms var(--ease-out);
+}
+.developing > img + i {
+  opacity: calc(0.7 - 0.7 * var(--done, 0));
+}
+.developing::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--grain);
+  opacity: 0.16;
+}
+
+/* A picture on the wall: a thin lit edge, and a shadow that says it stands off it. */
+.print {
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.14),
+    1px 2px 3px hsl(var(--shadow-color) / 0.3),
+    8px 14px 30px hsl(var(--shadow-color) / 0.3);
+  transition: transform 220ms var(--ease-out);
+}
+/* One that opens keeps its lit edge as it comes off the wall. */
+.print.lift:hover {
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.22),
+    2px 4px 6px hsl(var(--shadow-color) / 0.3),
+    12px 20px 38px hsl(var(--shadow-color) / 0.34);
+}
+/* Picked among others: the accent goes round it. */
+.print[data-selected] {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+
+/* A voice being made: four bars that speak while it does. */
+.voice-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 1rem;
+}
+.voice-bars > i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--lamp);
+  animation: voice-bar 900ms ease-in-out infinite;
+}
+.voice-bars > i:nth-child(2) {
+  animation-delay: -640ms;
+}
+.voice-bars > i:nth-child(3) {
+  animation-delay: -280ms;
+}
+.voice-bars > i:nth-child(4) {
+  animation-delay: -460ms;
+}
+/* The same bars where a real loudness is known (`--level`, 0 to 1): they do not move by themselves. */
+.voice-bars-level > i {
+  animation: none;
+  transform: scaleY(calc(0.22 + 0.78 * var(--level, 0) * var(--part, 1)));
+  transition: transform 90ms linear;
+}
+.voice-bars-level > i:nth-child(1) {
+  --part: 0.62;
+}
+.voice-bars-level > i:nth-child(3) {
+  --part: 0.84;
+}
+.voice-bars-level > i:nth-child(4) {
+  --part: 0.5;
+}
+/* On a button that has a colour of its own. */
+.voice-bars-ink > i {
+  background: currentColor;
+}
+@keyframes voice-bar {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+/* A finished picture arrives as from a developing bath: a sheet of light over it goes. */
+.exposed::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--light-warm);
+  opacity: 0;
+  pointer-events: none;
+  animation: exposed 700ms var(--ease-out);
+}
+@keyframes exposed {
+  from {
+    opacity: 0.95;
+  }
+}
+
+/* The theme changes as a light is switched: the new one is there at once, under a shade of the old
+   one's ground that goes (lib/themeSwitch.ts). It takes no press. */
+[data-theme-shade] {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* No light effects in Windows' high contrast: only its own colours, and nothing over them. */
+@media (forced-colors: active) {
+  .room,
+  .glint {
+    display: none;
+  }
+}
+
+/* One of a few choices that each need a sentence (RadioField's cards): flat until it is chosen,
+   then a slab in the light. */
+.choice {
+  border: 1px solid var(--border);
+  transition:
+    background-color var(--t-quick) ease,
+    border-color var(--t-quick) ease,
+    box-shadow var(--t-base) ease;
+}
+.choice:hover {
+  border-color: var(--border-strong);
+}
+.choice-lit,
+.choice-lit:hover {
+  border-color: var(--accent);
+  background: linear-gradient(100deg, var(--row-lit), var(--surface) 55%);
+  box-shadow: var(--shadow-sm);
+}

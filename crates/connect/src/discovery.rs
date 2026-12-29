@@ -52,6 +52,30 @@ pub fn blinded_instance_name(pair_key: &PairKey, epoch: u64) -> String {
     encoded[..BLINDED_NAME_CHARS].to_owned()
 }
 
+/// Domain separation prefix for blinded mDNS names that belong to one announcing device.
+const BLINDED_DEVICE_MDNS_PREFIX: &[u8] = b"harnessui mdns device v1";
+
+/// The blinded mDNS instance name `announcer` uses towards the device it shares `pair_key` with.
+///
+/// [`blinded_instance_name`] depends on the pair key alone, which both computers hold. Two
+/// computers that share with each other would announce that same name, and mDNS renames one of
+/// them, so this name also covers who announces it.
+#[must_use]
+pub fn blinded_device_instance_name(
+    pair_key: &PairKey,
+    epoch: u64,
+    announcer: &DeviceId,
+) -> String {
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(pair_key.as_bytes())
+        .expect("HMAC accepts any key size");
+    mac.update(BLINDED_DEVICE_MDNS_PREFIX);
+    mac.update(&epoch.to_be_bytes());
+    mac.update(announcer.as_bytes());
+    let digest = mac.finalize().into_bytes();
+    let encoded = BASE32_NOPAD.encode(&digest);
+    encoded[..BLINDED_NAME_CHARS].to_owned()
+}
+
 /// Generates a random 16-character base32 instance name for an open pairing announcement.
 #[must_use]
 pub fn random_pairing_instance_name() -> String {
@@ -91,6 +115,23 @@ impl AnnouncementRecord {
             port,
             txt,
             addrs,
+        }
+    }
+
+    /// Same record as [`Self::blinded`], under the name only `announcer` uses
+    /// ([`blinded_device_instance_name`]).
+    #[must_use]
+    pub fn blinded_for_device(
+        pair_key: &PairKey,
+        epoch: u64,
+        announcer: &DeviceId,
+        port: u16,
+        candidates: &[SocketAddr],
+        allow_loopback: bool,
+    ) -> Self {
+        Self {
+            instance_name: blinded_device_instance_name(pair_key, epoch, announcer),
+            ..Self::blinded(pair_key, epoch, port, candidates, allow_loopback)
         }
     }
 
@@ -338,6 +379,8 @@ pub struct BlindedLookup {
 struct BlindedLookupInner {
     peers: HashMap<DeviceId, PairKey>,
     resolved: HashMap<DeviceId, Vec<SocketAddr>>,
+    /// The addresses this computer announces itself.
+    own_addrs: Vec<SocketAddr>,
 }
 
 impl BlindedLookup {
@@ -372,6 +415,14 @@ impl BlindedLookup {
         }
     }
 
+    /// Sets the addresses this computer announces. The browser also sees this computer's own
+    /// records, whose shared name matches the peer's, so these never count as a peer's.
+    pub fn set_own_addrs(&self, addrs: Vec<SocketAddr>) {
+        if let Ok(mut guard) = self.inner.write() {
+            guard.own_addrs = addrs;
+        }
+    }
+
     /// Returns the list of currently tracked paired device IDs (used in tests).
     #[must_use]
     pub fn tracked_peers(&self) -> Vec<DeviceId> {
@@ -383,24 +434,33 @@ impl BlindedLookup {
 
     /// Checks whether a discovered mDNS instance name matches any paired peer in `epoch` or
     /// `epoch - 1`, and if so records its socket addresses for `AddressLookup::resolve`.
+    /// Accepts the peer's own name and the older one both computers share.
     pub fn ingest_blinded_record(
         &self,
         instance_name: &str,
-        addrs: Vec<SocketAddr>,
+        mut addrs: Vec<SocketAddr>,
         unix_secs: u64,
     ) -> Option<DeviceId> {
+        // mDNS appends " (2)" to a name another computer already announces.
+        let instance_name = instance_name.split(' ').next().unwrap_or_default();
         let now_epoch = epoch_for(unix_secs);
         let prev_epoch = now_epoch.saturating_sub(1);
         let mut guard = self.inner.write().ok()?;
-        let matched = guard.peers.iter().find_map(|(id, key)| {
-            let cur = blinded_instance_name(key, now_epoch);
-            let prev = blinded_instance_name(key, prev_epoch);
-            if instance_name.eq_ignore_ascii_case(&cur) || instance_name.eq_ignore_ascii_case(&prev)
-            {
-                Some(*id)
-            } else {
-                None
+        if !addrs.is_empty() {
+            addrs.retain(|a| !guard.own_addrs.contains(a));
+            if addrs.is_empty() {
+                return None;
             }
+        }
+        let matched = guard.peers.iter().find_map(|(id, key)| {
+            [now_epoch, prev_epoch]
+                .into_iter()
+                .any(|epoch| {
+                    instance_name
+                        .eq_ignore_ascii_case(&blinded_device_instance_name(key, epoch, id))
+                        || instance_name.eq_ignore_ascii_case(&blinded_instance_name(key, epoch))
+                })
+                .then_some(*id)
         })?;
         if !addrs.is_empty() {
             guard.resolved.insert(matched, addrs);
@@ -597,6 +657,49 @@ mod tests {
         assert_eq!(
             lookup.ingest_blinded_record(&host_name_0, vec![sock], t0 + 2 * MDNS_EPOCH_SECS),
             None
+        );
+    }
+
+    #[test]
+    fn two_computers_that_share_with_each_other_both_find_the_other() {
+        let key = PairKey::from_bytes([0x55u8; 32]);
+        let a_id = DeviceKey::generate().device_id();
+        let b_id = DeviceKey::generate().device_id();
+        let now = 1_800_000_000u64;
+        let epoch = epoch_for(now);
+        let a_sock: SocketAddr = "192.168.1.40:51000".parse().unwrap();
+        let b_sock: SocketAddr = "192.168.1.41:52000".parse().unwrap();
+        let a_rec =
+            AnnouncementRecord::blinded_for_device(&key, epoch, &a_id, 51000, &[a_sock], false);
+        let b_rec =
+            AnnouncementRecord::blinded_for_device(&key, epoch, &b_id, 52000, &[b_sock], false);
+        assert_ne!(a_rec.instance_name, b_rec.instance_name);
+        assert_eq!(a_rec.instance_name.len(), BLINDED_NAME_CHARS);
+        // No name, id or key in the record, as before.
+        assert_eq!(a_rec.txt.len(), 2);
+
+        let on_a = BlindedLookup::new();
+        on_a.upsert_peer(b_id, key.clone());
+        on_a.set_own_addrs(vec![a_sock]);
+        // A's browser sees A's own records too: neither may become B's address.
+        let shared = blinded_instance_name(&key, epoch);
+        for own in [&a_rec.instance_name, &shared] {
+            assert_eq!(on_a.ingest_blinded_record(own, vec![a_sock], now), None);
+        }
+        assert!(on_a.resolved_addrs(&b_id).is_empty());
+        assert_eq!(
+            on_a.ingest_blinded_record(&b_rec.instance_name, vec![b_sock], now),
+            Some(b_id)
+        );
+        assert_eq!(on_a.resolved_addrs(&b_id), vec![b_sock]);
+
+        // An older peer announces only the shared name, which mDNS may have renamed.
+        let on_b = BlindedLookup::new();
+        on_b.upsert_peer(a_id, key);
+        on_b.set_own_addrs(vec![b_sock]);
+        assert_eq!(
+            on_b.ingest_blinded_record(&format!("{shared} (2)"), vec![a_sock], now),
+            Some(a_id)
         );
     }
 

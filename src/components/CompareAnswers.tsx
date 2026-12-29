@@ -1,14 +1,30 @@
 // [0.7.0 C10] Side-by-side answer comparison sheet for 2–3 models with blind mode and diff summary.
+import { useMemo } from "react";
 import { Dialog } from "radix-ui";
-import { Check, Eye, Scale, Sparkles, Square, X } from "lucide-react";
+import { Check, Diff, Eye, Loader2, Square, X } from "lucide-react";
 import { COMPARE_ANSWERS } from "../lib/words";
 import { useApp } from "../store/app";
 import { useCompareAnswers } from "../store/compareAnswers";
 import { Markdown } from "./Markdown";
 import { ErrorBanner } from "./ErrorBanner";
+import { Changing } from "./light/Changing";
+import { DoneMark, FailedMark, useJustHappened } from "./light/Marks";
+import { SkeletonLines } from "./light/Skeleton";
 import { SwitchField } from "./ui/SwitchField";
 import { FOCUS_RING } from "./ui/styles";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+
+/** How a model's answer went, beside its name. */
+function ColumnMark(props: { status: string }) {
+  const done = useJustHappened(props.status === "done");
+  const failed = useJustHappened(props.status === "error");
+  if (props.status === "loading" || props.status === "streaming") {
+    return <Loader2 size={13} className="shrink-0 animate-spin" aria-hidden />;
+  }
+  if (props.status === "done") return <DoneMark draw={done} />;
+  if (props.status === "error") return <FailedMark draw={failed} />;
+  return null;
+}
 
 export function CompareAnswers() {
   const open = useCompareAnswers((s) => s.open);
@@ -32,7 +48,9 @@ export function CompareAnswers() {
   const askDifferences = useCompareAnswers((s) => s.askDifferences);
   const selectAnswer = useCompareAnswers((s) => s.useAnswer);
 
-  const modelOptions = useApp((s) => s.modelOptions);
+  const allOptions = useApp((s) => s.modelOptions);
+  // Not the models this version cannot open: they could only fail to load.
+  const modelOptions = useMemo(() => allOptions.filter((o) => !o.cantOpen), [allOptions]);
   const finishedCount = columns.filter((c) => c.messageId !== null && c.text.trim() !== "").length;
   const canAskDiff = !running && !diffRunning && finishedCount >= 2;
 
@@ -46,11 +64,8 @@ export function CompareAnswers() {
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content className="fixed top-1/2 left-1/2 flex h-[44rem] max-h-[calc(100vh-3rem)] w-[66rem] max-w-[96vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
-          <div className="flex items-center justify-between border-b border-border px-5 py-3">
-            <div className="flex items-center gap-2">
-              <Scale size={16} className="text-accent" aria-hidden />
-              <Dialog.Title className="text-base font-semibold">{COMPARE_ANSWERS.title}</Dialog.Title>
-            </div>
+          <div className="dialog-bar flex items-center justify-between rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="text-title">{COMPARE_ANSWERS.title}</Dialog.Title>
             <Dialog.Close
               className={`rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
               aria-label="Close compare answers"
@@ -60,15 +75,15 @@ export function CompareAnswers() {
           </div>
           <Dialog.Description className="sr-only">{COMPARE_ANSWERS.lead}</Dialog.Description>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
-            <div className="rounded-xl border border-border bg-bg-subtle/70 px-3.5 py-2.5 text-sm">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto fade-foot p-5 pb-7">
+            <div className="said rounded-xl px-3.5 py-2.5 text-sm">
               <p className="line-clamp-3 whitespace-pre-wrap text-fg">{userText}</p>
             </div>
 
             {modelOptions.length < 2 ? (
               <p className="text-sm text-fg-muted">{COMPARE_ANSWERS.noModels}</p>
             ) : (
-              <div className="space-y-3 rounded-xl border border-border bg-bg p-3.5">
+              <div className="slab space-y-3 rounded-xl p-3.5">
                 <p className="text-xs font-medium text-fg-muted">{COMPARE_ANSWERS.pickModels}</p>
                 <div className="flex flex-wrap gap-2">
                   {modelOptions.map((opt) => {
@@ -81,13 +96,11 @@ export function CompareAnswers() {
                         disabled={disabled}
                         aria-pressed={checked}
                         onClick={() => toggleModel(opt.ref)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${FOCUS_RING} ${
-                          checked
-                            ? "border-accent bg-accent/15 font-medium text-fg"
-                            : "border-border bg-surface text-fg-muted hover:text-fg disabled:opacity-40"
+                        className={`raised inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs ${FOCUS_RING} ${
+                          checked ? "font-medium" : "disabled:opacity-40"
                         }`}
                       >
-                        {checked && <Check size={12} className="text-accent" aria-hidden />}
+                        {checked && <Check size={12} className="pop-on text-accent" aria-hidden />}
                         <span className="max-w-52 truncate">{opt.label}</span>
                       </button>
                     );
@@ -109,7 +122,7 @@ export function CompareAnswers() {
                         {COMPARE_ANSWERS.reveal}
                       </button>
                     )}
-                    {running ? (
+                    {running || diffRunning ? (
                       <button type="button" onClick={() => void stop()} className={`${SECONDARY_BUTTON} flex items-center gap-1.5`}>
                         <Square size={13} aria-hidden />
                         {COMPARE_ANSWERS.stop}
@@ -140,11 +153,13 @@ export function CompareAnswers() {
                     <section
                       key={col.modelRef}
                       aria-label={title}
-                      className="flex min-h-64 flex-col rounded-xl border border-border bg-bg p-3.5"
+                      className={`${isChosen ? "slab-lit" : "slab"} enter flex min-h-64 flex-col rounded-xl p-3.5`}
                     >
                       <div className="mb-2 flex items-center justify-between gap-2 border-b border-border/70 pb-2">
-                        <h3 className="truncate text-sm font-semibold">{title}</h3>
-                        <span className="text-xs text-fg-muted">
+                        <h3 className="min-w-0 truncate text-sm font-semibold">
+                          <Changing value={title} className="max-w-full truncate align-bottom" />
+                        </h3>
+                        <span className="flex shrink-0 items-center gap-1.5 text-xs text-fg-muted">
                           {col.status === "queued"
                             ? COMPARE_ANSWERS.alreadyQueued
                             : col.status === "loading"
@@ -152,14 +167,21 @@ export function CompareAnswers() {
                               : col.status === "streaming"
                                 ? COMPARE_ANSWERS.running
                                 : null}
+                          {/* No tick for one that was stopped before it wrote anything. */}
+                          <ColumnMark status={col.status === "done" && col.messageId === null ? "idle" : col.status} />
                         </span>
                       </div>
                       <div className="min-h-0 flex-1 overflow-y-auto text-sm">
                         {col.error && <ErrorBanner error={col.error} />}
                         {col.text ? (
-                          <Markdown text={col.text} />
+                          <div className={col.status === "streaming" ? "chat-live" : undefined}>
+                            <Markdown text={col.text} />
+                          </div>
                         ) : col.status === "streaming" || col.status === "loading" ? (
-                          <p className="text-xs text-fg-muted">{COMPARE_ANSWERS.running}</p>
+                          <>
+                            <p className="sr-only">{COMPARE_ANSWERS.running}</p>
+                            <SkeletonLines lines={4} className="pt-1" />
+                          </>
                         ) : col.status === "queued" ? (
                           <p className="text-xs text-fg-muted">{COMPARE_ANSWERS.alreadyQueued}</p>
                         ) : null}
@@ -181,10 +203,10 @@ export function CompareAnswers() {
             )}
 
             {(canAskDiff || diffRunning || diffText || diffError) && (
-              <section className="space-y-2 rounded-xl border border-border bg-bg p-3.5">
+              <section className="slab space-y-2 rounded-xl p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="flex items-center gap-1.5 text-sm font-medium">
-                    <Sparkles size={14} className="text-accent" aria-hidden />
+                    <Diff size={14} className="text-accent" aria-hidden />
                     {COMPARE_ANSWERS.whatsDifferentTitle}
                   </h3>
                   <button
@@ -197,6 +219,7 @@ export function CompareAnswers() {
                   </button>
                 </div>
                 {diffError && <ErrorBanner error={diffError} />}
+                {diffRunning && !diffText && <SkeletonLines lines={3} className="py-1" />}
                 {diffText && (
                   <div className="text-sm">
                     <Markdown text={diffText} />

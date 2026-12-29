@@ -5,6 +5,7 @@ import type { ErrorInfo } from "../../lib/types";
 import { STUDIO_DELETE, STUDIO_TILE, STUDIO_VIEWER } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { visiblePath } from "../FolderChip";
+import { useJustHappened } from "../light/Marks";
 import { CheckboxField } from "../ui/CheckboxField";
 import { FOCUS_RING } from "../ui/styles";
 import * as api from "./api";
@@ -19,7 +20,7 @@ import { clock } from "./Working";
 // worker could not shrink), always through an `img` element, where an SVG's scripts never run;
 // else, for a video, its length and its start frame. It reads its picture only once it comes
 // within a screen of what is shown. Since 0.2.0 Task U9 (design 10.4) a card's tile is the
-// picture's own shape, up to 256 px (`cardTileStyle`); a tile's actions (its star, the grid's
+// picture's own shape, up to 320 px (`cardTileStyle`); a tile's actions (its star, the grid's
 // Delete) show on hover and while focus is in it, each named for its result; and the grid's
 // Select mode puts a box on each tile in their place.
 
@@ -37,6 +38,73 @@ export function SavedTo(props: { path: string }) {
 export interface Result {
   run: Run;
   output: Output;
+}
+
+/** Sniffs common media container headers so video blobs get accurate MIME types across webviews. */
+export function detectMediaMime(bytes: ArrayBuffer | Uint8Array, fallback = ""): string {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (
+    view.length >= 8 &&
+    view[4] === 0x66 &&
+    view[5] === 0x74 &&
+    view[6] === 0x79 &&
+    view[7] === 0x70
+  ) {
+    return "video/mp4";
+  }
+  if (
+    view.length >= 4 &&
+    view[0] === 0x1a &&
+    view[1] === 0x45 &&
+    view[2] === 0xdf &&
+    view[3] === 0xa3
+  ) {
+    return "video/webm";
+  }
+  if (
+    view.length >= 4 &&
+    view[0] === 0x4f &&
+    view[1] === 0x67 &&
+    view[2] === 0x67 &&
+    view[3] === 0x53
+  ) {
+    return "video/ogg";
+  }
+  if (
+    view.length >= 8 &&
+    view[0] === 0x89 &&
+    view[1] === 0x50 &&
+    view[2] === 0x4e &&
+    view[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (view.length >= 3 && view[0] === 0xff && view[1] === 0xd8 && view[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    view.length >= 12 &&
+    view[0] === 0x52 &&
+    view[1] === 0x49 &&
+    view[2] === 0x46 &&
+    view[3] === 0x46 &&
+    view[8] === 0x57 &&
+    view[9] === 0x45 &&
+    view[10] === 0x42 &&
+    view[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  if (
+    view.length >= 6 &&
+    view[0] === 0x47 &&
+    view[1] === 0x49 &&
+    view[2] === 0x46 &&
+    view[3] === 0x38
+  ) {
+    return "image/gif";
+  }
+  return fallback;
 }
 
 /**
@@ -62,7 +130,9 @@ export function useOutputUrl(
       .then(() => api.studioOutputBytes(outputId, thumb))
       .then((bytes) => {
         if (!alive) return;
-        url = URL.createObjectURL(new Blob([bytes], { type }));
+        const resolvedType =
+          !thumb && (!type || type.startsWith("video/")) ? detectMediaMime(bytes, type) : type;
+        url = URL.createObjectURL(new Blob([bytes], { type: resolvedType }));
         setShown({ key, url, error: null });
       })
       .catch((e: unknown) => {
@@ -123,7 +193,7 @@ function WhenNear(props: { kind: MediaKind; children: ReactNode }) {
 function TilePicture(props: { output: Output; kind: MediaKind }) {
   const { output } = props;
   const { url } = useOutputUrl(output.id, output.hasThumb, output.mime);
-  return url ? <img src={url} alt="" className="size-full object-cover" /> : <Placeholder kind={props.kind} />;
+  return url ? <img src={url} alt="" className="enter-fade size-full object-cover" /> : <Placeholder kind={props.kind} />;
 }
 
 /** The results of `run` in their order. */
@@ -132,7 +202,7 @@ export function resultsOf(run: Run): Output[] {
 }
 
 /** The longest side of a card's tile (design 10.4). */
-const CARD_TILE_PX = 256;
+const CARD_TILE_PX = 320;
 
 /** `text` as two sides, "16:9" or "832x480"; `null` when it is not that. */
 function sidesOf(text: unknown): [number, number] | null {
@@ -141,13 +211,23 @@ function sidesOf(text: unknown): [number, number] | null {
   return w !== undefined && h !== undefined && w > 0 && h > 0 ? [w, h] : null;
 }
 
-/** A card's tile at its picture's own shape, its longer side 256 px: the result's size, else the
+/** The sides a run asked for, as a ratio; square when it does not say. */
+export function sidesOfRun(run: Run): [number, number] {
+  return sidesOf(run.params.size) ?? sidesOf(run.params.aspect_ratio) ?? [1, 1];
+}
+
+/** A card's tile at its picture's own shape, its longer side 320 px: the result's size, else the
  *  run's exact size or shape, else square. Never wider than the card (`max-w-full` on the tile). */
 export function cardTileStyle(run: Run, output: Output): CSSProperties {
   const [w, h] =
     output.width && output.height && output.width > 0 && output.height > 0
       ? [output.width, output.height]
-      : (sidesOf(run.params.size) ?? sidesOf(run.params.aspect_ratio) ?? [1, 1]);
+      : sidesOfRun(run);
+  return frameStyle([w, h]);
+}
+
+/** A picture's place on a card: its own shape, the longer side 320 px. */
+export function frameStyle([w, h]: readonly [number, number]): CSSProperties {
   return w >= h
     ? { width: CARD_TILE_PX, aspectRatio: `${w} / ${h}` }
     : { height: CARD_TILE_PX, aspectRatio: `${w} / ${h}` };
@@ -160,6 +240,21 @@ function tileAction(shown: boolean): string {
     "grid size-7 place-items-center rounded-lg bg-black/55 text-white backdrop-blur-sm transition-opacity hover:bg-black/75",
     !shown && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
     FOCUS_RING,
+  );
+}
+
+/** The star of a result: it pops as it is put on, never for a star that was there already. */
+export function StarMark(props: { starred: boolean; className?: string }) {
+  const now = useJustHappened(props.starred);
+  return (
+    <Star
+      // A mark of its own each time, so one put on again pops again (lib/motion.ts marks what has).
+      key={String(props.starred)}
+      size={14}
+      aria-hidden
+      fill={props.starred ? "currentColor" : "none"}
+      className={clsx(props.className, now && "pop-on")}
+    />
   );
 }
 
@@ -199,10 +294,12 @@ export function ResultTile(props: {
   return (
     <div
       data-output-tile={output.id}
+      data-item={output.id}
       data-selected={selected || undefined}
       style={props.style}
       className={clsx(
-        "group relative shrink-0 overflow-hidden rounded-xl bg-bg-muted ring-accent transition-shadow",
+        "print group relative shrink-0 overflow-hidden rounded-[0.3rem] bg-bg-muted ring-accent",
+        !select && "lift",
         selected && "ring-[3px]",
         props.className,
       )}
@@ -243,7 +340,7 @@ export function ResultTile(props: {
         </span>
       )}
       {select ? (
-        <div className="absolute top-2 left-2">
+        <div className="pop-on absolute top-2 left-2">
           <CheckboxField
             label={STUDIO_TILE.select(run.kind, n, of, run.prompt)}
             hideLabel
@@ -263,7 +360,7 @@ export function ResultTile(props: {
                 onClick={props.onStar}
                 className={tileAction(output.starred)}
               >
-                <Star size={14} aria-hidden fill={output.starred ? "currentColor" : "none"} />
+                <StarMark starred={output.starred} />
               </button>
             )}
             {props.onDelete && (

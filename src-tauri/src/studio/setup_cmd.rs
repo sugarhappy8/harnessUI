@@ -358,7 +358,7 @@ mod tests {
         prepare_download, remove_kept_files,
     };
     use crate::studio::setup_plan::PlanDeps;
-    use crate::studio::test_support::Scratch;
+    use crate::studio::test_support::{Scratch, sparse_file};
 
     const FLUX: &str = "hf:o/r:f.gguf";
     const INSTALLED_IDEOGRAM: &str = "hf:o/ideo:ideogram4-Q4_0.gguf";
@@ -522,12 +522,7 @@ mod tests {
                 std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
                 std::fs::write(dest, &bytes).unwrap();
                 if row.size_bytes > bytes.len() as u64 {
-                    std::fs::OpenOptions::new()
-                        .write(true)
-                        .open(dest)
-                        .unwrap()
-                        .set_len(row.size_bytes)
-                        .unwrap();
+                    sparse_file(dest, row.size_bytes);
                 }
             }
         }
@@ -577,10 +572,7 @@ mod tests {
             .unwrap();
         let file = destination(models, &c.repo, &c.path).unwrap();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::File::create(&file)
-            .unwrap()
-            .set_len(c.size)
-            .unwrap();
+        sparse_file(&file, c.size);
         let part = GenPart {
             role,
             repo: c.repo,
@@ -985,6 +977,102 @@ mod tests {
                 .code,
             "not_found"
         );
+    }
+
+    /// A change to a recipe of another family brings that recipe's own files: a decoder the
+    /// companion table lists for the old family only is not kept for its slot's name, while one
+    /// the table does not know, and the person's own, are.
+    #[tokio::test]
+    async fn another_recipe_does_not_keep_the_old_familys_companions() {
+        const TO: &str = "flux2-dev";
+        let vae_of = |p: &SetupPlanDto| {
+            p.slots
+                .iter()
+                .find(|s| s.role == GenRole::Vae)
+                .map(|s| (s.source, s.part.as_ref().unwrap().path.clone()))
+                .unwrap()
+        };
+        let mut t = harness_with(installed_generic_flux).await;
+        let flux2_vae = companion_part(&t.deps.models_dir, GenRole::Vae, "flux2-vae");
+        std::fs::remove_file(&flux2_vae.1).unwrap();
+        let p = t.setup_plan(installed(FLUX), recipe(TO)).await;
+        assert_eq!(vae_of(&p), (PartSource::Companion, flux2_vae.0.path));
+
+        fn with_vae(models: &Path, change: fn(&mut Value)) -> store::NewGenModel {
+            let mut row = installed_generic_flux(models);
+            let parts = row.parts.as_array_mut().unwrap();
+            change(parts.iter_mut().find(|p| p["role"] == "vae").unwrap());
+            row
+        }
+        let mut t =
+            harness_with(|models| with_vae(models, |vae| vae["sha256"] = json!("e".repeat(64))))
+                .await;
+        let p = t.setup_plan(installed(FLUX), recipe(TO)).await;
+        assert_eq!(vae_of(&p).0, PartSource::Installed);
+        let mut t =
+            harness_with(|models| with_vae(models, |vae| vae["local"] = vae["file"].clone())).await;
+        let p = t.setup_plan(installed(FLUX), recipe(TO)).await;
+        assert_eq!(vae_of(&p).0, PartSource::Installed);
+    }
+
+    /// Two recipes of one engine version can take different files: a change from LTX-2.3 to
+    /// LTX-2.5 brings that one's text encoder and decoders. A variant of the new recipe's own
+    /// file (here for a change back to 2.3) stays.
+    #[tokio::test]
+    async fn another_recipe_of_the_same_version_brings_its_own_files() {
+        const LTX: &str = "hf:o/ltx:ltx-dev.safetensors";
+        fn installed_ltx23(models: &Path) -> store::NewGenModel {
+            let bytes = fixture_bytes("ltx23");
+            let file = place(models, "o/ltx", "ltx-dev.safetensors", &bytes);
+            let main = GenPart {
+                role: GenRole::Diffusion,
+                repo: "o/ltx".into(),
+                revision: COMMIT.into(),
+                path: "ltx-dev.safetensors".into(),
+                size: bytes.len() as u64,
+                sha256: "f".repeat(64),
+                license: "apache-2.0".into(),
+                local: None,
+                folder: None,
+            };
+            row_of(
+                LTX,
+                "ltxav",
+                Some("ltx23-dev"),
+                store::GenSource::Search,
+                vec![
+                    (main, file),
+                    companion_part(models, GenRole::Llm, "gemma3-12b-q4km"),
+                    companion_part(models, GenRole::Vae, "ltx23-vae"),
+                    companion_part(models, GenRole::AudioVae, "ltx23-audio-vae"),
+                    companion_part(models, GenRole::EmbeddingsConnectors, "ltx23-connectors"),
+                ],
+            )
+        }
+        let mut t = harness_with(installed_ltx23).await;
+        let files = bundled().companions.files;
+        let path_of = |id: &str| &files.iter().find(|c| c.id == id).unwrap().path;
+        let p = t.setup_plan(installed(LTX), recipe("ltx25-dev")).await;
+        for (role, id) in [
+            (GenRole::Llm, "ltx25-gemma4-bf16"),
+            (GenRole::Vae, "ltx25-vae"),
+            (GenRole::AudioVae, "ltx25-audio-vae"),
+        ] {
+            let slot = p.slots.iter().find(|s| s.role == role).unwrap();
+            assert_eq!(slot.source, PartSource::Companion, "{role:?}");
+            assert_eq!(&slot.part.as_ref().unwrap().path, path_of(id));
+        }
+
+        let mut t = harness_with(|models| store::NewGenModel {
+            recipe_id: Some("ltx25-dev".into()),
+            ..installed_ltx23(models)
+        })
+        .await;
+        let p = t.setup_plan(installed(LTX), recipe("ltx23-dev")).await;
+        assert_eq!(p.to_fetch_bytes, 0, "{:?}", p.slots);
+        let llm = p.slots.iter().find(|s| s.role == GenRole::Llm).unwrap();
+        let q4km = path_of("gemma3-12b-q4km");
+        assert_eq!(&llm.part.as_ref().unwrap().path, q4km);
     }
 
     /// The plan of a change that fetches a gated repository's file, with no Hugging Face token,
@@ -1592,10 +1680,7 @@ mod tests {
                     std::fs::write(&file, &header).unwrap();
                     part.size = header.len() as u64;
                 } else {
-                    std::fs::File::create(&file)
-                        .unwrap()
-                        .set_len(part.size)
-                        .unwrap();
+                    sparse_file(&file, part.size);
                 }
                 parts.push((part, file));
             }

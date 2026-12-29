@@ -6,27 +6,10 @@ import { QUICK_ASK } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { SwitchField } from "../ui/SwitchField";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { SECONDARY_BUTTON } from "../studio/styles";
 import { SettingsCard } from "./SettingsPage";
-
-const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
-
-function keyEventToAccelerator(e: KeyboardEvent): string | null {
-  if (MODIFIER_KEYS.has(e.key)) return null;
-  const mods: string[] = [];
-  if (e.ctrlKey) mods.push("Control");
-  if (e.altKey) mods.push("Alt");
-  if (e.shiftKey) mods.push("Shift");
-  if (e.metaKey) mods.push("Super");
-  if (mods.length === 0) return null;
-  const key =
-    e.key === " "
-      ? "Space"
-      : e.key.length === 1
-        ? e.key.toUpperCase()
-        : e.key;
-  return [...mods, key].join("+");
-}
+import { keyEventToAccelerator } from "./accelerator";
+import { MAIN_BUTTON } from "./styles";
 
 export function QuickAskSettings() {
   const [settings, setSettings] = useState<QuickAskSettingsDto>({ shortcut: null, includeCopied: false });
@@ -106,14 +89,14 @@ export function QuickAskSettings() {
           <button
             type="button"
             onClick={() => void ipc.quickaskOpen().catch((err) => setError(toErrorInfo(err)))}
-            className={PRIMARY_BUTTON}
+            className={MAIN_BUTTON}
           >
             {QUICK_ASK.tryIt}
           </button>
         }
       >
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-xs">
+          <span className={`niche rounded-lg px-3 py-1.5 font-mono text-xs ${recording ? "outline-2 outline-accent" : ""}`}>
             {recording ? QUICK_ASK.shortcutRecording : (settings.shortcut ?? QUICK_ASK.shortcutOff)}
           </span>
           <button
@@ -135,6 +118,11 @@ export function QuickAskSettings() {
             </button>
           )}
         </div>
+        {settings.shortcut && settings.shortcutError && (
+          <p role="alert" className="mt-2 text-xs text-warning">
+            {QUICK_ASK.shortcutNotWorking}
+          </p>
+        )}
       </SettingsCard>
 
       <SettingsCard title="Clipboard">

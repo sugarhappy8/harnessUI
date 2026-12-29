@@ -91,9 +91,18 @@ it.
 
 ## Servers that need you to sign in
 
-Some hosted MCP servers ask you to sign in to your account (OAuth). harnessUI can't do that
-sign-in itself yet, so such a server stops with a message that says so. It can still be used
-through a small bridge, `mcp-remote`, which runs on this computer as a local server:
+Some hosted MCP servers ask you to sign in to your account (OAuth). Add such a server by its
+address, as any other hosted server (see [Adding a server](#adding-a-server)). It then shows
+**Needs sign-in**: in **Settings → MCP servers**, press **Sign in** next to it and finish in your
+browser within 5 minutes. The sign-in is kept in your system keychain. **Sign out** removes it.
+
+A server that takes a token instead, such as GitHub's hosted server, needs no sign-in: put the
+token in a header when you add the server, and harnessUI keeps the token in the keychain.
+
+### Servers that use the old SSE transport
+
+A server that only speaks the old HTTP+SSE transport can still be used through a small bridge,
+`mcp-remote`, which runs on this computer as a local server:
 
 1. Install Node.js from nodejs.org.
 2. Open **Settings → MCP servers → Add servers** and paste a configuration like this one. Put
@@ -112,20 +121,16 @@ through a small bridge, `mcp-remote`, which runs on this computer as a local ser
    ```
 
 3. Press **Check**, tick the box next to the warning about local servers, and press **Add server**.
-   The app starts the server, and your browser opens the service's sign-in page: sign in there
-   as soon as it opens. The app waits about a minute for the server to start, so finish the
-   sign-in within that time. The first start is the slowest, because `npx` downloads the bridge
-   then (see [Troubleshooting](#troubleshooting)).
+   The app starts the server. If the service needs you to sign in, your browser opens its sign-in
+   page: sign in there as soon as it opens. The app waits about a minute for the server to start,
+   so finish the sign-in within that time. The first start is the slowest, because `npx` downloads
+   the bridge then (see [Troubleshooting](#troubleshooting)).
 4. Turn the server's tools on in a chat, as for any other server (see
    [Using its tools](#using-its-tools)).
 
 **Warning:** `mcp-remote` keeps your sign-in in a folder called `.mcp-auth` in your home folder,
 not in the keychain. Anyone who can read that folder can use your sign-in. To sign out, delete
 the folder. It is a hidden folder on a Mac: in Finder, press Command-Shift-period to show it.
-
-A server that takes a token instead, such as GitHub's hosted server, doesn't need the bridge. Add
-its address the usual way (see [Adding a server](#adding-a-server)), put the token in a header,
-and harnessUI keeps the token in the keychain.
 
 ## Troubleshooting
 
@@ -137,15 +142,19 @@ and the last lines of its error output next to any start-up error.
 | "This server needs Node.js, which isn't installed" | Install Node.js from nodejs.org, then press Restart. The same message names uv/Python or Docker when those are missing. |
 | It stays on Starting for a while the first time | `npx -y` and `uvx` download the server on first use; the app waits up to 60 seconds. |
 | The server did not finish starting within 60 seconds | The app stops a server that has not started within a minute. Press **Restart**, and sign in again if your browser asks you to. The bridge is usually downloaded by then, so the second start is quicker. |
-| "uses the legacy SSE transport, which is not supported" | The server only speaks the old HTTP+SSE transport. Run it through the `mcp-remote` bridge as a local server instead; [Servers that need you to sign in](#servers-that-need-you-to-sign-in) has the steps. |
-| "this server requires signing in (OAuth), which this app does not support yet" | Run it through the `mcp-remote` bridge: see [Servers that need you to sign in](#servers-that-need-you-to-sign-in). A server that takes a token in a header needs no bridge. |
+| "uses the legacy SSE transport, which is not supported" | The server only speaks the old HTTP+SSE transport. Run it through the `mcp-remote` bridge as a local server instead; [Servers that use the old SSE transport](#servers-that-use-the-old-sse-transport) has the steps. |
+| "this server needs you to sign in: open Settings, MCP servers and choose Sign in" | Press **Sign in**: see [Servers that need you to sign in](#servers-that-need-you-to-sign-in). |
+| "the server did not accept the Authorization header in this server's configuration" | The token in the header is wrong or no longer valid. Remove the server and add it again with a new token. |
+| "which only the app this config was written for can fill in" | The configuration has a placeholder such as `${input:token}` or `${env:TOKEN}` that harnessUI does not fill in. Put the real value in its place; the app moves it to the keychain when you save. |
 | macOS asks to install developer tools | The app never runs Apple's `python3` or `git` stubs; install the Command Line Tools (`xcode-select --install`) or a real Python. |
 | A tool is greyed out with a schema error | The server's input schema uses something the app refuses for safety (for example a `$ref` to another file or URL). Ask the server's author to inline it. |
 
+## Prompts and resources
+
+A connected server's prompts are in the message box's `/` list and `+` menu. Its resources are
+under `@`, with a preview before one is attached.
+
 ## What is not supported in version 1
 
-MCP resources and prompts, skills served over MCP, `.mcpb` bundles, the legacy HTTP+SSE
-transport, and signing in (OAuth) to a remote server. A server that needs a sign-in can still be
-used through the bridge in [Servers that need you to sign in](#servers-that-need-you-to-sign-in).
-Servers that ask the app to sample from the model are refused; a
+Skills served over MCP, `.mcpb` bundles, and the legacy HTTP+SSE transport. Servers that ask the app to sample from the model are refused; a
 request for roots gets an empty list; a request for user input is declined.

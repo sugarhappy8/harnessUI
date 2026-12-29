@@ -612,19 +612,23 @@ fn prune_audit_older_than(conn: &mut Connection, cutoff_ms: i64) -> Result<u64, 
         "INSERT OR REPLACE INTO audit_erase_ticket (id, allowed_before) VALUES (1, ?1)",
         [cutoff_ms],
     )?;
-    // Delete child rows first so self-referencing parent_audit_id FKs stay valid.
-    let children = tx.execute(
-        "DELETE FROM audit_log WHERE ts < ?1 AND parent_audit_id IS NOT NULL",
-        [cutoff_ms],
-    )?;
-    let parents = tx.execute(
-        "DELETE FROM audit_log WHERE ts < ?1 \
-         AND id NOT IN (SELECT parent_audit_id FROM audit_log WHERE parent_audit_id IS NOT NULL)",
-        [cutoff_ms],
-    )?;
+    // Only rows no other row refers to can go (parent_audit_id is a foreign key). Rows chain
+    // more than one level, so each pass frees the next one's rows, until none is left.
+    let mut deleted = 0;
+    loop {
+        let n = tx.execute(
+            "DELETE FROM audit_log WHERE ts < ?1 AND NOT EXISTS \
+             (SELECT 1 FROM audit_log c WHERE c.parent_audit_id = audit_log.id)",
+            [cutoff_ms],
+        )?;
+        if n == 0 {
+            break;
+        }
+        deleted += n;
+    }
     tx.execute("DELETE FROM audit_erase_ticket", [])?;
     tx.commit()?;
-    Ok((children + parents) as u64)
+    Ok(deleted as u64)
 }
 
 fn erase_audit_history(conn: &mut Connection) -> Result<u64, StoreError> {
@@ -1171,5 +1175,41 @@ mod tests {
         assert_eq!(erased, 3);
         let rows = store.list_audit(AuditQuery::default()).await.expect("list");
         assert!(rows.is_empty());
+    }
+
+    /// Rows chain more than one level (a retry of a retry). A chain is pruned whole, and one
+    /// that a kept row refers to is kept whole.
+    #[tokio::test]
+    async fn pruning_copes_with_chains_of_linked_rows() {
+        let store = open_with_chat().await;
+        let mut chains = Vec::new();
+        for times in [[1_000, 1_100, 1_200], [1_000, 1_100, 5_000]] {
+            let mut parent = None;
+            let mut ids = Vec::new();
+            for ts in times {
+                let mut row = entry("make_picture", AuditDecision::AllowOnce);
+                row.ts = Some(ts);
+                row.parent_audit_id = parent;
+                let id = store.append_audit(row).await.expect("append");
+                parent = Some(id);
+                ids.push(id);
+            }
+            chains.push(ids);
+        }
+        let mut alone = entry("read_file", AuditDecision::AllowOnce);
+        alone.ts = Some(1_000);
+        store.append_audit(alone).await.expect("append");
+
+        let pruned = store.prune_audit_older_than(2_000).await.expect("prune");
+        assert_eq!(pruned, 4);
+        let left: Vec<AuditId> = store
+            .list_audit(AuditQuery::default())
+            .await
+            .expect("list")
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(left.len(), 3);
+        assert!(chains[1].iter().all(|id| left.contains(id)));
     }
 }

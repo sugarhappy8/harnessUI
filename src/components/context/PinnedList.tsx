@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ListMotion } from "../light/ListMotion";
+import { MovingLight } from "../light/MovingLight";
 import { ChipGroup } from "../ui/ChipGroup";
 import { FOCUS_RING } from "../ui/styles";
 import { Tip } from "../ui/Tip";
@@ -44,6 +46,7 @@ function ScopeSwitch(props: {
   busy: boolean;
   onChange: (scope: PinScope) => void;
 }) {
+  const box = useRef<HTMLSpanElement>(null);
   const option = (scope: PinScope, label: string) => {
     const on = props.pin.scope === scope;
     return (
@@ -53,8 +56,7 @@ function ScopeSwitch(props: {
         disabled={props.busy}
         onClick={() => !on && props.onChange(scope)}
         className={
-          "px-2 py-0.5 text-xs " +
-          (on ? "bg-bg-muted font-medium text-fg" : "text-fg-muted hover:bg-bg-muted/70 hover:text-fg")
+          `rounded-[0.3125rem] px-2 py-0.5 text-xs ${FOCUS_RING} ` + (on ? "font-medium text-fg" : "text-fg-muted hover:text-fg")
         }
       >
         {label}
@@ -63,11 +65,13 @@ function ScopeSwitch(props: {
   };
   return (
     <span
+      ref={box}
       role="group"
       aria-label="Applies to"
-      className="inline-flex overflow-hidden rounded-md border border-border"
+      className="niche relative isolate inline-flex rounded-lg p-0.5"
       data-scope={dataScope(props.pin.scope)}
     >
+      <MovingLight within={box} watch={props.pin.scope} />
       {option("chat", PROJECT_WORDS.scopeChat)}
       {props.inProject && option("project", PROJECT_WORDS.scopeProject)}
       {option("everyChat", PROJECT_WORDS.scopeEveryChat)}
@@ -124,7 +128,8 @@ function PinItem(props: {
 
   return (
     <li
-      className="rounded-xl border border-border bg-surface p-3 text-sm shadow-soft"
+      className="slab rounded-xl p-3 text-sm"
+      data-item={pin.id}
       data-pin={pin.id}
       data-scope={dataScope(pin.scope)}
       aria-label={`Pinned instruction ${props.index + 1}`}
@@ -137,9 +142,10 @@ function PinItem(props: {
             onKeyDown={onKey}
             rows={3}
             autoFocus
+            data-pin-edit
             aria-label="Pinned instruction"
             aria-describedby={counterId}
-            className={`w-full resize-y rounded-lg border border-border bg-bg p-2 text-sm focus:border-accent ${FOCUS_RING}`}
+            className={`niche w-full resize-y rounded-lg p-2 text-sm ${FOCUS_RING}`}
           />
           <div className="flex items-center gap-2">
             <CharCounter text={draft} max={props.maxChars} id={counterId} />
@@ -285,6 +291,7 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
     if (await run(() => api.addPin(target, text, activeScope))) setText("");
   };
 
+  const rows = useRef<HTMLOListElement>(null);
   const firstProjectIdx = !isProjectMode && props.projectName ? pins.findIndex((p) => p.scope === "project") : -1;
 
   return (
@@ -309,7 +316,7 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
 
       {pins.length === 0 && list !== null && <p className="text-sm text-fg-muted">Nothing is pinned yet.</p>}
       {pins.length > 0 && (
-        <ol className="space-y-2" aria-label="Pinned instructions">
+        <ol ref={rows} className="relative space-y-2" aria-label="Pinned instructions">
           {pins.map((pin, i) => (
             <div key={pin.id} className="contents">
               {i === firstProjectIdx && props.projectName && (
@@ -335,6 +342,7 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
           ))}
         </ol>
       )}
+      <ListMotion list={rows} items={pins.map((p) => p.id)} />
 
       {error && (
         <p className="text-sm text-danger" data-pin-error>
@@ -342,7 +350,7 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
         </p>
       )}
 
-      <div className="space-y-2 rounded-xl border border-border bg-surface p-3 shadow-soft">
+      <div className="slab space-y-2 rounded-xl p-3">
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -357,7 +365,7 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
           placeholder={full ? `${max} of ${max}: unpin one to add another.` : "An instruction to keep, such as “Answer in British English.”"}
           aria-label="New pinned instruction"
           aria-describedby="new-pin-count"
-          className={`w-full resize-y rounded-lg border border-border bg-bg p-2 text-sm focus:border-accent disabled:opacity-60 ${FOCUS_RING}`}
+          className={`niche w-full resize-y rounded-lg p-2 text-sm disabled:opacity-60 ${FOCUS_RING}`}
         />
         <div className="flex flex-wrap items-center gap-3">
           <CharCounter text={text} max={maxChars} id="new-pin-count" />

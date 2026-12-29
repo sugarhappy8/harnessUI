@@ -116,29 +116,6 @@ const CLASSIFIED_TABLES: &[&str] = &[
     "skills",
 ];
 
-fn sqlite_ro_uri(path: &Path) -> Result<String, ReconcileError> {
-    let s = path
-        .to_str()
-        .ok_or_else(|| ReconcileError::Schema("path is not valid UTF-8".into()))?;
-    let mut norm = s.replace('\\', "/");
-    if !norm.starts_with('/') {
-        norm.insert(0, '/');
-    }
-    let mut encoded = String::with_capacity(norm.len() + 16);
-    encoded.push_str("file:");
-    for b in norm.bytes() {
-        match b {
-            b'?' => encoded.push_str("%3F"),
-            b'#' => encoded.push_str("%23"),
-            b'%' => encoded.push_str("%25"),
-            b' ' => encoded.push_str("%20"),
-            _ => encoded.push(b as char),
-        }
-    }
-    encoded.push_str("?mode=ro");
-    Ok(encoded)
-}
-
 fn check_version(conn: &Connection, schema: &str, expected: i64) -> Result<(), ReconcileError> {
     let ver: i64 = conn.pragma_query_value(Some(schema), "user_version", |r| r.get(0))?;
     if ver != expected {
@@ -166,7 +143,8 @@ pub fn reconcile(
 
     check_version(&conn, "main", expected)?;
 
-    let cur_uri = sqlite_ro_uri(current)?;
+    let cur_uri = crate::restore_check::sqlite_ro_uri(current)
+        .map_err(|e| ReconcileError::Schema(e.to_string()))?;
     conn.execute("ATTACH DATABASE ?1 AS cur", [&cur_uri])?;
     let res = (|| -> Result<ReconcileReport, ReconcileError> {
         check_version(&conn, "cur", expected)?;
@@ -1098,5 +1076,17 @@ mod tests {
             .unwrap();
         assert!(chat_seq >= 50);
         assert!(prov_seq >= 10);
+    }
+
+    #[test]
+    fn a_folder_name_with_non_ascii_letters_is_found() {
+        let dir = TempDir::new().unwrap();
+        let sub = dir.path().join("José 京");
+        std::fs::create_dir_all(&sub).unwrap();
+        let clean = sub.join("clean.db");
+        let cur = sub.join("cur.db");
+        drop(fresh_db(&clean));
+        drop(fresh_db(&cur));
+        reconcile(&clean, &cur, &default_rules(), 0, 1000).expect("reconcile");
     }
 }

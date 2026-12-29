@@ -378,8 +378,12 @@ fn model(
 /// diffusion-model tensor by its name under `model.diffusion_model.`.
 fn guard(version: SdVersion, dit: impl Fn(&str) -> Option<[u64; 4]>) -> Option<CannotRunReason> {
     match version {
-        // Lumina 2's caption embedder is Gemma-2-2B wide (2304); Z-Image's is 2560.
-        SdVersion::ZImage if dit("cap_embedder.0.weight").is_some_and(|ne| ne[0] == 2304) => {
+        // Lumina 2's caption embedder is Gemma-2-2B wide (2304); Z-Image's and Ming-Image's
+        // are 2560.
+        // It has no pad tokens, so the engine calls it Ming-Image.
+        SdVersion::ZImage | SdVersion::MingImage
+            if dit("cap_embedder.0.weight").is_some_and(|ne| ne[0] == 2304) =>
+        {
             Some(CannotRunReason::Lumina2)
         }
         SdVersion::Ltxav if dit("audio_patchify_proj.weight").is_none() => {
@@ -770,12 +774,12 @@ mod tests {
     }
 
     #[test]
-    fn lumina_2_is_refused_although_the_engine_calls_it_z_image() {
+    fn lumina_2_is_refused_although_the_engine_calls_it_ming_image() {
         assert_eq!(
             inspect(&fixture("lumina2")).kind,
             FileKind::CannotRun {
                 reason: CannotRunReason::Lumina2,
-                version: Some(SdVersion::ZImage)
+                version: Some(SdVersion::MingImage)
             }
         );
         assert!(matches!(
@@ -785,6 +789,31 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// HiDream-O1's own names start with `model.`, bare or in a checkpoint's wrapper.
+    #[test]
+    fn a_hidream_o1_file_is_a_model_with_and_without_its_wrapper() {
+        for (prefix, layout) in [
+            ("", Layout::DiffusionOnly),
+            ("model.diffusion_model.", Layout::Checkpoint),
+        ] {
+            let patch = format!("{prefix}model.x_embedder.proj1.weight");
+            let q = format!("{prefix}model.language_model.layers.0.self_attn.q_proj.weight");
+            let index = index_of(
+                FileFormat::Safetensors,
+                &[(&patch, &[1024, 3072]), (&q, &[4096, 4096])],
+            );
+            assert_eq!(
+                inspect(&index).kind,
+                FileKind::Model {
+                    version: SdVersion::HidreamO1,
+                    layout,
+                    embeds: Vec::new()
+                },
+                "{prefix:?}"
+            );
+        }
     }
 
     #[test]
@@ -956,7 +985,7 @@ mod tests {
             inspect(&prefixed(fixture("lumina2"))).kind,
             FileKind::CannotRun {
                 reason: CannotRunReason::Lumina2,
-                version: Some(SdVersion::ZImage)
+                version: Some(SdVersion::MingImage)
             }
         );
     }
@@ -1322,7 +1351,7 @@ mod tests {
                 "lumina2",
                 FileKind::CannotRun {
                     reason: CannotRunReason::Lumina2,
-                    version: Some(ZImage),
+                    version: Some(MingImage),
                 },
             ),
             (

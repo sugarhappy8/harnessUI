@@ -1,8 +1,10 @@
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { HandsFreePill } from "./HandsFreePill";
+import handsfreePage from "../../handsfree.html?raw";
 import type { HandsFreeStatus } from "../lib/types";
 import * as ipc from "../lib/ipc";
+import { DEFAULT_HANDSFREE_STATUS } from "../store/handsfree";
 import { setListenerFactory } from "../lib/talk/listener";
 import type { VadEvent } from "../lib/talk/vad";
 
@@ -329,6 +331,158 @@ describe("HandsFreePill", () => {
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   });
 
+  it("draws its page on a see-through body", () => {
+    // The unlayered `body` rule of styles.css beats a Tailwind utility; `body.overlay-body` does not lose.
+    expect(handsfreePage).toMatch(/<body class="overlay-body">/);
+  });
+
+  it("dismissing a local error leaves the running task alone", async () => {
+    vi.mocked(ipc.handsfreeConfirmAction).mockRejectedValue("Could not answer");
+    render(
+      <HandsFreePill
+        initialStatus={{
+          ...readyStatus,
+          phase: "confirming",
+          pendingConfirmation: {
+            id: "c1",
+            summary: "Type",
+            reason: "Asks first.",
+            targetApp: "Terminal",
+            actionKind: "type",
+          },
+        }}
+        embedded
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    expect(await screen.findByText("Could not answer")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Could not answer")).toBeNull();
+    expect(ipc.handsfreeStop).not.toHaveBeenCalled();
+  });
+
+  it("dismissing a failed run clears it", () => {
+    vi.mocked(ipc.handsfreeStop).mockResolvedValue(readyStatus);
+    render(<HandsFreePill initialStatus={{ ...readyStatus, phase: "error", error: "Broke" }} embedded />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(ipc.handsfreeStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a run when the pill is closed on it", async () => {
+    vi.mocked(ipc.handsfreeStop).mockResolvedValue(readyStatus);
+    render(<HandsFreePill initialStatus={{ ...readyStatus, phase: "guiding", caption: "Here" }} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close Hands free" }));
+    });
+    expect(ipc.handsfreeStop).toHaveBeenCalledTimes(1);
+    expect(ipc.handsfreeClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a task that was sent and has not begun when the pill is closed on it", async () => {
+    vi.mocked(ipc.handsfreeStop).mockResolvedValue(readyStatus);
+    let answer!: (s: HandsFreeStatus) => void;
+    vi.mocked(ipc.handsfreeStartTask).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    render(<HandsFreePill initialStatus={readyStatus} />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Open Notes" } });
+    fireEvent.submit(input.closest("form")!);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close Hands free" }));
+    });
+    expect(ipc.handsfreeStop).toHaveBeenCalledTimes(1);
+    // Answered (stopped): nothing is left to stop.
+    await act(async () => answer(readyStatus));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close Hands free" }));
+    });
+    expect(ipc.handsfreeStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the last task's result out again after a start that was refused", async () => {
+    const done: HandsFreeStatus = { ...readyStatus, phase: "done", goal: "Open Notes", caption: "Notes is open." };
+    vi.mocked(ipc.handsfreeStatus).mockImplementation(async () => ({ ...done }));
+    vi.mocked(ipc.handsfreeStartTask).mockRejectedValue({ code: "vision_required", message: "Load a vision model first." });
+    render(<HandsFreePill />);
+    await waitFor(() => expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(1));
+    const submit = async (goal: string) => {
+      const input = screen.getByRole("textbox");
+      fireEvent.change(input, { target: { value: goal } });
+      await act(async () => void fireEvent.submit(input.closest("form")!));
+    };
+    await submit("Open Mail");
+    expect(screen.getByText("Load a vision model first.")).toBeTruthy();
+    const read = vi.mocked(ipc.handsfreeStatus).mock.calls.length;
+    await act(async () => void fireEvent.focus(window));
+    expect(ipc.handsfreeStatus).toHaveBeenCalledTimes(read + 1);
+    expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(1);
+    // Taken, the same goal with the same result is read out.
+    vi.mocked(ipc.handsfreeStartTask).mockResolvedValue({ ...done });
+    await submit("Open Notes");
+    expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the answer to a new instruction out once when its state event comes first", async () => {
+    let emit!: (status: HandsFreeStatus) => void;
+    vi.mocked(ipc.onHandsFreeState).mockImplementationOnce(async (cb) => {
+      emit = cb;
+      return () => undefined;
+    });
+    const acting: HandsFreeStatus = { ...readyStatus, phase: "acting", goal: "Open Notes", caption: "Opening Notes" };
+    const adjusting: HandsFreeStatus = { ...acting, caption: "Got it — adjusting course…" };
+    vi.mocked(ipc.handsfreeStatus).mockImplementation(async () => ({ ...acting }));
+    render(<HandsFreePill />);
+    await waitFor(() => expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(1));
+    let answer!: (status: HandsFreeStatus) => void;
+    vi.mocked(ipc.handsfreeSteer).mockImplementation(() => new Promise((done) => (answer = done)));
+    const steer = async (text: string) => {
+      const input = screen.getByRole("textbox");
+      fireEvent.change(input, { target: { value: text } });
+      await act(async () => void fireEvent.submit(input.closest("form")!));
+      await act(async () => emit({ ...adjusting }));
+      await act(async () => answer({ ...adjusting }));
+      // Nothing waits behind it either: a refused or finished clip starts the next one.
+      await act(async () => new Promise((done) => setTimeout(done, 0)));
+    };
+    await steer("Use the other folder");
+    expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(2);
+    expect(ipc.handsfreeSpeak).toHaveBeenLastCalledWith(expect.any(String), adjusting.caption);
+    // The same words for another instruction are read out again.
+    await steer("No, the first one");
+    expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads again whether a vision model is loaded when it gets the focus back", async () => {
+    vi.mocked(ipc.handsfreeStatus).mockResolvedValue({ ...readyStatus, supportsVision: false });
+    render(<HandsFreePill />);
+    expect(await screen.findByText("Needs a vision model")).toBeTruthy();
+    vi.mocked(ipc.handsfreeStatus).mockResolvedValue(readyStatus);
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText("Needs a vision model")).toBeNull());
+  });
+
+  it("shows live words without writing them over what was typed", async () => {
+    let emitVad!: (e: VadEvent) => void;
+    setListenerFactory(async (onEvent) => {
+      emitVad = onEvent;
+      return { setStrict: vi.fn(), pauseHearing: vi.fn(), close: vi.fn() };
+    });
+    vi.mocked(ipc.handsfreeStatus).mockResolvedValue(readyStatus);
+    render(<HandsFreePill />);
+    fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop listening" })).toBeTruthy());
+    act(() => emitVad({ type: "start" }));
+    const id = vi.mocked(ipc.handsfreeVoiceStart).mock.calls[0]![0];
+    act(() => tauriListeners.get("dictate-live-delta")!({ payload: { id, text: "open the" } }));
+    const box = screen.getByRole<HTMLInputElement>("textbox");
+    expect(box.placeholder).toBe("open the");
+    expect(box.value).toBe("");
+
+    act(() => emitVad({ type: "cancel" }));
+    expect(box.placeholder).not.toBe("open the");
+    expect(box.value).toBe("");
+    expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+  });
+
   it("shows physical microphones beyond index 4 even when 4 loopback devices exist", async () => {
     const { HandsFreeModelsTray } = await import("./HandsFreeModelsTray");
     render(
@@ -423,5 +577,24 @@ describe("HandsFreePill", () => {
       expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Open System Settings", "act", "balanced"),
     );
     clearRecentGoals();
+  });
+
+  it("says on its button and its line what it does, and stands still while it waits for the person", () => {
+    const at = (phase: HandsFreeStatus["phase"]) => {
+      const { container, unmount } = render(<HandsFreePill initialStatus={{ ...DEFAULT_HANDSFREE_STATUS, phase, stepIndex: 6, maxSteps: 24 }} />);
+      const sill = container.querySelector<HTMLElement>(".hf-sill");
+      const seen = {
+        tone: container.querySelector<HTMLElement>(".voice-orb")!.dataset.tone,
+        done: sill?.style.getPropertyValue("--done"),
+        going: sill?.hasAttribute("data-going"),
+      };
+      unmount();
+      return seen;
+    };
+    expect(at("thinking")).toEqual({ tone: "work", done: "0.25", going: true });
+    expect(at("acting")).toEqual({ tone: "act", done: "0.25", going: true });
+    expect(at("guiding")).toEqual({ tone: "work", done: "0.25", going: false });
+    expect(at("done")).toEqual({ tone: "done", done: "1", going: false });
+    expect(at("idle")).toEqual({ tone: "ready", done: undefined, going: undefined });
   });
 });

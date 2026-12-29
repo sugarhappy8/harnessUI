@@ -79,8 +79,9 @@ const ASIDE_POLL: Duration = Duration::from_millis(25);
 pub const IDLE_BEFORE_STEPPING_ASIDE: Duration = Duration::from_millis(1500);
 
 /// Called before every input action. `Err(reason)` refuses the action: the overlay is not
-/// visible on the active Space, the stop hotkey is not registered, …
-pub type ReadyCheck = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+/// visible on the active Space, the stop hotkey is not registered, … It is told the monitor
+/// the action is on (`None` for typing and keys), where the user must see the indicator.
+pub type ReadyCheck = Arc<dyn Fn(Option<&MonitorInfo>) -> Result<(), String> + Send + Sync>;
 
 /// The app's call that minimises its main window (see [`StepAside::minimise`]).
 pub type MinimiseFn = Arc<dyn Fn(i64, &tokio_util::sync::CancellationToken) + Send + Sync>;
@@ -1220,8 +1221,9 @@ impl ComputerServer {
         if let Some(check) = self.config.ready_check.clone() {
             // The app's check may wait for its main thread (showing the indicator, asking
             // AppKit whether it is on the active Space): not on an async worker.
+            let monitor = plan.monitor.clone();
             let r = tokio::select! {
-                r = Self::blocking(move || check()) => r,
+                r = Self::blocking(move || check(monitor.as_ref())) => r,
                 _ = ctx.cancel.cancelled() => return op_output(Err(OpError::Stopped)),
             };
             match r {

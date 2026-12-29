@@ -166,6 +166,15 @@ pub fn set_aside_checkpoints(data_dir: &Path, stamp: &str) -> std::io::Result<Op
     Ok(Some(dest))
 }
 
+/// Undoes [`set_aside_checkpoints`], for a database that was not replaced after all.
+pub fn put_back_checkpoints(data_dir: &Path, stamp: &str) {
+    let set_aside = data_dir.join(format!("{CHECKPOINTS_SET_ASIDE_PREFIX}{stamp}"));
+    let dest = data_dir.join(CHECKPOINTS_DIR);
+    if set_aside.is_dir() && !dest.exists() {
+        let _ = std::fs::rename(set_aside, dest);
+    }
+}
+
 /// Parses a `YYYYMMDD-HHMMSS` prefix into Unix milliseconds in UTC.
 fn parse_stamp_ms(raw: &str) -> Option<i64> {
     let stamp = raw.get(..15)?;

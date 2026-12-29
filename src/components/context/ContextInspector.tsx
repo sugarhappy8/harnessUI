@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { ChevronDown, ChevronRight, Copy, Eye } from "lucide-react";
+import { ChevronRight, Eye } from "lucide-react";
 import { toErrorInfo, useApp } from "../../store/app";
 import { aboutWords } from "../../lib/words";
+import { FOCUS_RING } from "../ui/styles";
+import { CopyMark, useCopied } from "../light/Copied";
+import { Meter } from "../light/Meter";
+import { Progress } from "../light/Progress";
+import { Reveal } from "../light/Reveal";
+import { Skeleton, SkeletonLines } from "../light/Skeleton";
 import * as api from "./api";
 import type { ContextSection, ContextView } from "./types";
 
@@ -38,30 +44,28 @@ export function copyAllText(view: ContextView): string {
   return lines.join("\n");
 }
 
-function SectionRow(props: { section: ContextSection }) {
+function SectionRow(props: { section: ContextSection; nCtx: number | null }) {
   const s = props.section;
   const [open, setOpen] = useState(false);
   const empty = s.text === "";
   const cut = s.text.length > DRAWN_CHARS;
   const panel = `context-section-${s.id}`;
   return (
-    <li className="rounded-lg border border-border bg-surface" data-section={s.id}>
+    <li className="slab rounded-lg" data-section={s.id}>
       <button
         type="button"
         aria-expanded={open}
         aria-controls={panel}
         disabled={empty}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-start gap-2 px-2.5 py-2 text-left text-sm disabled:cursor-default"
+        className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-sm disabled:cursor-default ${FOCUS_RING}`}
       >
         <span className="mt-0.5 text-fg-muted">
-          {empty ? (
-            <ChevronRight size={14} aria-hidden className="opacity-30" />
-          ) : open ? (
-            <ChevronDown size={14} aria-hidden />
-          ) : (
-            <ChevronRight size={14} aria-hidden />
-          )}
+          <ChevronRight
+            size={14}
+            aria-hidden
+            className={`transition-transform duration-200 ${empty ? "opacity-30" : open ? "rotate-90" : ""}`}
+          />
         </span>
         <span className="min-w-0 flex-1">
           <span className="font-medium">{s.title}</span>
@@ -70,12 +74,14 @@ function SectionRow(props: { section: ContextSection }) {
           </span>
         </span>
         {s.tokens !== null && (
-          <span className="shrink-0 text-xs text-fg-muted tabular-nums" data-section-tokens>
-            {grouped(s.tokens)} tokens
+          <span className="flex shrink-0 flex-col items-end gap-1.5 text-xs text-fg-muted tabular-nums">
+            <span data-section-tokens>{grouped(s.tokens)} tokens</span>
+            {/* Its share of what the model can remember. */}
+            {props.nCtx !== null && <Meter value={s.tokens / Math.max(1, props.nCtx)} />}
           </span>
         )}
       </button>
-      {open && (
+      <Reveal open={open}>
         <div id={panel} className="border-t border-border px-2.5 py-2">
           <pre className="max-h-96 overflow-auto rounded-md bg-bg p-2 font-mono text-xs whitespace-pre-wrap break-words">
             {cut ? s.text.slice(0, DRAWN_CHARS) : s.text}
@@ -86,7 +92,7 @@ function SectionRow(props: { section: ContextSection }) {
             </p>
           )}
         </div>
-      )}
+      </Reveal>
     </li>
   );
 }
@@ -94,10 +100,10 @@ function SectionRow(props: { section: ContextSection }) {
 function Bar(props: { used: number; of: number; mark?: number }) {
   const pct = (n: number) => `${Math.min(100, Math.max(0, (n / Math.max(1, props.of)) * 100))}%`;
   return (
-    <div className="relative h-1.5 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
-      <div className="h-full rounded-full bg-accent" style={{ width: pct(props.used) }} />
+    <div className="relative" aria-hidden>
+      <Progress value={props.used / Math.max(1, props.of)} />
       {props.mark !== undefined && (
-        <div className="absolute top-0 h-full w-px bg-fg-muted" style={{ left: pct(props.mark) }} />
+        <div className="absolute -inset-y-0.5 w-px bg-fg-muted" style={{ left: pct(props.mark) }} />
       )}
     </div>
   );
@@ -105,18 +111,26 @@ function Bar(props: { used: number; of: number; mark?: number }) {
 
 /** Exactly what the next request of the chat would contain, section by section, with
  *  token estimates, the total against the model's context and what would be left out
- *  next. Read again when the chat, its tools, its pins or its task change, or a turn ends. */
+ *  next. Read again when the chat, its model, its tools, its pins or its task change, a model is
+ *  loaded or unloaded, or a turn ends. */
 export function ContextInspector(props: { chatId: number }) {
   const { chatId } = props;
   const [view, setView] = useState<ContextView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedNow, flashCopied] = useCopied();
+  const copied = copiedNow !== null;
   const [version, setVersion] = useState(0);
   const latest = useRef(0);
   const running = useApp((s) => s.generation?.chatId === chatId);
   const lastMessage = useApp((s) => {
     const m = s.detail?.chat.id === chatId ? s.detail.messages : undefined;
     return m && m.length > 0 ? m[m.length - 1]!.id : null;
+  });
+  // The chat's model and system prompt, and what is loaded with how much room.
+  const setup = useApp((s) => {
+    const chat = s.detail?.chat.id === chatId ? s.detail.chat : null;
+    const rt = s.runtime;
+    return JSON.stringify([chat?.modelRef, chat?.systemPrompt, rt?.state, rt?.modelPath, rt?.nCtx]);
   });
 
   // Read the view; a newer read wins over an older one.
@@ -134,7 +148,7 @@ export function ContextInspector(props: { chatId: number }) {
         if (seq === latest.current) setError(toErrorInfo(err).message);
       },
     );
-  }, [chatId, running, lastMessage, version]);
+  }, [chatId, running, lastMessage, setup, version]);
 
   // What else changes the next request.
   useEffect(() => {
@@ -175,16 +189,13 @@ export function ContextInspector(props: { chatId: number }) {
           onClick={() => {
             if (!view) return;
             void copy(copyAllText(view)).then(
-              () => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              },
+              () => flashCopied("all"),
               (err: unknown) => setError(toErrorInfo(err).message),
             );
           }}
           className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40"
         >
-          <Copy size={13} aria-hidden />
+          <CopyMark copied={copied} size={13} />
           {copied ? "Copied" : "Copy all"}
         </button>
       </header>
@@ -194,13 +205,19 @@ export function ContextInspector(props: { chatId: number }) {
           {error}
         </p>
       )}
+      {!view && !error && !running && (
+        <div className="space-y-3">
+          <Skeleton rests className="h-16" />
+          <SkeletonLines rests lines={3} />
+        </div>
+      )}
       {view && (
         <>
           <p className="text-xs text-fg-muted" data-inspector-model>
             {view.model}
           </p>
           {totals && (
-            <div className="space-y-2 rounded-lg border border-border bg-surface p-2.5 text-xs" data-inspector-totals>
+            <div className="slab space-y-2 rounded-lg p-2.5 text-xs" data-inspector-totals>
               <p>
                 <span className="font-medium tabular-nums">
                   About {grouped(totals.tokens)} of {grouped(totals.nCtx)} tokens
@@ -239,7 +256,7 @@ export function ContextInspector(props: { chatId: number }) {
           ))}
           <ul className="space-y-1.5" aria-label="Sections of the next request">
             {view.sections.map((s) => (
-              <SectionRow key={s.id} section={s} />
+              <SectionRow key={s.id} section={s} nCtx={totals?.nCtx ?? null} />
             ))}
           </ul>
         </>

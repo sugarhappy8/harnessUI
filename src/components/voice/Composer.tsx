@@ -232,7 +232,10 @@ export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () 
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.nativeEvent.isComposing) return;
+            if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+            // The Enter that accepts an input method's word. On macOS the composition has ended by
+            // then, and only the key's code (229) tells.
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
             e.preventDefault();
             // Held down, it repeats: one press is one clip.
             if (!e.repeat) create();

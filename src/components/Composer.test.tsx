@@ -1165,3 +1165,173 @@ describe("Composer / list and MCP items (0.6.5 B14/C5)", () => {
   });
 });
 
+// [0.7 fixes] What the box does late, or before any chat is open, belongs to one chat.
+describe("the box's actions and the chat they are for", () => {
+  const list = () => screen.findByRole("listbox", { name: "Actions and prompts" });
+  const sent = vi.fn(async () => true);
+  const ui = (chatId: number | null) => (
+    <Composer busy={false} disabledReason={null} chatId={chatId} onSend={sent} onStop={() => undefined} />
+  );
+  const theBox = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+  /** `newChat` as the store does it: the first screen's draft goes to chat 9. */
+  const newChat = vi.fn(async () => {
+    const { adoptNewChatDraft } = await import("../store/drafts");
+    useApp.setState({ activeChatId: 9 });
+    adoptNewChatDraft(9);
+  });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useApp.setState({ activeChatId: null, newChat });
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState(INITIAL_APP, true);
+  });
+
+  /** Chooses the "/" list's row for `query` on the first screen. */
+  async function chooseOnFirstScreen(query: string) {
+    render(ui(null));
+    type(theBox(), query);
+    await list();
+    fireEvent.keyDown(theBox(), { key: "Enter" });
+    await waitFor(() => expect(newChat).toHaveBeenCalledTimes(1));
+  }
+
+  it("Add a folder… on the first screen makes the chat and approves the folder for it alone", async () => {
+    await chooseOnFirstScreen("/folder");
+    await waitFor(() => expect(ipcMock.approveFolder).toHaveBeenCalledTimes(1));
+    expect(ipcMock.approveFolder).toHaveBeenCalledWith(9);
+  });
+
+  it("Tools… and Instructions… on the first screen open in the chat made for them", async () => {
+    const { useHeader } = await import("../store/header");
+    useHeader.setState({ toolsOpen: false, panelMounted: true });
+    await chooseOnFirstScreen("/tools");
+    await waitFor(() => expect(useHeader.getState().toolsOpen).toBe(true));
+    cleanup();
+    newChat.mockClear();
+    useApp.setState({ activeChatId: null });
+    const asked: unknown[] = [];
+    const onAsk = (e: Event) => asked.push((e as CustomEvent<unknown>).detail);
+    window.addEventListener("app:open-chat-instructions", onAsk);
+    await chooseOnFirstScreen("/instructions");
+    await waitFor(() => expect(asked).toEqual([9]));
+    window.removeEventListener("app:open-chat-instructions", onAsk);
+  });
+
+  it("the dialog for a prompt's blanks goes when another chat is opened, and writes nothing there", async () => {
+    ipcMock.listSavedPrompts.mockResolvedValue([{ id: 1, name: "Letter", text: "Dear {name}" }] as never);
+    const view = render(ui(3));
+    type(theBox(), "/Letter");
+    await screen.findByRole("option", { name: /Letter/ });
+    fireEvent.keyDown(theBox(), { key: "Enter" });
+    await screen.findByRole("dialog");
+    view.rerender(ui(4));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(useDrafts.getState().byChat["4"]).toBeUndefined();
+  });
+
+  it("a prompt with instructions but no model starts its chat with the open chat's model", async () => {
+    ipcMock.listSavedPrompts.mockResolvedValue([
+      { id: "sp_1", name: "Letter", text: "Hi", modelRef: null, systemPrompt: "Be brief.", tools: null },
+    ] as never);
+    ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9 });
+    useApp.setState({
+      runtime: null,
+      detail: { chat: { id: 3, modelRef: "remote:1:m" } } as never,
+      refreshChats: async () => undefined,
+      openChat: async () => undefined,
+    });
+    render(ui(3));
+    type(theBox(), "/Letter");
+    await screen.findByRole("option", { name: /Letter/ });
+    fireEvent.keyDown(theBox(), { key: "Enter" });
+    await waitFor(() => expect(ipcMock.startChatWithPrompt).toHaveBeenCalledWith("sp_1", "remote:1:m"));
+  });
+
+  it("the / list's saved prompts load in React's strict mode too", async () => {
+    ipcMock.listSavedPrompts.mockResolvedValue([{ id: 1, name: "Letter", text: "Hi" }] as never);
+    const { StrictMode } = await import("react");
+    render(<StrictMode>{ui(3)}</StrictMode>);
+    type(theBox(), "/Letter");
+    await screen.findByRole("option", { name: /Letter/ });
+  });
+
+  it("a preview whose dialog was closed does not open later, and leaves the next dialog usable", async () => {
+    let answer: (p: unknown) => void = () => undefined;
+    ipcMock.previewMcpPrompt.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    ipcMock.listMcpPrompts.mockResolvedValue([
+      { server: "docs", name: "review", title: "Review", description: null, arguments: [{ name: "topic", required: true }] },
+    ] as never);
+    render(ui(3));
+    const openDialog = async () => {
+      type(theBox(), "/Review");
+      await screen.findByRole("option", { name: /Review/ });
+      fireEvent.keyDown(theBox(), { key: "Enter" });
+      return screen.findByRole("dialog");
+    };
+    const dialog = await openDialog();
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "x" } });
+    fireEvent.submit(dialog.querySelector("form")!);
+    expect(ipcMock.previewMcpPrompt).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await openDialog();
+    expect((screen.getByRole("dialog").querySelector("input") as HTMLInputElement).disabled).toBe(false);
+    await act(async () => answer({ previewId: "p1", server: "docs", name: "review", text: "LATE", truncated: false }));
+    expect(screen.queryByText("LATE")).toBeNull();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("a suggestion goes after what is typed, and gives way to the next suggestion", () => {
+    const compose = (detail: string) => act(() => void window.dispatchEvent(new CustomEvent("app:compose", { detail })));
+    render(ui(3));
+    compose("Research the web");
+    compose("Summarise a file");
+    expect(theBox().value).toBe("Summarise a file");
+    type(theBox(), "A long message");
+    compose("Research the web");
+    expect(theBox().value).toBe("A long message\n\nResearch the web");
+  });
+
+  it("Enter that accepts an input method's word does not send (WebKit: keyCode 229, not composing)", () => {
+    render(ui(3));
+    type(theBox(), "にほん");
+    fireEvent.keyDown(theBox(), { key: "Enter", keyCode: 229 });
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("an audio file's words that come after another chat was opened go to the chat it is in", async () => {
+    const { setDictateApi, useDictate } = await import("../store/dictate");
+    let heard: (r: { text: string }) => void = () => undefined;
+    setDictateApi({
+      status: () => Promise.resolve({ offer: null, installed: { catalogId: "x", name: "x" }, downloadGroup: null }),
+      transcribe: () => new Promise((resolve) => (heard = resolve)),
+      cancel: () => Promise.resolve(),
+      download: () => Promise.resolve("g1"),
+    });
+    try {
+      const view = render(ui(3));
+      type(theBox(), "Half a message");
+      const file = new File([new Uint8Array(3)], "memo.mp3", { type: "audio/mpeg" });
+      fireEvent.paste(theBox(), { clipboardData: { files: [file] } });
+      fireEvent.click(await screen.findByRole("button", { name: "Turn into text" }));
+      await waitFor(() => expect(useDictate.getState()).toBeTruthy());
+      await act(async () => undefined);
+      view.rerender(ui(4));
+      type(theBox(), "Chat four");
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+        heard({ text: "from the file" });
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(theBox().value).toBe("Chat four");
+      view.rerender(ui(3));
+      expect(theBox().value).toBe("Half a message from the file");
+      expect(screen.queryByText("memo.mp3")).toBeNull();
+    } finally {
+      setDictateApi(null);
+      useDictate.setState({ status: null, notice: null });
+    }
+  });
+});

@@ -327,7 +327,7 @@ pub fn classify_load_with_speedup(
 /// [0.5.0 D1.4c] Whether the load failed during the `spec_model` stage because of a bad
 /// speed-up file (`failed to load draft model` or `failed to create MTP context`,
 /// `server-context.cpp`). Allocation failures during the draft load still report
-/// `OutOfMemory` so GPU step-down can recover.
+/// `OutOfMemory`, so the supervisor can make room or load without the file.
 fn speedup_file_failure(lines: &[Line<'_>], speedup: Option<&str>) -> Option<LoadFailure> {
     let draft_failed = lines.iter().any(|line| {
         if line.func != "load_model" {

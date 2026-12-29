@@ -298,7 +298,8 @@ export type LoadStage =
   // [0.0.7 P2] `memory`: left out because there was not enough memory for it too (the file is fine).
   | { kind: "retryingWithoutImageFile"; memory?: boolean }
   // [0.6.0 D1.4c] Loaded again with n-gram speculation after its speed-up file could not be read.
-  | { kind: "retryingWithoutSpeedUp" };
+  // `memory`: left out because there was not enough memory for it too (the file is fine).
+  | { kind: "retryingWithoutSpeedUp"; memory?: boolean };
 
 /** "Use the graphics card": All of it, As much as fits, Don't use it. */
 export type GpuUse = "all" | "fit" | "off";

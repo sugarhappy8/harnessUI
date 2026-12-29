@@ -166,20 +166,22 @@ pub fn bits_per_weight(label: &str) -> Option<f32> {
     Some(match l {
         "F32" => 32.0,
         "F16" | "BF16" => 16.0,
+        "Q8_K_XL" | "Q8_K_P" => 9.0,
         "Q8_0" => 8.5,
-        "Q6_K" => 6.56,
-        "Q5_K_M" | "Q5_K_L" | "Q5_K_XL" => 5.7,
+        "Q6_K" | "Q6_K_M" | "Q6_K_L" | "Q6_K_XL" | "Q6_K_P" => 6.56,
+        // A plain `Q5_K`, `Q4_K` or `Q3_K` is the `_M` form.
+        "Q5_K" | "Q5_K_M" | "Q5_K_L" | "Q5_K_XL" | "Q5_K_P" => 5.7,
         "Q5_K_S" | "Q5_0" | "Q5_1" => 5.5,
-        "Q4_K_M" | "Q4_K_L" | "Q4_K_XL" => 4.85,
-        "Q4_K_S" | "Q4_0" | "Q4_1" | "IQ4_NL" => 4.5,
+        "Q4_K" | "Q4_K_M" | "Q4_K_L" | "Q4_K_XL" | "Q4_K_P" => 4.85,
+        "Q4_K_S" | "Q4_0" | "Q4_1" | "Q4_0_4_4" | "Q4_0_4_8" | "Q4_0_8_8" | "IQ4_NL" => 4.5,
         "MXFP4" | "MXFP4_MOE" => 4.25,
         "IQ4_XS" => 4.25,
         "Q3_K_L" | "Q3_K_XL" => 4.0,
-        "Q3_K_M" => 3.9,
+        "Q3_K" | "Q3_K_M" | "Q3_K_P" => 3.9,
         "IQ3_M" | "IQ3_S" => 3.5,
         "Q3_K_S" => 3.4,
         "IQ3_XS" | "IQ3_XXS" => 3.1,
-        "Q2_K" | "Q2_K_L" | "Q2_K_XL" => 2.9,
+        "Q2_K" | "Q2_K_L" | "Q2_K_XL" | "Q2_K_P" => 2.9,
         "Q2_K_S" | "IQ2_M" | "IQ2_S" => 2.7,
         "IQ2_XS" | "IQ2_XXS" => 2.3,
         "IQ1_M" | "IQ1_S" | "TQ1_0" | "TQ2_0" => 1.8,
@@ -269,15 +271,22 @@ pub fn classify(files: &[RepoFile]) -> RepoModels {
         });
     }
 
-    // Distinct labels: when two files share one (different subfolders), keep the
-    // path so they stay distinguishable.
+    // Distinct labels: when two files share one (different subfolders), add the file's name,
+    // and its whole path when the names are the same too. A download is asked for by label.
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let named = |v: &Variant| format!("{} ({})", v.label, stem(&v.first_file().path));
     for v in &variants {
         *counts.entry(v.label.clone()).or_default() += 1;
+        *counts.entry(named(v)).or_default() += 1;
     }
     for v in &mut variants {
         if counts[&v.label] > 1 {
-            v.label = format!("{} ({})", v.label, stem(&v.first_file().path));
+            let by_name = named(v);
+            v.label = if counts[&by_name] > 1 {
+                format!("{} ({})", v.label, without_gguf(&v.first_file().path))
+            } else {
+                by_name
+            };
         }
     }
 
@@ -300,11 +309,13 @@ pub fn classify(files: &[RepoFile]) -> RepoModels {
 }
 
 fn stem(path: &str) -> String {
-    let name = file_name(path);
-    name.strip_suffix(".gguf")
-        .or_else(|| name.strip_suffix(".GGUF"))
-        .unwrap_or(name)
-        .to_string()
+    without_gguf(file_name(path)).to_string()
+}
+
+fn without_gguf(path: &str) -> &str {
+    path.strip_suffix(".gguf")
+        .or_else(|| path.strip_suffix(".GGUF"))
+        .unwrap_or(path)
 }
 
 #[cfg(test)]
@@ -424,6 +435,70 @@ mod tests {
             labels,
             vec!["Q4_K_M (Model-A-Q4_K_M)", "Q4_K_M (Model-B-Q4_K_M)"]
         );
+    }
+
+    /// A download names its variant by label, so two files with the same name in different
+    /// folders need different ones.
+    #[test]
+    fn files_with_the_same_name_in_two_folders_have_their_own_labels() {
+        let r = classify(&[
+            f("v1/model-Q4_K_M.gguf", 1),
+            f("v2/model-Q4_K_M.gguf", 2),
+            f("other-Q4_K_M.gguf", 3),
+            f("a/big-Q8_0-00001-of-00002.gguf", 1),
+            f("a/big-Q8_0-00002-of-00002.gguf", 1),
+            f("b/big-Q8_0-00001-of-00002.gguf", 2),
+            f("b/big-Q8_0-00002-of-00002.gguf", 2),
+        ]);
+        let labels: Vec<&str> = r.variants.iter().map(|v| v.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Q8_0 (a/big-Q8_0-00001-of-00002)",
+                "Q8_0 (b/big-Q8_0-00001-of-00002)",
+                "Q4_K_M (v1/model-Q4_K_M)",
+                "Q4_K_M (v2/model-Q4_K_M)",
+                "Q4_K_M (other-Q4_K_M)",
+            ]
+        );
+    }
+
+    /// The labels large repositories use beside llama.cpp's own have their place in the order.
+    #[test]
+    fn larger_and_plain_labels_sort_where_they_belong() {
+        let r = classify(&[
+            f("M-IQ1_S.gguf", 1),
+            f("M-Q4_K.gguf", 4),
+            f("M-Q4_0_4_4.gguf", 3),
+            f("M-Q6_K_L.gguf", 7),
+            f("M-Q6_K.gguf", 6),
+            f("M-Q8_0.gguf", 8),
+            f("M-UD-Q8_K_XL.gguf", 9),
+            f("M-Q3_K.gguf", 2),
+            f("M-Q5_K.gguf", 5),
+        ]);
+        let labels: Vec<&str> = r.variants.iter().map(|v| v.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "UD-Q8_K_XL",
+                "Q8_0",
+                "Q6_K",
+                "Q6_K_L",
+                "Q5_K",
+                "Q4_K",
+                "Q4_0_4_4",
+                "Q3_K",
+                "IQ1_S"
+            ]
+        );
+        assert!(r.variants.iter().all(|v| v.bits.is_some()));
+        for plain in ["Q3_K", "Q4_K", "Q5_K"] {
+            assert_eq!(
+                bits_per_weight(plain),
+                bits_per_weight(&format!("{plain}_M"))
+            );
+        }
     }
 
     #[test]

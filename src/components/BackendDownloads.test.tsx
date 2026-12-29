@@ -155,3 +155,48 @@ describe("the ROCm download", () => {
     }
   });
 });
+
+describe("starting a download", () => {
+  async function accept() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Accept and download" }));
+    });
+  }
+
+  it("is not shown as running when it ended before the command's answer", async () => {
+    let tell: (p: PackProgress) => void = () => undefined;
+    ipcMock.onPackProgress.mockImplementationOnce(async (f) => {
+      tell = f;
+      return () => undefined;
+    });
+    ipcMock.downloadPack.mockImplementationOnce(async () => {
+      tell({
+        id: "cuda",
+        done: 0,
+        total: 653_269_378,
+        unpacking: false,
+        finished: true,
+        error: { code: "pack", message: "The folder's path is too long.", nextStep: "", details: "" },
+      });
+    });
+    await show([pack()]);
+    await accept();
+    expect(ipcMock.downloadPack).toHaveBeenCalledWith("cuda", true);
+    expect(screen.getByRole("alert").textContent).toContain("The folder's path is too long.");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+  });
+
+  it("is not shown as running when the command was refused", async () => {
+    ipcMock.downloadPack.mockRejectedValueOnce({ code: "bad", message: "It was refused.", nextStep: "", details: "" });
+    await show([pack()]);
+    await accept();
+    expect(screen.getByRole("alert").textContent).toContain("It was refused.");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+  });
+});

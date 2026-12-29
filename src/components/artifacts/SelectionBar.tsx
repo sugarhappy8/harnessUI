@@ -1,5 +1,5 @@
 // [0.6.0 C16] Action bar under the artifact source editor when text is selected.
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { DropdownMenu } from "radix-ui";
 import { ChevronDown } from "lucide-react";
 import { ARTIFACT_EDIT } from "../../lib/words";
@@ -14,7 +14,11 @@ import {
 } from "./selectionEdit";
 
 const BAR_BUTTON =
-  "rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium hover:border-border-strong hover:bg-bg-muted disabled:opacity-50";
+  "raised rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-50";
+
+/** Enter that accepts an input method's word, not one that sends. In WebKit the composition has
+ *  ended by then, and only the key's code (229) tells. */
+const accepting = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
 
 export function SelectionBar(props: {
   artifact: { id: number; title: string };
@@ -31,6 +35,11 @@ export function SelectionBar(props: {
   const [translateOpen, setTranslateOpen] = useState(false);
   const [languageText, setLanguageText] = useState("");
   const [recentLanguages, setRecentLanguages] = useState<string[]>(() => loadRecentLanguages());
+  const languageMenu = useRef<HTMLDivElement>(null);
+  const languageField = useRef<HTMLInputElement>(null);
+  /** The languages used before, as the arrow keys reach them. */
+  const languageRows = () =>
+    Array.from(languageMenu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
 
   if (!selection || selection.end <= selection.start) return null;
 
@@ -138,6 +147,17 @@ export function SelectionBar(props: {
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content
+              ref={languageMenu}
+              onKeyDown={(e) => {
+                // The menu takes Tab and its arrow keys know only the languages, so the field gets
+                // the focus here: Tab, or Down from the last language.
+                const fromMenu = e.target === e.currentTarget || languageRows().includes(e.target as HTMLElement);
+                if (!fromMenu) return;
+                if ((e.key === "Tab" && !e.shiftKey) || (e.key === "ArrowDown" && e.target === languageRows().at(-1))) {
+                  e.preventDefault();
+                  languageField.current?.focus();
+                }
+              }}
               align="start"
               sideOffset={4}
               className="z-50 w-56 max-w-[92vw] rounded-xl border border-border bg-surface p-1.5 text-xs shadow-pop"
@@ -160,19 +180,26 @@ export function SelectionBar(props: {
                 }}
               >
                 <input
+                  ref={languageField}
                   type="text"
+                  // With no language to choose, the menu has nothing else that takes the focus.
+                  autoFocus={recentLanguages.length === 0}
                   value={languageText}
                   maxLength={MAX_LANGUAGE_CHARS}
                   placeholder={ARTIFACT_EDIT.translatePlaceholder}
                   aria-label={ARTIFACT_EDIT.translatePlaceholder}
                   onChange={(e) => setLanguageText(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "ArrowUp" && recentLanguages.length > 0) {
+                      e.preventDefault();
+                      languageRows().at(-1)?.focus();
+                    } else if (e.key === "Enter") {
+                      if (accepting(e)) return;
                       e.preventDefault();
                       sendTranslate(languageText);
                     }
                   }}
-                  className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1 text-xs outline-none focus:border-accent"
+                  className="niche min-w-0 flex-1 rounded-md px-2 py-1 text-xs"
                 />
                 <button
                   type="button"
@@ -203,6 +230,7 @@ export function SelectionBar(props: {
             onChange={(e) => setCustomText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
+                if (accepting(e)) return;
                 e.preventDefault();
                 sendCustom();
               } else if (e.key === "Escape") {
@@ -210,7 +238,7 @@ export function SelectionBar(props: {
                 setCustomOpen(false);
               }
             }}
-            className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2.5 py-1 text-xs outline-none focus:border-accent"
+            className="niche min-w-0 flex-1 rounded-md px-2.5 py-1 text-xs"
           />
           <button
             type="button"

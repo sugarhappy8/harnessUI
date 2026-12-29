@@ -34,36 +34,26 @@ pub fn resize_with_filter(
     Ok(image::imageops::resize(&img, to.0, to.1, filter))
 }
 
-/// Fast deterministic FNV-1a 64-bit fingerprint sampled on an 8×8 pixel stride (RGB only).
-/// Used to detect unchanged screens without comparing full frame buffers.
+/// Fast deterministic 64-bit fingerprint of every pixel (RGB only), so a change as small as
+/// one typed character or a moved caret counts. Used to detect unchanged screens without
+/// keeping full frame buffers.
 pub fn frame_fingerprint(img: &RgbaImage) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let prime: u64 = 0x0000_0100_0000_01b3;
     let (w, h) = img.dimensions();
-    for dim in [w, h] {
-        for b in dim.to_le_bytes() {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(prime);
-        }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    // Every step is a bijection of `hash`, so one differing pixel always changes the result.
+    let mut mix = |word: u64| {
+        hash = (hash ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        hash ^= hash >> 32;
+    };
+    mix(u64::from(w) << 32 | u64::from(h));
+    let rgb = |r: u8, g: u8, b: u8| u64::from(u32::from_le_bytes([r, g, b, 0]));
+    // Two pixels per step.
+    let (pairs, rest) = img.as_raw().as_chunks::<8>();
+    for &[r0, g0, b0, _, r1, g1, b1, _] in pairs {
+        mix(rgb(r0, g0, b0) | rgb(r1, g1, b1) << 32);
     }
-    let step = 8usize;
-    let raw = img.as_raw();
-    let row_bytes = (w as usize) * 4;
-    let mut y = 0usize;
-    while y < h as usize {
-        let row = &raw[y * row_bytes..];
-        let mut x = 0usize;
-        while x < w as usize {
-            let i = x * 4;
-            hash ^= u64::from(row[i]);
-            hash = hash.wrapping_mul(prime);
-            hash ^= u64::from(row[i + 1]);
-            hash = hash.wrapping_mul(prime);
-            hash ^= u64::from(row[i + 2]);
-            hash = hash.wrapping_mul(prime);
-            x += step;
-        }
-        y += step;
+    if let &[r, g, b, _] = rest {
+        mix(rgb(r, g, b));
     }
     hash
 }
@@ -262,5 +252,42 @@ mod tests {
         assert_ne!(frame_fingerprint(&a), frame_fingerprint(&c));
         let d: RgbaImage = ImageBuffer::from_pixel(32, 64, Rgba([10, 20, 30, 255]));
         assert_ne!(frame_fingerprint(&a), frame_fingerprint(&d));
+    }
+
+    /// The model reads "the screen did not change" from this, so a caret, a thin stroke or a
+    /// small toggle anywhere must count.
+    #[test]
+    fn frame_fingerprint_sees_every_pixel_but_not_alpha() {
+        let a: RgbaImage = ImageBuffer::from_pixel(17, 9, Rgba([10, 20, 30, 255]));
+        let before = frame_fingerprint(&a);
+        for y in 0..9 {
+            for x in 0..17 {
+                let mut b = a.clone();
+                b.put_pixel(x, y, Rgba([10, 20, 31, 255]));
+                assert_ne!(before, frame_fingerprint(&b), "pixel {x},{y} was not seen");
+                b.put_pixel(x, y, Rgba([10, 20, 30, 0]));
+                assert_eq!(before, frame_fingerprint(&b));
+            }
+        }
+        // A one-pixel caret moving by one pixel.
+        let mut c = a.clone();
+        let mut d = a.clone();
+        for y in 1..6 {
+            c.put_pixel(3, y, Rgba([0, 0, 0, 255]));
+            d.put_pixel(4, y, Rgba([0, 0, 0, 255]));
+        }
+        assert_ne!(frame_fingerprint(&c), frame_fingerprint(&d));
+    }
+
+    #[test]
+    fn pre_cursor_fingerprint_ignores_cursor_position() {
+        let mut frame1: RgbaImage = ImageBuffer::from_pixel(64, 64, Rgba([40, 50, 60, 255]));
+        let mut frame2 = frame1.clone();
+        let pre1 = frame_fingerprint(&frame1);
+        let pre2 = frame_fingerprint(&frame2);
+        assert_eq!(pre1, pre2);
+        draw_cursor(&mut frame1, 8.0, 8.0, 1.0);
+        draw_cursor(&mut frame2, 32.0, 32.0, 1.0);
+        assert_ne!(frame_fingerprint(&frame1), frame_fingerprint(&frame2));
     }
 }

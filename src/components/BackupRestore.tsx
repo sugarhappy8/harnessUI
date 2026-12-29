@@ -6,6 +6,8 @@ import { EXPORT_WORDS } from "../lib/words";
 import type { BackupInfo, BackupOverview, BackupResult, ErrorInfo } from "../lib/types";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
+import { DoneMark } from "./light/Marks";
+import { Progress } from "./light/Progress";
 import { SwitchField } from "./ui/SwitchField";
 import { SECONDARY_BUTTON } from "./studio/styles";
 
@@ -13,20 +15,11 @@ import { SECONDARY_BUTTON } from "./studio/styles";
 // "Your chats and data". Dialogs open native file pickers in Rust; restore receives only
 // an opaque inspect token and keeps the dialog locked while staging runs.
 
+/** The local day, as in the backup's file name. */
 function formatBackupDate(iso: string): string {
-  const day = iso.slice(0, 10);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
-    const parsed = new Date(`${day}T00:00:00Z`);
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed.toLocaleDateString(undefined, {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-        timeZone: "UTC",
-      });
-    }
-  }
-  return iso;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 }
 
 function backupErrorText(err: ErrorInfo): string {
@@ -224,13 +217,13 @@ export function BackupRestore() {
               if (backingUp) e.preventDefault();
             }}
           >
-            <Dialog.Title className="shrink-0 text-base font-semibold">
+            <Dialog.Title className="shrink-0 text-title">
               {EXPORT_WORDS.backupTitle}
             </Dialog.Title>
             <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto text-sm">
               <p>{EXPORT_WORDS.backupHint}</p>
               <p className="text-xs text-fg-muted">{EXPORT_WORDS.backupLeavesOut}</p>
-              <p className="rounded-lg border border-border bg-bg-muted/60 px-3 py-2 text-xs">
+              <p className="slab rounded-xl px-3 py-2 text-xs">
                 {EXPORT_WORDS.backupNote}
               </p>
               {showGalleryOption && (
@@ -244,12 +237,16 @@ export function BackupRestore() {
                 />
               )}
               {backingUp && (
-                <p role="status" className="text-xs text-fg-muted tabular-nums">
-                  {EXPORT_WORDS.backingUp(backupPct)}
-                </p>
+                <div className="space-y-1.5">
+                  <p role="status" className="text-xs text-fg-muted tabular-nums">
+                    {EXPORT_WORDS.backingUp(backupPct)}
+                  </p>
+                  <Progress value={backupPct / 100} />
+                </div>
               )}
               {backupResult && !backingUp && (
                 <div role="status" className="space-y-1 text-xs text-fg-muted break-words">
+                  <DoneMark size={16} draw className="text-success" />
                   <p>{EXPORT_WORDS.backedUp(backupResult.path, formatBytes(backupResult.bytes))}</p>
                   {backupResult.missing > 0 && <p>{EXPORT_WORDS.missing(backupResult.missing)}</p>}
                 </div>
@@ -263,7 +260,7 @@ export function BackupRestore() {
                 type="button"
                 disabled={backingUp}
                 onClick={() => setBackupOpen(false)}
-                className="rounded-md border border-border px-3 py-1.5 hover:bg-bg-muted disabled:opacity-50"
+                className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
               >
                 {backupResult ? EXPORT_WORDS.close : EXPORT_WORDS.cancel}
               </button>
@@ -271,7 +268,7 @@ export function BackupRestore() {
                 type="button"
                 disabled={backingUp}
                 onClick={() => void runBackup()}
-                className="btn-primary rounded-md px-3 py-1.5 font-medium disabled:opacity-50"
+                className="btn-primary rounded-lg px-3 py-1.5 font-medium"
               >
                 {EXPORT_WORDS.save}
               </button>
@@ -301,7 +298,7 @@ export function BackupRestore() {
               if (restoring) e.preventDefault();
             }}
           >
-            <Dialog.Title className="shrink-0 text-base font-semibold">
+            <Dialog.Title className="shrink-0 text-title">
               {EXPORT_WORDS.restoreTitle}
             </Dialog.Title>
             <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto text-sm">
@@ -321,15 +318,18 @@ export function BackupRestore() {
                     <p className="text-xs text-fg-muted">{EXPORT_WORDS.withGallery}</p>
                   )}
                   <p>{EXPORT_WORDS.restoreAsk}</p>
-                  <p className="rounded-lg border border-border bg-bg-muted/60 px-3 py-2 text-xs text-fg-muted">
+                  <p className="slab rounded-xl px-3 py-2 text-xs text-fg-muted">
                     {EXPORT_WORDS.restoreSafety}
                   </p>
                 </>
               )}
               {restoring && (
-                <p role="status" className="text-xs text-fg-muted tabular-nums">
-                  {EXPORT_WORDS.preparing(restorePct)}
-                </p>
+                <div className="space-y-1.5">
+                  <p role="status" className="text-xs text-fg-muted tabular-nums">
+                    {EXPORT_WORDS.preparing(restorePct)}
+                  </p>
+                  <Progress value={restorePct / 100} />
+                </div>
               )}
               {restoreError && (
                 <ErrorBanner error={restoreError} onDismiss={() => setRestoreError(null)} />
@@ -343,7 +343,7 @@ export function BackupRestore() {
                     setRestoreView({ kind: "closed" });
                     setRestoreError(null);
                   }}
-                  className="rounded-md border border-border px-3 py-1.5 hover:bg-bg-muted"
+                  className="raised rounded-lg px-3 py-1.5"
                 >
                   {restoreView.kind === "ready" ? EXPORT_WORDS.cancel : EXPORT_WORDS.close}
                 </button>
@@ -353,7 +353,7 @@ export function BackupRestore() {
                   type="button"
                   disabled={restoring}
                   onClick={() => void confirmRestore()}
-                  className="btn-primary rounded-md px-3 py-1.5 font-medium disabled:opacity-50"
+                  className="btn-primary rounded-lg px-3 py-1.5 font-medium"
                 >
                   {EXPORT_WORDS.restoreButton}
                 </button>

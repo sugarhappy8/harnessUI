@@ -358,10 +358,12 @@ fn one(s: &str) -> String {
 }
 
 /// The definition `wanted` names (`add`, `Point::new`, `Store.create`): same container and
-/// kind first, then the one nearest the line it was picked at.
+/// kind first, then the one nearest the line it was picked at. A namespace has its whole
+/// path as its name (`Foo.Bar`), so the name as it stands comes before its parts.
 fn pick<'a>(all: &'a [Symbol], wanted: &str, req: &MentionRequest) -> Option<&'a Symbol> {
+    let whole = all.iter().any(|s| &*s.name == wanted);
     let (from_name, name) = match wanted.rsplit_once("::").or_else(|| wanted.rsplit_once('.')) {
-        Some((c, n)) if !c.is_empty() && !n.is_empty() => (Some(c), n),
+        Some((c, n)) if !whole && !c.is_empty() && !n.is_empty() => (Some(c), n),
         _ => (None, wanted),
     };
     let container = req.container.as_deref().or(from_name);

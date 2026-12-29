@@ -340,8 +340,9 @@ arguments and URLs, are moved to the system keychain when you add the server; th
 config keeps `${secret:…}` placeholders, resolved only when the server starts. Removing a
 server deletes its secrets. An approval for an external tool is bound to that tool and those
 exact arguments (or the whole tool, if you ticked "allow any arguments"); a tool that
-changed since you reviewed it is switched off again and loses its grants. Servers that
-require OAuth sign-in are not supported in version 1.
+changed since you reviewed it is switched off again and loses its grants. When a
+server needs you to sign in (OAuth, since 0.7.0), you do so in your own browser, only after you
+press **Sign in**; its tokens are kept in the system keychain.
 
 ## Other apps using the loaded model
 
@@ -855,7 +856,8 @@ aloud.
   file of a clip deleted while it sat in an earlier Voice folder (removed at the first start-up
   that finds Voice using that folder again) and a clip another install sharing the folder
   wrote. So point only one install at a Voice folder: two installs that share one can remove
-  each other's voices and clips.
+  each other's voices and clips. In a folder taken over from another copy (*Use this folder
+  here*) such files are moved to a `set-aside-…` folder in it instead, never removed.
 
 ## Speaking instead of typing (0.4.0)
 
@@ -1029,7 +1031,9 @@ where supported, rather than relying only on the command-line parser:
   approval card with **Allow once with internet** (one-command only; never saved as a chat grant)
   and **Allow once (no internet)**. If the macOS confinement self-test fails, commands are refused
   rather than silently falling back unconfined. Confined commands can still read files your account
-  can read.
+  can read, except that a command with internet access (also in Full access) cannot read `~/.ssh`,
+  `~/.gnupg`, `~/.aws`, `~/.config/gcloud`, `~/.azure`, `~/.kube` or harnessUI's own data folder
+  (its `skills` folder stays readable), and cannot rename, delete or hard-link files in them.
 - **Full access:** On a Mac in Full access, terminal commands may write outside approved folders and
   change protected home places, while harnessUI's own data and install folders remain non-writable
   by the profile. Turning on *Settings → Permissions →* **Run terminal commands unconfined**

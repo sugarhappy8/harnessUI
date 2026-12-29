@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Plus, RefreshCw, X } from "lucide-react";
+import { Check, ChevronDown, Minus, Plus, RefreshCw, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type {
   CatalogListEntry,
@@ -36,8 +36,14 @@ import {
 } from "../../store/compare";
 import { toErrorInfo } from "../../store/app";
 import { FitBadge } from "../FitBadge";
+import { ListMotion } from "../light/ListMotion";
+import { DoneMark } from "../light/Marks";
+import { EmptyPanel } from "../light/Scene";
+import { Skeleton } from "../light/Skeleton";
 import { SafeLink } from "../Markdown";
+import { ICON_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { SelectField } from "../ui/SelectField";
+import { FOCUS_RING } from "../ui/styles";
 import { OPEN_TOKEN_SETTINGS, tokenAction } from "./gated";
 import { useFileChecks } from "./useFileChecks";
 import { Tip } from "../ui/Tip";
@@ -360,10 +366,21 @@ function downloadSize(f: CompareFacts): Answer | null {
   return f.sizeBytes ? { node: formatBytes(f.sizeBytes), source: itemSource(f) } : null;
 }
 
+/** Yes or No, with a mark that is found while running an eye along the row. */
+function yesOrNo(can: boolean): ReactNode {
+  const Icon = can ? Check : Minus;
+  return (
+    <span className={`inline-flex items-center gap-1.5 ${can ? "font-medium" : "text-fg-muted"}`}>
+      <Icon size={13} className={can ? "text-success" : ""} aria-hidden />
+      {capabilityAnswer(can)}
+    </span>
+  );
+}
+
 function capability(key: "tools" | "vision" | "thinking", fileKey: "tools" | "vision" | "thinking") {
   return (f: CompareFacts): Answer | null => {
-    if (f.catalog) return { node: capabilityAnswer(f.catalog.capabilities.includes(key)), source: SOURCE.catalog };
-    if (f.fileFacts) return { node: capabilityAnswer(f.fileFacts[fileKey]), source: SOURCE.file };
+    if (f.catalog) return { node: yesOrNo(f.catalog.capabilities.includes(key)), source: SOURCE.catalog };
+    if (f.fileFacts) return { node: yesOrNo(f.fileFacts[fileKey]), source: SOURCE.file };
     return null;
   };
 }
@@ -480,7 +497,7 @@ export const ROWS: { question: string; answer: (f: CompareFacts) => Answer | nul
 ];
 
 const SMALL_BUTTON =
-  "inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs hover:bg-bg-muted disabled:opacity-40 disabled:hover:bg-transparent";
+  "raised inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 text-xs disabled:opacity-40 " + FOCUS_RING;
 
 /**
  * Add to comparison / Remove from comparison for one model. Disabled while the list is full,
@@ -797,19 +814,24 @@ export function Compare(props: { onOpen?: (tab: "installed" | "browse") => void 
       </div>
 
       {columns.length === 0 ? (
-        <div className="rounded-md border border-dashed border-border px-4 py-6 text-center text-sm text-fg-muted">
-          <p>{EMPTY_TEXT}</p>
-          {props.onOpen && (
-            <div className="mt-3 flex justify-center gap-2">
-              <button type="button" className={SMALL_BUTTON} onClick={() => props.onOpen?.("browse")}>
-                Open Browse
-              </button>
-              <button type="button" className={SMALL_BUTTON} onClick={() => props.onOpen?.("installed")}>
-                Open Installed
-              </button>
-            </div>
-          )}
-        </div>
+        <EmptyPanel
+          scene="compare"
+          row
+          actions={
+            props.onOpen && (
+              <>
+                <button type="button" className={SECONDARY_BUTTON} onClick={() => props.onOpen?.("browse")}>
+                  Open Browse
+                </button>
+                <button type="button" className={SECONDARY_BUTTON} onClick={() => props.onOpen?.("installed")}>
+                  Open Installed
+                </button>
+              </>
+            )
+          }
+        >
+          {EMPTY_TEXT}
+        </EmptyPanel>
       ) : (
         <div className="overflow-x-auto">
           <table
@@ -852,7 +874,7 @@ export function Compare(props: { onOpen?: (tab: "installed" | "browse") => void 
             </thead>
             <tbody>
               {ROWS.map((row) => (
-                <tr key={row.question} className="border-t border-border">
+                <tr key={row.question} className="border-t border-border transition-colors hover:bg-bg-muted/40">
                   <th scope="row" className="py-2 pr-3 align-top text-xs font-medium">
                     {row.question}
                   </th>
@@ -885,8 +907,9 @@ function Cell(props: { column: Column; answer: Answer | null }) {
   const { column, answer } = props;
   if (!column.facts) {
     return column.loading ? (
-      <span className="text-fg-muted" aria-label="Loading">
-        …
+      <span role="img" aria-label="Loading" className="block py-0.5">
+        <Skeleton className="h-3 w-4/5" />
+        <Skeleton className="mt-1.5 h-2.5 w-1/2" />
       </span>
     ) : (
       <span className="text-fg-muted">Not known</span>
@@ -894,10 +917,10 @@ function Cell(props: { column: Column; answer: Answer | null }) {
   }
   if (!answer) return <span className="text-fg-muted">Not known</span>;
   return (
-    <>
+    <div className="enter-fade">
       <div>{answer.node}</div>
       {answer.source && <p className="mt-0.5 text-xs text-fg-muted">{answer.source}</p>}
-    </>
+    </div>
   );
 }
 
@@ -946,7 +969,7 @@ function ColumnHead(props: {
   return (
     <div className="space-y-1">
       <div className="flex items-start gap-1">
-        <p className="min-w-0 flex-1 text-sm font-semibold break-words">
+        <p className="min-w-0 flex-1 text-section break-words">
           <Outside text={title} />
         </p>
         <Tip content="Remove from comparison">
@@ -954,7 +977,7 @@ function ColumnHead(props: {
             type="button"
             onClick={props.onRemove}
             aria-label={`Remove ${shown(title)} from comparison`}
-            className="rounded-md p-0.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
+            className={`-mt-1 ${ICON_BUTTON}`}
           >
             <X size={14} aria-hidden />
           </button>
@@ -979,7 +1002,11 @@ function ColumnHead(props: {
       {"repo" in c.entry && c.entry.file === null && c.loading && (
         <p className="text-xs text-fg-muted">Choosing a file…</p>
       )}
-      {f?.installedPath && <p className="text-xs text-success">On this computer</p>}
+      {f?.installedPath && (
+        <p className="flex items-center gap-1.5 text-xs text-success">
+          <DoneMark size={13} /> On this computer
+        </p>
+      )}
       {cardUrl && (
         <p className="text-xs">
           <SafeLink href={cardUrl}>Show model card</SafeLink>
@@ -1058,7 +1085,7 @@ function FileChange(props: {
         </p>
       )}
       <button type="button" aria-expanded={open} onClick={toggle} className="inline-flex items-center gap-0.5 underline">
-        Change <ChevronDown size={11} aria-hidden />
+        Change <ChevronDown size={11} className={`transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
       </button>
       {open && (
         <div role="group" aria-label="Files in this repository" className="mt-1 space-y-0.5">
@@ -1139,6 +1166,7 @@ function Suggestions(props: {
         (s.installedPath !== null && sameEntry(e, { installedPath: s.installedPath })),
     );
   const [all, setAll] = useState(false);
+  const rows = useRef<HTMLUListElement>(null);
   const list = props.list?.filter((s) => !chosen(s)) ?? null;
   if (list && list.length === 0 && !props.error) return null;
   // The best for this computer come first; the rest on request, so the table stays in view.
@@ -1147,18 +1175,19 @@ function Suggestions(props: {
   return (
     <section aria-labelledby="compare-suggested" className="space-y-2">
       <div>
-        <h3 id="compare-suggested" className="text-sm font-semibold">
+        <h3 id="compare-suggested" className="text-section">
           Suggested models
         </h3>
         <p className="text-xs text-fg-muted">From the list of models that comes with this app.</p>
       </div>
       {props.error && <p className="text-xs text-fg-muted">Suggestions could not be loaded. {props.error.message}</p>}
       {!list && !props.error && <p className="text-xs text-fg-muted">Loading suggestions…</p>}
-      <ul className="space-y-2">
+      <ListMotion list={rows} items={visible?.map((s) => s.catalog.id) ?? []} still={!list} />
+      <ul ref={rows} className="relative space-y-2">
         {visible?.map((s) => {
           const sentence = goodAtSentence(s.catalog.goodAt);
           return (
-            <li key={s.catalog.id} className="flex items-start gap-3 rounded-md border border-border px-3 py-2 text-sm">
+            <li key={s.catalog.id} data-item={s.catalog.id} className="slab flex items-start gap-3 rounded-xl px-4 py-3 text-sm">
               <div className="min-w-0 flex-1">
                 <p className="font-medium">
                   <Outside text={s.catalog.name} />

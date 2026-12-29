@@ -183,11 +183,13 @@ function rowTitled(title: string): HTMLElement {
   return row;
 }
 
-/** What is drawn beside the size on a row, one entry for each badge. */
+/** What a row says about its model: its size, what it can do (chips beside its name), the rest. */
 function badgesOf(row: HTMLElement): (string | null)[] {
   const badges = row.querySelector("[data-model-badges]");
   if (!badges) throw new Error("the row has no badges");
-  return Array.from(badges.children).map((b) => b.textContent);
+  const skills = Array.from(row.querySelectorAll("[data-model-title] .chip")).map((b) => b.textContent);
+  const [size = null, ...rest] = Array.from(badges.children).map((b) => b.textContent);
+  return [size, ...skills, ...rest];
 }
 
 describe("Models → Installed", () => {
@@ -209,6 +211,20 @@ describe("Models → Installed", () => {
     expect(screen.getByText("Too large")).toBeTruthy();
     expect(ipcMock.modelLoadInfo).toHaveBeenCalledWith(SMALL.path);
     expect(ipcMock.modelLoadInfo).toHaveBeenCalledWith(BIG.path);
+  });
+
+  it("keeps the newest list when an older read answers later", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(true as never);
+    await show();
+    const answers: ((list: InstalledModel[]) => void)[] = [];
+    ipcMock.listInstalledModels.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    await click(screen.getByRole("button", { name: "Delete small.gguf" }));
+    await click(screen.getByRole("button", { name: "Delete big.gguf" }));
+    expect(answers).toHaveLength(2);
+    await act(async () => answers[1]!([]));
+    await act(async () => answers[0]!([BIG]));
+    expect(document.querySelectorAll("[data-model-name]")).toHaveLength(0);
+    confirm.mockRestore();
   });
 
   it("Use loads with the model's own settings and closes the dialog", async () => {

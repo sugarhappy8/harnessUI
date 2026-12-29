@@ -5,6 +5,8 @@ import * as ipc from "../lib/ipc";
 import { AGAIN, UNDO } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
 import type { ChangedFile, OtherChange, ReplyChanges } from "../lib/types";
+import { Changing } from "./light/Changing";
+import { SkeletonLines } from "./light/Skeleton";
 import { CARD_BUTTON } from "./studio/styles";
 
 // [0.4.0 B1 / 0.5.0 B8] What a reply changed in files, under the reply: a compact card with
@@ -54,7 +56,10 @@ function diffErrorText(code: string, fallback: string): string {
 /** The files, each with its name, its folder and (`withPhrase`) what undoing does to it. */
 export function ChangesList(props: { files: ChangedFile[]; others?: OtherChange[]; withPhrase?: boolean }) {
   return (
-    <ul className="max-h-60 space-y-1.5 overflow-auto text-left" data-changes-list>
+    <ul
+      className={`max-h-60 space-y-1.5 overflow-auto text-left ${props.files.length > 6 ? "fade-foot pb-6" : ""}`}
+      data-changes-list
+    >
       {props.files.map((f) => (
         <li key={f.path} className="min-w-0">
           <span className="font-medium wrap-anywhere">{f.name}</span>
@@ -96,19 +101,19 @@ function ListDialog(props: {
             the smallest window (320 px high for the page) ten files made the box 420 px, and Undo
             changes was under the window's edge. */}
         <AlertDialog.Content className="fixed top-1/2 left-1/2 flex max-h-[calc(100vh-2rem)] w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
-          <AlertDialog.Title className="shrink-0 text-base font-semibold">{props.title}</AlertDialog.Title>
+          <AlertDialog.Title className="shrink-0 text-title">{props.title}</AlertDialog.Title>
           <AlertDialog.Description asChild>
             <div className="mt-2 flex min-h-0 flex-col gap-2 overflow-y-auto">{props.children}</div>
           </AlertDialog.Description>
           <div className="mt-4 flex shrink-0 justify-end gap-2">
-            <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 hover:bg-bg-muted">
+            <AlertDialog.Cancel className="raised rounded-lg px-3 py-1.5">
               {props.cancelLabel}
             </AlertDialog.Cancel>
             <AlertDialog.Action
               onClick={() => {
                 if (props.open) props.onConfirm();
               }}
-              className="btn-primary rounded-md px-3 py-1.5 font-medium"
+              className="btn-primary rounded-lg px-3 py-1.5 font-medium"
             >
               {props.actionLabel}
             </AlertDialog.Action>
@@ -165,8 +170,8 @@ function DiffDialog(props: {
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content className="fixed top-1/2 left-1/2 flex max-h-[calc(100vh-2rem)] w-[42rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
-          <Dialog.Title className="shrink-0 text-base font-semibold">{UNDO.diffTitle}</Dialog.Title>
-          <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto">
+          <Dialog.Title className="shrink-0 text-title">{UNDO.diffTitle}</Dialog.Title>
+          <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto fade-foot pb-6">
             {props.files.map((f) => {
               const entry = diffs[`${diffScope}${f.path}`] ?? { kind: "loading" };
               return (
@@ -179,13 +184,13 @@ function DiffDialog(props: {
                       </span>
                     )}
                   </div>
-                  {entry.kind === "loading" && <p className="text-xs text-fg-muted">…</p>}
+                  {entry.kind === "loading" && <SkeletonLines lines={3} className="py-2" />}
                   {entry.kind === "error" && (
                     <p className="text-xs text-fg-muted">{entry.message}</p>
                   )}
                   {entry.kind === "ok" && (
                     <pre
-                      className="max-h-60 overflow-auto rounded-lg border border-border/70 bg-bg-muted/60 p-2.5 font-mono text-xs whitespace-pre"
+                      className="niche max-h-60 overflow-auto rounded-lg p-2.5 font-mono text-xs whitespace-pre"
                       dir="ltr"
                     >
                       {entry.text}
@@ -199,7 +204,7 @@ function DiffDialog(props: {
             <button
               type="button"
               onClick={() => props.onOpenChange(false)}
-              className="rounded-md border border-border px-3 py-1.5 hover:bg-bg-muted"
+              className="raised rounded-lg px-3 py-1.5"
             >
               {UNDO.close}
             </button>
@@ -261,7 +266,13 @@ export function ReplyChangesRow(props: {
 
   const pending = changes.files.filter((f) => !f.undone);
   const done = changes.undone || pending.length === 0;
-  const canRedo = done && redoDeadline !== null;
+  // Also after an Undo that had to leave a file alone: what it did put back can be redone.
+  const canRedo = redoDeadline !== null && (done || changes.files.some((f) => f.undone));
+
+  /** Draws the chat again with what the files are now, unless another chat was opened meanwhile. */
+  const reload = async () => {
+    if (useApp.getState().activeChatId === props.chatId) await openChat(props.chatId);
+  };
 
   const undo = () => {
     setWorking(true);
@@ -272,7 +283,7 @@ export function ReplyChangesRow(props: {
         redoDeadlines.set(key, deadline);
         setRedoDeadline(deadline);
         setLine(UNDO.report(report));
-        await openChat(props.chatId);
+        await reload();
       })
       .catch((err: unknown) => showError(toErrorInfo(err)))
       .finally(() => setWorking(false));
@@ -286,7 +297,7 @@ export function ReplyChangesRow(props: {
         redoDeadlines.delete(key);
         setRedoDeadline(null);
         setLine(UNDO.redoReport(report));
-        await openChat(props.chatId);
+        await reload();
       })
       .catch((err: unknown) => showError(toErrorInfo(err)))
       .finally(() => setWorking(false));
@@ -312,11 +323,11 @@ export function ReplyChangesRow(props: {
     <div data-reply-changes className="space-y-1">
       <div
         data-reply-changes-card
-        className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-xl border border-border/80 bg-surface-subtle/60 px-3 py-2 text-meta text-fg-muted"
+        className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 niche rounded-xl px-3 py-2 text-meta text-fg-muted"
       >
         <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-fg">
           <FileText size={14} className="shrink-0 text-fg-muted" aria-hidden />
-          {done ? UNDO.undoneShort : UNDO.changed(pending.length)}
+          <Changing value={done ? UNDO.undoneShort : UNDO.changed(pending.length)} />
         </span>
         <span
           className="min-w-0 flex-1 truncate text-fg-muted"
@@ -333,19 +344,18 @@ export function ReplyChangesRow(props: {
           >
             {UNDO.viewChanges}
           </button>
-          {done ? (
-            canRedo && (
-              <button
-                type="button"
-                disabled={props.busy || working}
-                onClick={redo}
-                className={`${CARD_BUTTON} inline-flex items-center gap-1.5`}
-              >
-                <Redo2 size={13} aria-hidden />
-                {UNDO.redo}
-              </button>
-            )
-          ) : (
+          {canRedo && (
+            <button
+              type="button"
+              disabled={props.busy || working}
+              onClick={redo}
+              className={`${CARD_BUTTON} inline-flex items-center gap-1.5`}
+            >
+              <Redo2 size={13} aria-hidden />
+              {UNDO.redo}
+            </button>
+          )}
+          {!done && (
             <button
               type="button"
               disabled={props.busy || working}
@@ -359,7 +369,7 @@ export function ReplyChangesRow(props: {
         </div>
       </div>
       {line && (
-        <div role="status" className="text-meta text-fg-muted">
+        <div role="status" className="enter-fade text-meta text-fg-muted">
           {line}
         </div>
       )}

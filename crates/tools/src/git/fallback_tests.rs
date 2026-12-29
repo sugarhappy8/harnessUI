@@ -242,6 +242,117 @@ async fn status_commit_log_and_diff() {
     assert!(out.is_error && out.joined_text().contains("nothing to commit"));
 }
 
+/// What is committed is what the card lists; the rest stays staged.
+#[tokio::test]
+async fn a_commit_of_paths_takes_nothing_else_that_is_staged() {
+    let (_dir, root) = canonical_tempdir();
+    init(&root, false);
+    let (s, c) = (server(), chat(&root));
+    let staged = |name: &str| {
+        let repo = git2::Repository::open(&root).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(name)).unwrap();
+        index.write().unwrap();
+    };
+    let committed = || {
+        let repo = git2::Repository::open(&root).unwrap();
+        let tree = repo.head().unwrap().peel_to_tree().unwrap();
+        let mut names = Vec::new();
+        tree.walk(git2::TreeWalkMode::PreOrder, |dir, e| {
+            if e.kind() == Some(git2::ObjectType::Blob) {
+                names.push(format!("{dir}{}", e.name().unwrap()));
+            }
+            git2::TreeWalkResult::Ok
+        })
+        .unwrap();
+        names
+    };
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for name in ["a.txt", "b.txt", "src/c.txt", "src/d.txt"] {
+        std::fs::write(root.join(name), "one\n").unwrap();
+    }
+    staged("b.txt");
+    let commit = |paths: Value| json!({"message": "m", "paths": paths});
+    ok(&s, &c, "git_commit", commit(json!(["a.txt", "src"]))).await;
+    assert_eq!(committed(), ["a.txt", "src/c.txt", "src/d.txt"]);
+    let (_, out) = ok(&s, &c, "git_status", json!({})).await;
+    assert!(out.contains("A  b.txt"), "{out}");
+    // A deleted file, while the other is still staged.
+    std::fs::remove_file(root.join("src/c.txt")).unwrap();
+    ok(&s, &c, "git_commit", commit(json!(["src/c.txt"]))).await;
+    assert_eq!(committed(), ["a.txt", "src/d.txt"]);
+    // Nothing of the given path changed.
+    let (_, out) = go(&s, &c, "git_commit", commit(json!(["a.txt"])))
+        .await
+        .unwrap();
+    assert!(out.is_error && out.joined_text().contains("nothing to commit"));
+    ok(&s, &c, "git_commit", json!({"message": "rest"})).await;
+    assert_eq!(committed(), ["a.txt", "b.txt", "src/d.txt"]);
+}
+
+/// A rename or deletion that is staged already is committed whole, and a folder without files
+/// stops nothing.
+#[tokio::test]
+async fn a_commit_of_paths_takes_staged_renames_and_deletions() {
+    let (_dir, root) = canonical_tempdir();
+    init(&root, false);
+    let (s, c) = (server(), chat(&root));
+    for name in ["one", "two", "gone"] {
+        let text = format!("{name}\n").repeat(20);
+        std::fs::write(root.join(format!("{name}.ts")), text).unwrap();
+    }
+    std::fs::create_dir(root.join("empty")).unwrap();
+    let commit = |paths: Value| json!({"message": "m", "paths": paths});
+    ok(&s, &c, "git_commit", commit(json!([]))).await;
+    let repo = git2::Repository::open(&root).unwrap();
+    let mut index = repo.index().unwrap();
+    for (old, new) in [("one.ts", "uno.ts"), ("two.ts", "dos.ts")] {
+        std::fs::rename(root.join(old), root.join(new)).unwrap();
+        index.remove_path(Path::new(old)).unwrap();
+        index.add_path(Path::new(new)).unwrap();
+    }
+    std::fs::remove_file(root.join("gone.ts")).unwrap();
+    index.remove_path(Path::new("gone.ts")).unwrap();
+    index.write().unwrap();
+    let held = |name: &str| {
+        let tree = repo.head().unwrap().peel_to_tree().unwrap();
+        tree.get_name(name).is_some()
+    };
+    let (act, _) = ok(&s, &c, "git_commit", commit(json!(["uno.ts", "empty"]))).await;
+    assert!(
+        act.preview.contains("renamed to one of these: one.ts\n"),
+        "{}",
+        act.preview
+    );
+    assert!(held("uno.ts") && !held("one.ts") && held("two.ts") && held("gone.ts"));
+    let given = commit(json!(["two.ts", "dos.ts", "gone.ts"]));
+    let (act, _) = ok(&s, &c, "git_commit", given).await;
+    assert!(!act.preview.contains("also"), "{}", act.preview);
+    assert!(held("dos.ts") && !held("two.ts") && !held("gone.ts"));
+    let (_, out) = ok(&s, &c, "git_status", json!({})).await;
+    assert!(!out.contains(".ts"), "{out}");
+}
+
+/// Only root can give a folder to another user, so this checks nothing without it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_repository_of_another_user_is_not_called_missing() {
+    let (_dir, root) = canonical_tempdir();
+    let repo = root.join("theirs");
+    init(&repo, false);
+    if std::os::unix::fs::chown(&repo, Some(12345), None).is_err()
+        || std::os::unix::fs::chown(repo.join(".git"), Some(12345), None).is_err()
+        || git2::Repository::open(&repo).is_ok()
+    {
+        return;
+    }
+    let a = json!({"repo": repo.display().to_string()});
+    let why = go(&server(), &chat(&root), "git_status", a)
+        .await
+        .unwrap_err();
+    assert!(why.contains("safe.directory"), "{why}");
+}
+
 #[tokio::test]
 async fn deletions_and_renames_are_committed() {
     let s = server();
@@ -260,6 +371,63 @@ async fn deletions_and_renames_are_committed() {
     let repo = git2::Repository::open(&root).unwrap();
     let tree = repo.head().unwrap().peel_to_tree().unwrap();
     assert!(tree.get_name("new.txt").is_some() && tree.get_name("old.txt").is_none());
+}
+
+#[tokio::test]
+async fn a_staged_rename_shows_both_names() {
+    let s = server();
+    let (_d, root) = canonical_tempdir();
+    init(&root, false);
+    let c = chat(&root);
+    std::fs::write(root.join("old.txt"), "same content here\n").unwrap();
+    ok(&s, &c, "git_commit", json!({"message": "one"})).await;
+    std::fs::rename(root.join("old.txt"), root.join("new.txt")).unwrap();
+    let repo = git2::Repository::open(&root).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new("old.txt")).unwrap();
+    index.add_path(Path::new("new.txt")).unwrap();
+    index.write().unwrap();
+    let (_, out) = ok(&s, &c, "git_status", json!({})).await;
+    assert!(out.contains("R  old.txt -> new.txt"), "{out}");
+}
+
+/// As git does: a folder is found by its own name although the name reads as a pattern,
+/// and a pattern still works as one.
+#[tokio::test]
+async fn a_folder_with_brackets_in_its_name_is_found() {
+    let s = server();
+    let (_d, root) = canonical_tempdir();
+    init(&root, false);
+    let c = chat(&root);
+    let folder = root.join("app/[id]");
+    std::fs::create_dir_all(folder.join("deep")).unwrap();
+    std::fs::create_dir_all(root.join("app/i")).unwrap();
+    std::fs::write(folder.join("page.tsx"), "one\n").unwrap();
+    std::fs::write(folder.join("deep/x.tsx"), "one\n").unwrap();
+    std::fs::write(root.join("app/i/no.tsx"), "one\n").unwrap();
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    let commit = |m: &str, p: &str| json!({"message": m, "paths": [p]});
+    let (_, out) = ok(&s, &c, "git_commit", commit("route", "app/[id]")).await;
+    assert!(out.contains(" 2 files changed"), "{out}");
+    ok(&s, &c, "git_commit", commit("by pattern", "*.txt")).await;
+    let (_, out) = ok(&s, &c, "git_status", json!({})).await;
+    assert!(out.contains("?? app/i/") && !out.contains("[id]"), "{out}");
+
+    let (_, out) = ok(&s, &c, "git_log", json!({"path": "app/[id]"})).await;
+    assert!(
+        out.contains("route") && !out.contains("by pattern"),
+        "{out}"
+    );
+    std::fs::write(folder.join("page.tsx"), "two\n").unwrap();
+    std::fs::write(root.join("a.txt"), "three\n").unwrap();
+    let (_, out) = ok(&s, &c, "git_diff", json!({"path": "app/[id]/"})).await;
+    assert!(out.contains("+two") && !out.contains("three"), "{out}");
+    let (_, out) = ok(&s, &c, "git_diff", json!({"path": "*.txt"})).await;
+    assert!(out.contains("+three") && !out.contains("+two"), "{out}");
+    // A deleted file in it.
+    std::fs::remove_file(folder.join("deep/x.tsx")).unwrap();
+    let (_, out) = ok(&s, &c, "git_commit", commit("less", "app/[id]")).await;
+    assert!(out.contains(" 2 files changed"), "{out}");
 }
 
 #[tokio::test]
@@ -929,6 +1097,11 @@ async fn clone_pull_and_push_through_the_worker() {
     .await;
     let (_, out) = ok(&s, &c, "git_push", w.clone()).await;
     assert!(out.contains("..") && out.contains("main -> main"), "{out}");
+    let (_, out) = ok(&s, &c, "git_push", w.clone()).await;
+    assert!(
+        out.contains("Everything up-to-date") && !out.contains("main -> main"),
+        "{out}"
+    );
     let (_, out) = ok(&s, &c, "git_status", w.clone()).await;
     assert!(
         out.contains("## main...origin/main") || out.contains("## main"),

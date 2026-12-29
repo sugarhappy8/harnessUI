@@ -44,6 +44,12 @@ pub struct EmbedModelInfo {
 pub enum EmbedCallError {
     NoModel,
     InputTooLong,
+    /// The engine was stopped (an update, a restore, a removed model or the app's quit). It
+    /// says nothing about the texts.
+    Stopped,
+    /// The engine could not start (its runtime is missing, or there is not enough memory). It
+    /// says nothing about the texts either.
+    CannotStart(String),
     Failed(String),
 }
 
@@ -128,12 +134,11 @@ pub fn chunk_document(raw_text: &str, paginated: bool, is_markdown: bool) -> Vec
     let mut text = String::with_capacity(normalized.len());
     let mut page_starts: Vec<(usize, u32)> = Vec::new();
     if has_ff {
-        let mut page = 1u32;
-        page_starts.push((0, page));
-        for part in normalized.split('\x0c') {
-            if !text.is_empty() {
+        page_starts.push((0, 1));
+        for (page, part) in (1u32..).zip(normalized.split('\x0c')) {
+            // Also after a page with no text (a cover), so the next pages keep their numbers.
+            if page > 1 {
                 text.push_str("\n\n");
-                page += 1;
                 page_starts.push((text.len(), page));
             }
             text.push_str(part);
@@ -529,6 +534,19 @@ mod tests {
                 .iter()
                 .any(|c| c.page == Some(2) || c.text.contains("Page two"))
         );
+    }
+
+    #[test]
+    fn blank_pages_at_the_start_count() {
+        for (text, page) in [
+            ("\x0cPage two text", 2),
+            ("\x0c \x0cPage three text", 3),
+            ("Page one text\x0c\x0c", 1),
+        ] {
+            let chunks = chunk_document(text, true, false);
+            assert_eq!(chunks.len(), 1);
+            assert_eq!(chunks[0].page, Some(page), "{text:?}");
+        }
     }
 
     #[test]

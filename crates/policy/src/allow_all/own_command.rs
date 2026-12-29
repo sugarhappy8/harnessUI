@@ -9,12 +9,19 @@
 //!
 //! Arguments are taken as written: `sed -E` and `sed -e`, `tar -I` and `tar -i` differ.
 
+use crate::command::is_long_option;
+
 /// Whether `name` (lower case, without folder or `.exe`) was told to run another command.
 pub(super) fn runs_one(name: &str, args: &[String]) -> bool {
     match name {
         "awk" | "gawk" | "mawk" | "nawk" | "original-awk" => awk_runs(&args.join(" ")),
         "sed" | "gsed" | "ssed" => sed_scripts(args).iter().any(|s| sed_runs(s)),
-        "tar" | "gtar" | "bsdtar" => args.iter().any(|a| tar_runs(a)),
+        // The first word is a bundle of short options also without a dash (`tar cIf prog …`).
+        "tar" | "gtar" | "bsdtar" => {
+            args.first()
+                .is_some_and(|a| !a.starts_with('-') && a.contains(['I', 'F']))
+                || args.iter().any(|a| tar_runs(a))
+        }
         "zip" => args
             .iter()
             .any(|a| a.starts_with("-TT") || a.starts_with("--unzip-")),
@@ -155,13 +162,14 @@ fn sed_scripts(args: &[String]) -> Vec<&str> {
     while i < args.len() {
         let arg = args[i].as_str();
         i += 1;
-        if let Some(script) = arg.strip_prefix("--expression=") {
+        if is_long_option(arg, "--expression", "--e") {
             named = true;
-            scripts.push(script);
-        } else if arg == "--expression" {
-            named = true;
-            scripts.extend(args.get(i).map(String::as_str));
-            i += 1;
+            if let Some((_, script)) = arg.split_once('=') {
+                scripts.push(script);
+            } else {
+                scripts.extend(args.get(i).map(String::as_str));
+                i += 1;
+            }
         } else if arg.starts_with("--file") {
             named = true;
             i += usize::from(arg == "--file");
@@ -366,6 +374,10 @@ mod tests {
         assert!(!runs("sed", &["-e", "p", "e"]));
         assert!(runs("sed", &["-ne", "e id", "notes.txt"]));
         assert!(runs("sed", &["--expression=e id", "notes.txt"]));
+        // GNU sed takes any abbreviation that fits one option only.
+        assert!(runs("sed", &["--exp=1e touch x", "notes.txt"]));
+        assert!(runs("sed", &["--e", "1e touch x", "notes.txt"]));
+        assert!(!runs("sed", &["--expr=s/a/b/", "e"]));
         // -E is the extended-pattern switch, not -e.
         assert!(!runs("sed", &["-E", "s/(a)/\\1/", "example.txt"]));
         assert!(runs("sed", &["-E", "s/(a)/\\1/e", "example.txt"]));
@@ -388,6 +400,8 @@ mod tests {
             "tar -xf x.tar --to-command=sh",
             "tar --use-compress-program=prog -cf x.tar .",
             "tar -cIprog -f x.tar .",
+            "tar cIf prog x.tar .",
+            "tar cfF x.tar script.sh .",
             "zip -r a.zip . -T -TT id",
             "zip a.zip x --unzip-command=id",
             "vim -c :!id notes.txt",
@@ -425,6 +439,7 @@ mod tests {
             "tar -czf x.tar.gz src",
             "tar -xzf x.tar.gz",
             "tar tf x.tar",
+            "tar czf x.tar.gz README.md INSTALL",
             "tar --exclude=node_modules -cf x.tar .",
             "tar --totals -cf x.tar .",
             "tar --checkpoint=1 -cf x.tar .",

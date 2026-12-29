@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Cpu, Download, FileUp, Globe } from "lucide-react";
+import { ChevronRight, Cpu, Download, FileUp, Globe } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import * as ipc from "../lib/ipc";
 import type { CatalogSuggestion, ErrorInfo, FirstRunInfo } from "../lib/types";
@@ -13,8 +13,11 @@ import { ErrorBanner } from "./ErrorBanner";
 import { BrandMark } from "./Brand";
 import { QuestionHost } from "./ModelSettings";
 import { Outside } from "./models/Compare";
-import { SECONDARY_BUTTON } from "./studio/styles";
+import { LINK_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { RadioField } from "./ui/RadioField";
+import { FOCUS_RING } from "./ui/styles";
+import { Scene } from "./light/Scene";
+import { Skeleton } from "./light/Skeleton";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
 
 function hardwareLine(info: FirstRunInfo): string {
@@ -112,7 +115,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
 
   return (
     <div
-      className="app-backdrop flex h-full overflow-y-auto p-6"
+      className="flex h-full overflow-y-auto p-6"
       // Room at the end for the update box in the bottom left corner, so the buttons can be
       // scrolled above it (UpdateBox.tsx).
       style={{ paddingBottom: `calc(1.5rem + var(${UPDATE_BOX_SPACE}, 0px))` }}
@@ -120,12 +123,17 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
       {/* [0.5.0 E1.1] Centred by its auto margins, not by the scroller's `items-center`: a card
           taller than the window (the smallest one, or a zoomed one) starts at the top and scrolls,
           where the centring left its top above the start of the scroll, out of reach. */}
-      <div className="enter m-auto w-full max-w-2xl space-y-5 rounded-2xl border border-border bg-surface p-7 shadow-float">
+      <div className="slab enter m-auto w-full max-w-2xl space-y-5 rounded-2xl p-8">
         <div>
-          <BrandMark size={44} glow />
-          <h1 className="mt-4 text-2xl font-semibold tracking-tight">
-            Welcome to <span className="brand-text">{APP_NAME}</span>
-          </h1>
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <BrandMark size={44} />
+              <h1 className="mt-4 text-hero">
+                Welcome to <span className="brand-text">{APP_NAME}</span>
+              </h1>
+            </div>
+            <Scene name="welcome" className="-mt-3 -mr-2 max-sm:hidden!" />
+          </div>
           <p className="mt-1 text-sm text-fg-muted">
             Everything runs on this computer. Pick a model to download, or use one you already have.
           </p>
@@ -139,12 +147,24 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
           />
         )}
         {info && (
-          <p className="flex items-center gap-2 text-sm">
-            <Cpu size={16} aria-hidden className="text-fg-muted" /> {hardwareLine(info)}
+          <p className="niche enter-fade flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm">
+            <Cpu size={17} aria-hidden className="icon-glass shrink-0 text-accent" /> {hardwareLine(info)}
           </p>
         )}
+        {/* The place of what this computer has and of the first models, so the card does not grow. */}
+        {!info && !error && (
+          <div aria-hidden className="space-y-5">
+            <Skeleton className="h-10 rounded-xl!" />
+            <div className="space-y-2">
+              <Skeleton className="h-4 w-36" />
+              {[0, 1, 2].map((k) => (
+                <Skeleton key={k} className="h-[4.75rem] rounded-xl!" />
+              ))}
+            </div>
+          </div>
+        )}
         {info && (
-          <div className="space-y-2">
+          <div className="enter-fade space-y-2">
             {list.length > 0 ? (
               <RadioField
                 label="Suggested models"
@@ -164,8 +184,11 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
                   ),
                   extra:
                     selected === s.id ? (
-                      <details className="mt-1.5 pl-6 text-xs text-fg-muted">
-                        <summary className="cursor-pointer select-none hover:text-fg">{FIRST_RUN.details}</summary>
+                      <details className="group/fold mt-1.5 pl-6 text-xs text-fg-muted">
+                        <summary className={`flex w-fit cursor-pointer list-none items-center gap-1 rounded select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
+                          <ChevronRight size={13} aria-hidden className="shrink-0 transition-transform group-open/fold:rotate-90" />
+                          {FIRST_RUN.details}
+                        </summary>
                         <p className="mt-1 font-mono">
                           {s.quant}
                           {s.repo ? ` · ${s.repo}` : ""}
@@ -184,7 +207,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
                 </p>
               </>
             )}
-            <button type="button" className="text-xs underline" onClick={() => setShowAll((v) => !v)}>
+            <button type="button" className={`${LINK_BUTTON} -ml-2`} onClick={() => setShowAll((v) => !v)}>
               {showAll ? "Show only models that fit" : "Show all suggestions"}
             </button>
           </div>
@@ -219,7 +242,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
             type="button"
             disabled={busy}
             onClick={() => void importFile()}
-            className="flex items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm hover:bg-bg-muted"
+            className={`${SECONDARY_BUTTON} flex items-center gap-1.5 px-4 py-2`}
           >
             <FileUp size={14} aria-hidden /> {FIRST_RUN.fileButton}
           </button>
@@ -227,7 +250,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
             type="button"
             disabled={busy}
             onClick={() => void finish(async () => props.onOpenEndpoints())}
-            className="flex items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm hover:bg-bg-muted"
+            className={`${SECONDARY_BUTTON} flex items-center gap-1.5 px-4 py-2`}
           >
             <Globe size={14} aria-hidden /> Use Ollama, LM Studio or another server
           </button>

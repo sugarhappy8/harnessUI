@@ -137,6 +137,25 @@ export const useConnect = create<ConnectStoreState>((set) => ({
   dismissStoppedBanner: () => set({ stoppedBanner: false }),
 }));
 
+/** Whether a pushed result ends the question on screen: a finished pairing on this (host) side. The
+ *  host's own results carry no check code, a result of this computer pairing as a guest does. A wrong,
+ *  used or expired try by yet another computer leaves the first one's question open. Told outright,
+ *  there is nothing to work out. */
+function endsPairRequest(res: PairResultDto): boolean {
+  if (res.requestEnded != null) return res.requestEnded;
+  if (res.check) return false;
+  if (res.ok) return true;
+  switch (res.reason) {
+    case "declined":
+    case "timedOut":
+    case "unreachable":
+    case "keychain":
+      return true;
+    default:
+      return false;
+  }
+}
+
 /** Subscribes to Connect backend push events once at app startup (called from `App.tsx`). */
 export function followConnect(): () => void {
   if (!ipc.isTauri()) return () => undefined;
@@ -158,7 +177,9 @@ export function followConnect(): () => void {
     ),
     listenInEffect(() =>
       ipc.onConnectPairResult((res) => {
-        useConnect.setState({ pairResult: res });
+        useConnect.setState(
+          endsPairRequest(res) ? { pairResult: res, pairRequest: null } : { pairResult: res },
+        );
         if (res.ok) {
           void useApp.getState().refreshModelOptions().catch(() => undefined);
         }

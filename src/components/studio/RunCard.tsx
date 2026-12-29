@@ -18,13 +18,16 @@ import {
 import { toErrorInfo, useApp } from "../../store/app";
 import { switchModel } from "../../store/modelChange";
 import { useRemix } from "../../store/remix";
-import { listedModel, useStudio, type StudioState } from "../../store/studio";
+import { isUpscaleRun, listedModel, useStudio, type StudioState } from "../../store/studio";
+import { IconTile } from "../light/IconTile";
+import { Reveal } from "../light/Reveal";
 import * as api from "./api";
 import { COST_TONE_CLASS, costTone, formatUsd } from "./cost";
 import { etaText, timeWords } from "./eta";
 import { cardTileStyle, ResultTile, resultsOf } from "./results";
 import { settingsParts } from "./settingsLine";
-import { CARD_BUTTON, GHOST_BUTTON, PANEL_BUTTON, RUN_CARD } from "./styles";
+import { CARD_BUTTON, GHOST_BUTTON, PANEL_BUTTON, HUNG_CARD, RUN_CARD } from "./styles";
+import { Developing } from "./Developing";
 import type { Run, RunError } from "./types";
 import { Working } from "./Working";
 
@@ -45,7 +48,7 @@ export { localLine } from "./Working";
 // video is never sent). Esc never cancels a card. The card follows the run's newest state in
 // the store. The settings line is built in settingsLine.ts, the status line of a run still
 // working in Working.tsx. Since 0.2.0 Task U9 (design 10.4) the card leads with its pictures,
-// each at its own shape up to 256 px; the prompt is its heading, with the cost or time at its
+// each at its own shape up to 320 px; the prompt is its heading, with the cost or time at its
 // right, and the model and settings one quiet line under it; progress is a thin bar over one
 // status line; and a run that failed says so in an inline alert holding its message, next step
 // and actions (a run stopped on purpose, quietly, in the same place).
@@ -243,30 +246,35 @@ const CARD_ACTION = `${GHOST_BUTTON} first:-ml-2`;
  *  (stopped, or cut off by the app closing). */
 function EndNote(props: {
   failed: boolean;
+  /** It ended while the card was watched. */
+  now: boolean;
   error: RunError;
   charge: string | null;
   detailsOpen: boolean;
   children: ReactNode;
 }) {
   const { failed, error } = props;
-  const Icon = failed ? CircleAlert : Info;
   return (
     <div
       role={failed ? "alert" : "status"}
-      className={clsx(
-        "flex gap-2.5 rounded-xl border p-3",
-        failed ? "border-danger/25 bg-danger/[0.06]" : "border-border bg-bg-subtle",
-      )}
+      className="flex items-start gap-3"
     >
-      <Icon size={16} aria-hidden className={clsx("mt-0.5 shrink-0", failed ? "text-danger" : "text-fg-muted")} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <IconTile
+        icon={failed ? CircleAlert : Info}
+        size="sm"
+        tone={failed ? "danger" : "plain"}
+        className={props.now ? "pop-on" : ""}
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-1 pt-1.5">
         <p className="text-sm font-medium break-words">{error.message}</p>
         {error.nextStep && <p className="text-sm break-words text-fg-muted">{error.nextStep}</p>}
         {props.charge && <p className="text-meta">{props.charge}</p>}
-        {props.detailsOpen && error.details && (
-          <pre className="mt-1 max-h-40 overflow-y-auto rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap text-fg-muted">
-            {error.details}
-          </pre>
+        {error.details && (
+          <Reveal open={props.detailsOpen}>
+            <pre className="mt-1 max-h-40 overflow-y-auto rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap text-fg-muted">
+              {error.details}
+            </pre>
+          </Reveal>
         )}
         {props.children}
       </div>
@@ -275,12 +283,13 @@ function EndNote(props: {
 }
 
 /** [0.7.0 C9] Shows the picture forming while a local run runs (`previewVersion > 0`).
- *  Fetches at most once every 500 ms and revokes every previous blob URL. */
+ *  Fetches at most once every 500 ms; holds two frames at most and revokes every older one. */
 function FormingPreview(props: { runId: string; version: number }) {
   const { runId, version } = props;
-  const [url, setUrl] = useState<string | null>(null);
+  // The newest frame, and the one it comes in over, so the picture never blinks between two.
+  const [frames, setFrames] = useState<readonly string[]>([]);
   const lastAt = useRef(0);
-  const urlRef = useRef<string | null>(null);
+  const held = useRef<string[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -293,9 +302,9 @@ function FormingPreview(props: { runId: string; version: number }) {
         .then((buf) => {
           if (!alive) return;
           const next = URL.createObjectURL(new Blob([buf], { type: "image/png" }));
-          if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-          urlRef.current = next;
-          setUrl(next);
+          held.current.push(next);
+          while (held.current.length > 2) URL.revokeObjectURL(held.current.shift() ?? "");
+          setFrames([...held.current]);
         })
         .catch(() => {
           // Preview disappears once the run ends or if a frame is mid-write; ignore quietly.
@@ -309,22 +318,23 @@ function FormingPreview(props: { runId: string; version: number }) {
 
   useEffect(() => {
     return () => {
-      if (urlRef.current) {
-        URL.revokeObjectURL(urlRef.current);
-        urlRef.current = null;
-      }
+      for (const url of held.current) URL.revokeObjectURL(url);
+      held.current = [];
     };
   }, []);
 
-  if (!url) return null;
-  return (
-    <div data-forming-preview className="relative inline-flex max-w-64 overflow-hidden rounded-xl border border-border bg-bg-subtle">
-      <img src={url} alt={STUDIO_FORMING.alt} className="max-h-64 w-auto object-contain" />
-      <span className="absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-0.5 text-xs font-medium text-white">
-        {STUDIO_FORMING.alt}
-      </span>
-    </div>
-  );
+  return frames.map((url, i) => {
+    const newest = i === frames.length - 1;
+    return (
+      <img
+        key={url}
+        data-forming-preview={newest || undefined}
+        src={url}
+        alt={newest ? STUDIO_FORMING.alt : ""}
+        className="enter-fade absolute inset-0 size-full object-cover"
+      />
+    );
+  });
 }
 
 /** One run's card. */
@@ -352,6 +362,7 @@ export function RunCard(props: { run: Run }) {
       (s.runtime.state === "ready" || s.runtime.state === "starting"),
   );
   const working = isWorking(run);
+  const [sawWork] = useState(working);
   const now = useNow(working && run.status !== "queued");
   // An action on its way (its buttons wait), and why the last one failed: every action on the
   // card, the status line's (Working's answer to "Unload the chat model?") too, runs through
@@ -409,7 +420,7 @@ export function RunCard(props: { run: Run }) {
     window.dispatchEvent(new Event("app:focus-studio-prompt"));
   };
 
-  const isUpscale = run.params.mode === "upscale";
+  const isUpscale = isUpscaleRun(run);
   const upscaleScale = typeof run.params.scale === "number" ? run.params.scale : 2;
   const settings = isUpscale
     ? MAKE_BIGGER.runLine(run.modelLabel, upscaleScale)
@@ -430,6 +441,9 @@ export function RunCard(props: { run: Run }) {
   const forChat = run.kind === "image" && run.status === "done" && run.outputs.length === 1 ? run.outputs[0] : null;
   const forRemix = run.status === "done" && run.outputs.length === 1 ? run.outputs[0] : null;
   const previewVersion = run.status === "running" ? (run.local?.previewVersion ?? 0) : 0;
+
+  // Being made: its frames hang where the pictures will.
+  const making = working && run.status !== "queued" && run.outputs.length === 0;
 
   const failed = run.status === "failed" || run.status === "blocked";
   // The card's actions once it is done or has ended: in the alert that says why it ended, else
@@ -479,10 +493,13 @@ export function RunCard(props: { run: Run }) {
           {local && ended ? STUDIO_CARD.runAgain : STUDIO_CARD.again}
         </button>
       )}
-      <button type="button" className={actionClass} onClick={reuse}>
-        <ArrowDownToLine size={14} aria-hidden />
-        {STUDIO_CARD.reuse}
-      </button>
+      {/* A Make bigger run was made by an upscaler, from no prompt or settings of the composer's. */}
+      {!isUpscale && (
+        <button type="button" className={actionClass} onClick={reuse}>
+          <ArrowDownToLine size={14} aria-hidden />
+          {STUDIO_CARD.reuse}
+        </button>
+      )}
       {forChat && (
         <button
           type="button"
@@ -520,7 +537,7 @@ export function RunCard(props: { run: Run }) {
   );
 
   return (
-    <article data-run-card={run.id} aria-labelledby={run.prompt ? headingId : undefined} className={RUN_CARD}>
+    <article data-run-card={run.id} aria-labelledby={run.prompt ? headingId : undefined} className={(run.outputs.length > 0 || making) && !inNote ? HUNG_CARD : RUN_CARD}>
       {run.outputs.length > 0 ? (
         <div data-run-pictures className="flex flex-wrap gap-2">
           {resultsOf(run).map((output) => (
@@ -531,12 +548,17 @@ export function RunCard(props: { run: Run }) {
               onOpen={(id) => store().openViewer(id)}
               onStar={() => perform(() => store().star(output.id, !output.starred))}
               style={cardTileStyle(run, output)}
-              className="max-w-full"
+              // Made while the card was watched: it arrives out of the light.
+              className={sawWork ? "exposed max-w-full" : "max-w-full"}
             />
           ))}
         </div>
-      ) : previewVersion > 0 ? (
-        <FormingPreview runId={run.id} version={previewVersion} />
+      ) : making ? (
+        <Developing
+          run={run}
+          pct={pct}
+          forming={previewVersion > 0 && <FormingPreview runId={run.id} version={previewVersion} />}
+        />
       ) : null}
       <div className="flex min-w-0 flex-col gap-0.5">
         {/* The prompt, and at its right what the run cost or how long it took. */}
@@ -569,19 +591,6 @@ export function RunCard(props: { run: Run }) {
         </p>
       </div>
 
-      {working && pct !== null && run.status !== "queued" && (
-        <div
-          role="progressbar"
-          aria-label={STUDIO_CARD.progress}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-          className="h-1 w-full overflow-hidden rounded-full bg-bg-muted"
-        >
-          {/* The accent alone: the gradient is Create's and the primary buttons' (design 10.4). */}
-          <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
-        </div>
-      )}
       {working && <Working run={run} now={now} usual={usual} busy={busy} perform={perform} onCancel={cancel} />}
       {run.status === "waiting" &&
         !run.watching &&
@@ -626,7 +635,7 @@ export function RunCard(props: { run: Run }) {
       )}
 
       {inNote ? (
-        <EndNote failed={failed} error={error} charge={charge} detailsOpen={detailsOpen}>
+        <EndNote failed={failed} now={sawWork} error={error} charge={charge} detailsOpen={detailsOpen}>
           {actions}
         </EndNote>
       ) : (

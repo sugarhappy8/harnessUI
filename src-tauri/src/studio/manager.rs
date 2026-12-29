@@ -327,6 +327,9 @@ struct Running {
     /// 0.2.0 (Task S10): the LoRAs a run on this computer attaches, by id (none for a cloud
     /// run): *Delete* refuses each while it runs.
     local_loras: Vec<String>,
+    /// The upscaler a Make bigger on this computer uses, by id (`None` for any other run):
+    /// *Delete* refuses it while it runs.
+    local_upscaler: Option<String>,
 }
 
 /// A recorded run and what its task needs to send it or follow its job. Never cloned: a copy
@@ -378,6 +381,14 @@ impl Job {
         match &self.step {
             Step::Local(step) => step.loras(),
             Step::Upscale(_) | Step::Send(_) | Step::Follow { .. } => Vec::new(),
+        }
+    }
+
+    /// The upscaler a Make bigger uses, by id; `None` for any other run.
+    fn local_upscaler(&self) -> Option<&str> {
+        match &self.step {
+            Step::Upscale(step) => Some(&step.upscaler_id),
+            Step::Local(_) | Step::Send(_) | Step::Follow { .. } => None,
         }
     }
 
@@ -470,6 +481,7 @@ impl Lanes {
                 lane: job.lane,
                 local_model: job.local_model().map(str::to_owned),
                 local_loras: job.local_loras(),
+                local_upscaler: job.local_upscaler().map(str::to_owned),
             },
         );
         (job, token, ended)
@@ -1137,7 +1149,7 @@ impl StudioManager {
         tokio::task::spawn_blocking(move || gallery.add_media_ref_bytes(&bytes, expected_prefix))
             .await
             .map_err(AppError::internal)?
-            .map_err(|e| errors::from_gallery(&e))
+            .map_err(|e| errors::added_media_refused(&e, expected_prefix))
     }
 
     /// Applies `patch` to the preferences held (only the fields it sends change), saves the
@@ -2255,9 +2267,10 @@ impl Inner {
             // Sent under the queues' lock, and only while the run still waits: once it has a
             // place, its own task sends its state, and never before this. A run waiting is
             // never still not ready (that one has no place to wait for).
+            let gallery = self.gallery();
             let lanes = self.lanes();
             if let Some(position) = lanes.position(&run_id) {
-                let mut dto = run_dto_of(&run, true, Some(position), false, seq);
+                let mut dto = run_dto_of(&run, &gallery, true, Some(position), false, seq);
                 self.fill_local(&run, &mut dto);
                 self.deps.sink.progress(&dto);
             }
@@ -2294,7 +2307,14 @@ impl Inner {
             )
         };
         let stale = self.is_stale(&run.id);
-        let mut dto = run_dto_of(run, followed && !stale, queue_position, stale, seq);
+        let mut dto = run_dto_of(
+            run,
+            &self.gallery(),
+            followed && !stale,
+            queue_position,
+            stale,
+            seq,
+        );
         self.fill_local(run, &mut dto);
         dto
     }
@@ -2507,9 +2527,11 @@ pub(crate) fn audit_settings(
     (changed, lengths)
 }
 
-/// A run as the webview shows it, numbered `seq`.
+/// A run as the webview shows it, numbered `seq`, its files in `gallery`
+/// ([`Gallery::recorded_file`]).
 fn run_dto_of(
     run: &store::CreationRun,
+    gallery: &Gallery,
     watching: bool,
     queue_position: Option<u32>,
     stale: bool,
@@ -2521,6 +2543,11 @@ fn run_dto_of(
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default()
+    };
+    // 0.7.0 recorded a Make bigger's settings by themselves, not under `params`.
+    let params = match run.params.as_object() {
+        Some(own) if own.get("mode").is_some_and(|mode| mode == "upscale") => own.clone(),
+        _ => settings("params"),
     };
     RunDto {
         id: run.id.clone(),
@@ -2534,7 +2561,7 @@ fn run_dto_of(
         model: run.model.clone(),
         model_label: run.model_label.clone(),
         prompt: run.prompt.clone(),
-        params: settings("params"),
+        params,
         extra: settings("extra"),
         routing: run
             .params
@@ -2555,7 +2582,14 @@ fn run_dto_of(
         created_at: run.created_at,
         started_at: run.started_at,
         finished_at: run.finished_at,
-        outputs: run.outputs.iter().map(output_dto).collect(),
+        outputs: run
+            .outputs
+            .iter()
+            .map(|out| OutputDto {
+                path: gallery.recorded_file(&out.path).display().to_string(),
+                ..output_dto(out)
+            })
+            .collect(),
         queue_position,
         eta: None,
         local: None,

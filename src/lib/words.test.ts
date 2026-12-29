@@ -80,6 +80,7 @@ import {
   usageGapWords,
   usageIcons,
   usageLine,
+  usageParts,
   wontFitQuestion,
   FILE_LABEL,
   fileLabelWords,
@@ -129,7 +130,7 @@ const STAGES: Record<LoadStage["kind"], LoadStage[]> = {
   ),
   retryingWithoutFastAttention: BACKENDS.map((backend) => ({ kind: "retryingWithoutFastAttention", backend })),
   retryingWithoutImageFile: [{ kind: "retryingWithoutImageFile" }, { kind: "retryingWithoutImageFile", memory: true }],
-  retryingWithoutSpeedUp: [{ kind: "retryingWithoutSpeedUp" }],
+  retryingWithoutSpeedUp: [{ kind: "retryingWithoutSpeedUp" }, { kind: "retryingWithoutSpeedUp", memory: true }],
 };
 
 const SOURCES: Record<ContextSource, true> = {
@@ -231,6 +232,16 @@ describe("plain words", () => {
     );
     expect(adjustmentWords({ kind: "retryingWithLessGpu", backend: "metal" })).toBe(
       "Apple graphics ran out of memory, so part of the model runs on the processor. Replies are slower.",
+    );
+  });
+
+  it("says why a model loaded without its speed-up file", () => {
+    expect(adjustmentWords({ kind: "retryingWithoutSpeedUp" })).toBe(
+      "The model loaded without its speed-up file, which could not be read.",
+    );
+    // Left out for memory: the file is fine, and the note says so.
+    expect(adjustmentWords({ kind: "retryingWithoutSpeedUp", memory: true })).toBe(
+      "The model loaded without its speed-up file: there wasn't enough memory for it too.",
     );
   });
 
@@ -773,6 +784,14 @@ describe("0.0.6 item 6: plain words for Fine control, the picture and the usage 
     expect(usageLine(now, "wide")).toBe("Graphics card 63% · 12.6 of 16 GB · Processor 12% · Memory 16.8 of 32 GB");
     expect(usageLine(now, "medium")).toBe("Graphics card 63% · 12.6/16 GB · Processor 12% · Memory 16.8/32 GB");
     expect(usageLine(now, "small")).toBe("Graphics card 63% · Processor 12% · Memory 53%");
+    // The small bars beside the figures say the same, and draw nothing for a missing one.
+    expect(usageParts(now, "wide").map((p) => [p.kind, p.share && Math.round(p.share * 100)])).toEqual([
+      ["graphics", 63],
+      ["graphicsMemory", 79],
+      ["processor", 12],
+      ["memory", 53],
+    ]);
+    expect(usageParts({ ...now, processorPercent: { kind: "measuring" } }, "small")[1]!.share).toBeNull();
     expect(usageIcons(now)).toEqual([
       { kind: "graphics", value: "63%", label: "Graphics card 63% busy" },
       { kind: "processor", value: "12%", label: "Processor 12% busy" },
@@ -2068,7 +2087,7 @@ describe("the chat's words (WW2)", () => {
   it("say a model did not load, and the step that can fix it", async () => {
     const { CHAT_WORDS } = await import("./words");
     expect(CHAT_WORDS.loadFailed("Restart the app.")).toBe("The model didn't load. Restart the app.");
-    expect(CHAT_WORDS.loadAgain).toBe("Choose Try again at the top.");
+    expect(CHAT_WORDS.loadAgain).toBe("Choose Try again above.");
     expect(CHAT_WORDS.loadAnother).toBe("Choose another model at the top.");
     for (const words of [CHAT_WORDS.loadFailed(CHAT_WORDS.loadAgain), CHAT_WORDS.loadAnother]) plain(words);
   });

@@ -1,7 +1,15 @@
 //! Restart and step-down policy (ARCHITECTURE.md 7.4).
 //!
 //! - **Crash while Ready:** restart with the same arguments, up to
-//!   [`RestartPolicy::max_restarts`] times within [`RestartPolicy::window`].
+//!   [`RestartPolicy::max_restarts`] times within [`RestartPolicy::window`]. Only a split with
+//!   a paired computer (CN4) is not kept: the helper going away is what ends such a server,
+//!   and its tunnel's port is then dead.
+//! - **Without the split (CN4):** a load split with a paired computer that fails, or never
+//!   ends, for a reason another place to run could change is tried again once on this
+//!   computer alone, with everything else as it was, before any retry below. The dead port
+//!   would fail every one of them, down to the processor. Reported as
+//!   [`LoadStage::Starting`]; the spec a server runs with says whether it is split
+//!   ([`LaunchConfig::rpc_split`](crate::llama::launch::LaunchConfig::rpc_split)).
 //! - **Retries on the same backend (0.0.6)**, when the server exits while loading or the
 //!   crash limit is reached, before any step-down, each at most once per load (a process
 //!   that could not be created, a load timeout or an unusable `/props` reply changes no
@@ -39,6 +47,11 @@
 //!   context, [`StartError::while_loading_image_file`]), is the load tried once more
 //!   without it, as [`LoadStage::RetryingWithoutImageFile`] with `memory`; the file itself
 //!   is fine.
+//! - **Out of memory while the speed-up file loads**
+//!   ([`StartError::while_loading_speedup_file`]): also a memory failure, but once the
+//!   retries on the same backend are used up the speed-up is given up before the graphics
+//!   card is: the load is tried again once with n-gram speculation, as
+//!   [`LoadStage::RetryingWithoutSpeedUp`] with `memory`.
 //! - **Stepping down:** when a GPU backend still fails, and a lower backend passed its
 //!   probe, try the next one down (ROCm or CUDA → Vulkan → CPU) and report
 //!   [`ServerEvent::SteppedDown`]. The processor runs with [`GpuUse::Off`]; another
@@ -79,7 +92,9 @@ use tokio_util::sync::CancellationToken;
 use super::{RunningServer, ServerEvent, ServerState, StartError, StartSpec, start};
 use crate::llama::backend::{Backend, BackendKind};
 use crate::llama::failure::{LoadFailure, classify, save_memory_refused};
-use crate::llama::launch::{ExpertsOnCpu, FlashAttn, GpuUse, MAX_LAYER_COUNT, free_loopback_port};
+use crate::llama::launch::{
+    ExpertsOnCpu, FlashAttn, GpuUse, MAX_LAYER_COUNT, Speculation, free_loopback_port,
+};
 use crate::llama::stage::LoadStage;
 
 /// Starts a server. Implemented by [`LocalStarter`] for real llama-server processes and by
@@ -406,9 +421,27 @@ impl<S: Starter> Supervisor<S> {
             // Only a server that exited while loading can have failed because of a load
             // setting. A process that could not be created, a load that ran out of time and
             // an unusable `/props` reply are unknown failures too, but turning a setting
-            // down for them would blame it wrongly (and repeat a whole load timeout).
+            // down for them would blame it wrongly (and repeat a whole load timeout). A
+            // split is different: a helper that stopped answering keeps a load waiting.
+            if matches!(
+                error,
+                StartError::Exited { .. } | StartError::Timeout { .. }
+            ) && let Some(retry) = self.without_split(&spec, &failure, error.stderr_tail())
+            {
+                spec = retry;
+                port_attempts = 0;
+                continue;
+            }
             if matches!(error, StartError::Exited { .. })
                 && let Some(retry) = self.retry_spec(&spec, &failure, error.stderr_tail())
+            {
+                spec = retry;
+                port_attempts = 0;
+                continue;
+            }
+            if error.while_loading_speedup_file()
+                && failure.is_out_of_memory()
+                && let Some(retry) = self.without_speedup_file_for_memory(&spec)
             {
                 spec = retry;
                 port_attempts = 0;
@@ -482,6 +515,9 @@ impl<S: Starter> Supervisor<S> {
                 reason => reason,
             };
             drop(server);
+            if spec.launch.rpc.take().is_some() {
+                tracing::warn!("a model split with a paired computer stopped; loading it here");
+            }
 
             let next = if let Some(attempt) = self.record_crash(Instant::now()) {
                 let _ = self.events.send(ServerEvent::Restarting {
@@ -559,15 +595,12 @@ impl<S: Starter> Supervisor<S> {
             next.launch.mmproj = None;
             LoadStage::RetryingWithoutImageFile { memory: false }
         } else if *reason == LoadFailure::SpeedUpFileInvalid
-            && matches!(
-                spec.launch.speculation,
-                crate::llama::launch::Speculation::Mtp { .. }
-            )
+            && matches!(spec.launch.speculation, Speculation::Mtp { .. })
         {
             // [0.5.0 D1.4c] The model loaded, its speed-up file did not. Fall back once to
             // n-gram speculation on the same backend.
-            next.launch.speculation = crate::llama::launch::Speculation::Ngram;
-            LoadStage::RetryingWithoutSpeedUp
+            next.launch.speculation = Speculation::Ngram;
+            LoadStage::RetryingWithoutSpeedUp { memory: false }
         } else if spec.launch.save_memory
             && (save_memory_refused(stderr_tail) || (card && reason.save_memory_may_be_the_cause()))
         {
@@ -607,6 +640,44 @@ impl<S: Starter> Supervisor<S> {
             return None;
         };
         tracing::warn!(?stage, ?reason, "retrying the load on the same backend");
+        let _ = self.events.send(ServerEvent::Stage(stage));
+        Some(next)
+    }
+
+    /// The spec for loading on this computer alone after a load split with a paired computer
+    /// (CN4) failed for `reason`, with these last log lines; `None` when the load is not
+    /// split, or when it would fail the same way here (a broken file, a model that refuses
+    /// Save memory). Everything else stays as it was.
+    fn without_split(
+        &self,
+        spec: &StartSpec,
+        reason: &LoadFailure,
+        stderr_tail: &[String],
+    ) -> Option<StartSpec> {
+        spec.launch.rpc_split()?;
+        if !reason.may_succeed_on_another_backend()
+            || (spec.launch.save_memory && save_memory_refused(stderr_tail))
+        {
+            return None;
+        }
+        let mut next = spec.clone();
+        next.launch.rpc = None;
+        tracing::warn!(?reason, "retrying the load without the paired computer");
+        let _ = self.events.send(ServerEvent::Stage(LoadStage::Starting));
+        Some(next)
+    }
+
+    /// The spec for loading without the speed-up file after running out of memory while it
+    /// loaded, and the event that tells the user; `None` when there is none to leave out (see
+    /// the module documentation). The file itself is fine.
+    fn without_speedup_file_for_memory(&self, spec: &StartSpec) -> Option<StartSpec> {
+        if !matches!(spec.launch.speculation, Speculation::Mtp { .. }) {
+            return None;
+        }
+        let mut next = spec.clone();
+        next.launch.speculation = Speculation::Ngram;
+        let stage = LoadStage::RetryingWithoutSpeedUp { memory: true };
+        tracing::warn!(?stage, "retrying the load without the speed-up file");
         let _ = self.events.send(ServerEvent::Stage(stage));
         Some(next)
     }
@@ -691,6 +762,8 @@ mod tests {
         FailLog(LoadFailure, Vec<String>),
         /// Fails with this reason after saying it was loading the image file (0.0.7).
         FailWhileImageLoads(LoadFailure),
+        /// Fails with this reason after saying it was loading the speed-up file.
+        FailWhileSpeedUpLoads(LoadFailure),
         /// Becomes ready, then exits after this long (`None`: runs until stopped).
         Run(Option<Duration>),
         /// Becomes ready, then crashes after this long with this reason in its log.
@@ -742,18 +815,28 @@ mod tests {
                     exit_code: Some(1),
                     stderr_tail: vec!["boom".into()],
                     image_file_loading: false,
+                    speedup_file_loading: false,
                 }),
                 Script::FailLog(failure, stderr_tail) => Err(StartError::Exited {
                     failure,
                     exit_code: Some(1),
                     stderr_tail,
                     image_file_loading: false,
+                    speedup_file_loading: false,
                 }),
                 Script::FailWhileImageLoads(failure) => Err(StartError::Exited {
                     failure,
                     exit_code: Some(134),
                     stderr_tail: vec!["GGML_ASSERT(buffer) failed".into()],
                     image_file_loading: true,
+                    speedup_file_loading: false,
+                }),
+                Script::FailWhileSpeedUpLoads(failure) => Err(StartError::Exited {
+                    failure,
+                    exit_code: Some(1),
+                    stderr_tail: vec!["failed to create MTP context".into()],
+                    image_file_loading: false,
+                    speedup_file_loading: true,
                 }),
                 Script::Run(exit_after) => Ok(FakeServer {
                     exit_after,
@@ -3007,7 +3090,197 @@ mod tests {
         let events = drain(&mut rx);
         assert_eq!(
             events,
-            vec![ServerEvent::Stage(LoadStage::RetryingWithoutSpeedUp)]
+            vec![ServerEvent::Stage(LoadStage::RetryingWithoutSpeedUp {
+                memory: false
+            })]
+        );
+    }
+
+    /// [`spec`] with a speed-up file.
+    fn with_speedup(mut spec: StartSpec) -> StartSpec {
+        spec.launch.speculation = Speculation::Mtp {
+            file: Some(PathBuf::from("/m/mtp-model.gguf")),
+        };
+        spec
+    }
+
+    /// Backend, graphics card use and whether the speed-up file was given, of every start.
+    fn speedup_attempts(log: &Arc<Mutex<Log>>) -> Vec<(BackendKind, GpuUse, bool)> {
+        log.lock()
+            .expect("log")
+            .started
+            .iter()
+            .map(|s| {
+                let mtp = matches!(s.launch.speculation, Speculation::Mtp { .. });
+                (s.backend.kind, s.launch.gpu, mtp)
+            })
+            .collect()
+    }
+
+    /// Running out of memory for the speed-up file gives the speed-up up, not the graphics
+    /// card; on the processor alone it is what lets the model load at all.
+    #[tokio::test(start_paused = true)]
+    async fn out_of_memory_while_the_speedup_file_loads_loads_without_it() {
+        let oom = || Script::FailWhileSpeedUpLoads(LoadFailure::OutOfMemory);
+        let without = || ServerEvent::Stage(LoadStage::RetryingWithoutSpeedUp { memory: true });
+
+        let (mut sup, log, mut rx) = supervisor(vec![oom(), oom(), Script::Run(None)], gpu_cpu());
+        let start = spec_with(BackendKind::Vulkan, Some("Vulkan0"), GpuUse::All, false);
+        sup.start(with_speedup(start))
+            .await
+            .expect("starts without the speed-up file");
+        assert_eq!(
+            speedup_attempts(&log),
+            vec![
+                (BackendKind::Vulkan, GpuUse::All, true),
+                (BackendKind::Vulkan, GpuUse::Fit, true),
+                (BackendKind::Vulkan, GpuUse::Fit, false),
+            ]
+        );
+        assert_eq!(
+            drain(&mut rx),
+            vec![with_less_gpu(BackendKind::Vulkan), without()]
+        );
+
+        let (mut sup, log, mut rx) = supervisor(
+            vec![oom(), Script::Run(None)],
+            vec![candidate(BackendKind::Cpu, None)],
+        );
+        sup.start(with_speedup(spec(BackendKind::Cpu, None)))
+            .await
+            .expect("starts without the speed-up file");
+        assert_eq!(
+            speedup_attempts(&log),
+            vec![
+                (BackendKind::Cpu, GpuUse::Off, true),
+                (BackendKind::Cpu, GpuUse::Off, false),
+            ]
+        );
+        assert_eq!(drain(&mut rx), vec![without()]);
+
+        // Once, and only for the speed-up file: the model itself running out of memory
+        // keeps it, and a load without one ends as before.
+        for (script, start, starts) in [
+            (
+                vec![oom(), Script::Fail(LoadFailure::OutOfMemory)],
+                with_speedup(spec(BackendKind::Cpu, None)),
+                2,
+            ),
+            (
+                vec![Script::Fail(LoadFailure::OutOfMemory)],
+                with_speedup(spec(BackendKind::Cpu, None)),
+                1,
+            ),
+            (vec![oom()], spec(BackendKind::Cpu, None), 1),
+        ] {
+            let what = format!("{script:?}");
+            let (mut sup, log, _rx) = supervisor(script, vec![candidate(BackendKind::Cpu, None)]);
+            sup.start(start).await.expect_err(&what);
+            assert_eq!(log.lock().expect("log").started.len(), starts, "{what}");
+        }
+    }
+
+    /// [`spec`] on Vulkan0, split with a paired computer.
+    fn split_spec() -> StartSpec {
+        let mut spec = spec(BackendKind::Vulkan, Some("Vulkan0"));
+        spec.launch.rpc = Some(crate::llama::launch::RpcSplit {
+            port: 50_100,
+            weights: vec![3, 2],
+        });
+        spec
+    }
+
+    /// Backend, graphics card use and whether the model was split, of every start.
+    fn split_attempts(log: &Arc<Mutex<Log>>) -> Vec<(BackendKind, GpuUse, bool)> {
+        log.lock()
+            .expect("log")
+            .started
+            .iter()
+            .map(|s| (s.backend.kind, s.launch.gpu, s.launch.rpc_split().is_some()))
+            .collect()
+    }
+
+    /// CN4: a helper that is gone fails (or stalls) the load at its dead port. The model then
+    /// loads on this computer's own card, not on the processor.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_split_load_is_retried_on_this_computers_card_alone() {
+        for first in [
+            Script::Fail(LoadFailure::InvalidDevice("Vulkan0,RPC0".into())),
+            Script::Fail(LoadFailure::Unknown),
+            Script::Fail(LoadFailure::OutOfMemory),
+            Script::TimesOut,
+        ] {
+            let what = format!("{first:?}");
+            let (mut sup, log, mut rx) = supervisor(vec![first, Script::Run(None)], gpu_cpu());
+            let (_server, running) = sup.start(split_spec()).await.expect(&what);
+            assert_eq!(running.launch.rpc, None, "{what}");
+            assert_eq!(
+                split_attempts(&log),
+                vec![
+                    (BackendKind::Vulkan, GpuUse::All, true),
+                    (BackendKind::Vulkan, GpuUse::All, false),
+                ],
+                "{what}"
+            );
+            assert_eq!(
+                drain(&mut rx),
+                vec![ServerEvent::Stage(LoadStage::Starting)],
+                "{what}"
+            );
+        }
+
+        // What fails the same everywhere is not tried again.
+        let (mut sup, log, _rx) =
+            supervisor(vec![Script::Fail(LoadFailure::ModelFileInvalid)], gpu_cpu());
+        sup.start(split_spec()).await.expect_err("a broken file");
+        assert_eq!(split_attempts(&log).len(), 1);
+
+        // Alone, the usual chain still runs.
+        let oom = || Script::Fail(LoadFailure::OutOfMemory);
+        let (mut sup, log, _rx) =
+            supervisor(vec![oom(), oom(), oom(), Script::Run(None)], gpu_cpu());
+        sup.start(split_spec()).await.expect("on the processor");
+        assert_eq!(
+            split_attempts(&log),
+            vec![
+                (BackendKind::Vulkan, GpuUse::All, true),
+                (BackendKind::Vulkan, GpuUse::All, false),
+                (BackendKind::Vulkan, GpuUse::Fit, false),
+                (BackendKind::Cpu, GpuUse::Off, false),
+            ]
+        );
+    }
+
+    /// CN4: the helper going away ends a running split server; it restarts here alone, and the
+    /// spec given to `on_ready` says so.
+    #[tokio::test(start_paused = true)]
+    async fn a_split_server_that_stops_restarts_on_this_computer_alone() {
+        let script = vec![
+            Script::Run(Some(minutes(1))),
+            Script::Run(Some(minutes(60))),
+            Script::Run(None),
+        ];
+        let (sup, log, _rx) = supervisor(script, gpu_cpu());
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let mut split = Vec::new();
+        let exit = sup
+            .run(split_spec(), cancel, |_, spec| {
+                split.push(spec.launch.rpc_split().is_some());
+                if split.len() == 3 {
+                    stop.cancel();
+                }
+            })
+            .await;
+        assert_eq!(exit, SupervisorExit::Stopped);
+        assert_eq!(split, vec![true, false, false]);
+        assert_eq!(
+            split_attempts(&log),
+            vec![
+                (BackendKind::Vulkan, GpuUse::All, true),
+                (BackendKind::Vulkan, GpuUse::All, false),
+                (BackendKind::Vulkan, GpuUse::All, false),
+            ]
         );
     }
 }

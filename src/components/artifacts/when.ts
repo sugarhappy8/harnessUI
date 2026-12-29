@@ -22,6 +22,8 @@ export function fileName(title: string, extension: string): string {
     // Windows refuses a name that ends in a dot or a space.
     .replace(/[. ]+$/, "")
     .slice(0, 80)
+    // Not half of an emoji: the app cannot be sent one.
+    .replace(/[\ud800-\udbff]$/, "")
     .trim();
   return `${cleaned === "" ? "artifact" : cleaned}.${extension}`;
 }

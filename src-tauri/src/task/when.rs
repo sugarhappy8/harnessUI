@@ -10,7 +10,9 @@
 //! 3. the chat's summary of earlier messages changed since the last note (the cache is
 //!    invalid anyway, and the model's own `update_task` results may have left the context);
 //! 4. a refresher: [`REFRESH_TURNS`] real turns have passed since the last note (old tool
-//!    results are trimmed from requests without the app knowing).
+//!    results are trimmed from requests without the app knowing);
+//! 5. the chat shows another branch than the last real turn was on (a message was edited and
+//!    sent again): the note and the model's `update_task` results may be on the other one.
 //!
 //! Otherwise the model has its own `update_task` calls and their results in the
 //! conversation. The decision is a pure function ([`reason`]); the memory per chat lives
@@ -34,6 +36,11 @@ pub struct Seen {
     pub summary: Option<i64>,
     /// Real turns started since the turn that carried the last note, that one included.
     pub turns: u32,
+    /// The user's message (its row id) that the last of these turns answered.
+    pub message: Option<i64>,
+    /// That message is not on the branch the chat shows. Set when the memory is read
+    /// (`super::seen_here`), never kept.
+    pub left: bool,
 }
 
 /// Why the next real turn carries the note.
@@ -43,6 +50,7 @@ pub enum Reason {
     FirstSinceStart,
     SummaryChanged,
     Refresher,
+    OtherBranch,
 }
 
 /// Why the next real turn carries the note, or `None` when it does not. `seen` is `None`
@@ -56,6 +64,9 @@ pub fn reason(task: &Task, seen: Option<Seen>, summary: Option<i64>) -> Option<R
     let Some(seen) = seen else {
         return Some(Reason::FirstSinceStart);
     };
+    if seen.left {
+        return Some(Reason::OtherBranch);
+    }
     if seen.summary != summary {
         return Some(Reason::SummaryChanged);
     }
@@ -71,15 +82,33 @@ pub fn note_if_due(task: &Task, seen: Option<Seen>, summary: Option<i64>) -> Opt
     note::for_turn(task)
 }
 
-/// What the app remembers after a real turn started: a note resets the count, a turn
-/// without one adds to it.
-pub fn after_turn(seen: Option<Seen>, sent: bool, summary: Option<i64>) -> Seen {
+/// What the app remembers after a real turn that answers `message` started: a note resets
+/// the count, a turn without one adds to it.
+pub fn after_turn(
+    seen: Option<Seen>,
+    sent: bool,
+    summary: Option<i64>,
+    message: Option<i64>,
+) -> Seen {
     match seen {
         Some(seen) if !sent => Seen {
             summary: seen.summary,
             turns: seen.turns.saturating_add(1),
+            // An older message can be answered again on the same branch: the newest one
+            // still says which branch it is.
+            message: if seen.left {
+                message
+            } else {
+                seen.message.max(message)
+            },
+            left: false,
         },
-        _ => Seen { summary, turns: 1 },
+        _ => Seen {
+            summary,
+            turns: 1,
+            message,
+            left: false,
+        },
     }
 }
 
@@ -97,6 +126,7 @@ pub fn status_sentence(task: &Task, seen: Option<Seen>, summary: Option<i64>) ->
         Some(Reason::FirstSinceStart) => "Sent with the next message: it is the first message in this chat since the app started.".into(),
         Some(Reason::SummaryChanged) => "Sent with the next message: earlier messages were summarised since the model last saw the task state.".into(),
         Some(Reason::Refresher) => format!("Sent with the next message: it is sent again every {REFRESH_TURNS} messages, and {REFRESH_TURNS} have passed."),
+        Some(Reason::OtherBranch) => "Sent with the next message: you went on from another version of an earlier message, and the task state may not be in this one.".into(),
         None => format!("Not sent with the next message: the model already has the task state from this conversation. It is sent again after you change the task, after a restart, when earlier messages are summarised, and every {REFRESH_TURNS} messages."),
     }
 }
@@ -155,6 +185,8 @@ mod tests {
     const QUIET: Seen = Seen {
         summary: Some(4),
         turns: 3,
+        message: Some(20),
+        left: false,
     };
 
     #[test]
@@ -165,6 +197,7 @@ mod tests {
         let seen = Seen {
             summary: None,
             turns: REFRESH_TURNS - 1,
+            ..Seen::default()
         };
         assert_eq!(reason(&task(), Some(seen), None), None);
     }
@@ -200,6 +233,7 @@ mod tests {
         let unsummarised = Seen {
             summary: None,
             turns: 1,
+            ..Seen::default()
         };
         assert_eq!(
             reason(&task(), Some(unsummarised), Some(1)),
@@ -209,8 +243,19 @@ mod tests {
         let old = Seen {
             summary: Some(4),
             turns: REFRESH_TURNS,
+            ..Seen::default()
         };
         assert_eq!(reason(&task(), Some(old), Some(4)), Some(Reason::Refresher));
+        // 5. The last turn was on another branch.
+        let elsewhere = Seen {
+            left: true,
+            ..QUIET
+        };
+        assert_eq!(
+            reason(&task(), Some(elsewhere), Some(4)),
+            Some(Reason::OtherBranch)
+        );
+        assert!(status_sentence(&task(), Some(elsewhere), Some(4)).contains("another version"));
         // A due note is the rendered note.
         assert_eq!(note_if_due(&task(), None, None), note::for_turn(&task()));
         assert!(note_if_due(&task(), None, None).is_some());
@@ -232,38 +277,48 @@ mod tests {
     fn the_count_runs_from_the_last_note() {
         // A note: the count starts again, with the summary of now.
         assert_eq!(
-            after_turn(Some(QUIET), true, Some(9)),
+            after_turn(Some(QUIET), true, Some(9), Some(30)),
             Seen {
                 summary: Some(9),
-                turns: 1
+                turns: 1,
+                message: Some(30),
+                left: false,
             }
         );
         // No note: one more turn, and the summary of the last note is kept.
         assert_eq!(
-            after_turn(Some(QUIET), false, Some(9)),
+            after_turn(Some(QUIET), false, Some(9), Some(30)),
             Seen {
                 summary: Some(4),
-                turns: 4
+                turns: 4,
+                message: Some(30),
+                left: false,
             }
+        );
+        // An older message of the same branch answered again: the newest is kept.
+        assert_eq!(
+            after_turn(Some(QUIET), false, Some(9), Some(5)).message,
+            Some(20)
         );
         // The first turn since the start without a note (no task yet).
         assert_eq!(
-            after_turn(None, false, Some(2)),
+            after_turn(None, false, Some(2), None),
             Seen {
                 summary: Some(2),
-                turns: 1
+                turns: 1,
+                ..Seen::default()
             }
         );
 
         // A note, then turns without one: the eighth turn after it carries it again.
-        let mut seen = after_turn(None, true, None);
+        let mut seen = after_turn(None, true, None, None);
         let mut sent_at = Vec::new();
         for turn in 1..=20 {
             let sent = reason(&task(), Some(seen), None).is_some();
             if sent {
                 sent_at.push(turn);
             }
-            seen = after_turn(Some(seen), sent, None);
+            seen = after_turn(Some(seen), sent, None, None);
         }
         assert_eq!(sent_at, [8, 16]);
     }
@@ -280,6 +335,7 @@ mod tests {
         let old = Seen {
             summary: Some(4),
             turns: REFRESH_TURNS,
+            ..Seen::default()
         };
         assert!(status_sentence(&task(), Some(old), Some(4)).contains("every 8 messages, and 8"));
         assert_eq!(

@@ -274,10 +274,15 @@ export function createLocal(
     },
     deleteLocal: async (genModelId) => {
       await api.studioLocalDelete(genModelId);
-      // Its files are gone: its row goes now, whether or not the read after it works.
-      set((s) =>
-        s.local ? { local: { ...s.local, installed: s.local.installed.filter((m) => m.id !== genModelId) } } : {},
-      );
+      // Its files are gone: its row goes now, whether or not the read after it works, and its
+      // finished download is no longer "Ready" (it can be downloaded again).
+      const its = new Set(useDownloads.getState().groups.filter((g) => g.genModelId === genModelId).map((g) => g.id));
+      set((s) => ({
+        doneDownloads: s.doneDownloads.filter((g) => !its.has(g)),
+        ...(s.local
+          ? { local: { ...s.local, installed: s.local.installed.filter((m) => m.id !== genModelId) } }
+          : {}),
+      }));
       await get()
         .refreshLocal()
         .catch((e: unknown) => console.warn("Studio: the local models could not be read again", e));
@@ -329,7 +334,8 @@ export function createLocal(
     },
     upscale: async (outputId, scale, upscalerId) => {
       const run = await api.studioUpscale(outputId, scale, upscalerId);
-      set((s) => ({ live: { ...s.live, [run.id]: run } }));
+      // An event of the run may have come before this answer, and be newer.
+      get().applyProgress(run);
       return run;
     },
     pendingSearch: null,

@@ -1,20 +1,10 @@
-import { useState } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import clsx from "clsx";
 import { Popover } from "radix-ui";
-import {
-  ArrowLeft,
-  ArrowRight,
-  FastForward,
-  Film,
-  FolderPlus,
-  Scissors,
-  Sparkles,
-  Trash2,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, FastForward, Film, FolderPlus, Scissors, SkipForward, Trash2, Volume2, VolumeX } from "lucide-react";
 import { STUDIO_REMIX } from "../../../lib/words";
 import { useRemix } from "../../../store/remix";
+import { ListMotion } from "../../light/ListMotion";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
 import * as api from "../api";
@@ -34,6 +24,8 @@ function formatTrimBadge(clip: RemixClip): string | null {
 export function SceneTimeline(props: {
   projectId: string;
   clips: RemixClip[];
+  /** Shots being made that will be added here, each with how far it is (0 to 1, `null` unknown). */
+  making?: readonly { id: string; label: string; share: number | null }[];
   onAddFromGallery(): void;
   onNotice(msg: string): void;
   onError(e: unknown): void;
@@ -47,6 +39,8 @@ export function SceneTimeline(props: {
   const setStartFrame = useRemix((s) => s.setStartFrame);
   const setMotionVideo = useRemix((s) => s.setMotionVideo);
   const setHighlightEndFrame = useRemix((s) => s.setHighlightEndFrame);
+  const making = props.making ?? [];
+  const strip = useRef<HTMLDivElement>(null);
   const [busyClipId, setBusyClipId] = useState<string | null>(null);
 
   async function moveClip(index: number, delta: -1 | 1) {
@@ -56,8 +50,8 @@ export function SceneTimeline(props: {
     const [moved] = ids.splice(index, 1);
     ids.splice(target, 0, moved!);
     try {
+      // The shot selected stays selected, wherever it is now.
       await reorderClips(props.projectId, ids);
-      if (activeIndex === index) setActiveIndex(target);
     } catch (e) {
       props.onError(e);
     }
@@ -96,14 +90,17 @@ export function SceneTimeline(props: {
     }
   }
 
+  const current = props.clips[activeIndex] ?? null;
+  const busy = current !== null && busyClipId === current.id;
+
   return (
     <section aria-label={STUDIO_REMIX.timeline.title} data-remix-timeline className="flex shrink-0 flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h3 className="text-xs font-semibold tracking-wide text-fg-muted uppercase">
+          <h3 className="text-section">
             {STUDIO_REMIX.timeline.title}
           </h3>
-          <span className="rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted tabular-nums">
+          <span className="text-meta tabular-nums">
             {STUDIO_REMIX.timeline.clipCount(props.clips.length)}
           </span>
         </div>
@@ -117,145 +114,143 @@ export function SceneTimeline(props: {
         </button>
       </div>
 
-      <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1">
+      {/* A strip of film: the shots side by side in one groove, the lamp under the one that is shown
+          and that the row below works on. */}
+      <div ref={strip} className="niche relative flex items-stretch gap-1.5 overflow-x-auto rounded-xl p-2">
         {props.clips.map((clip, idx) => {
           const selected = idx === activeIndex;
           const trimBadge = formatTrimBadge(clip);
-          const busy = busyClipId === clip.id;
           return (
             <div
               key={clip.id}
               data-remix-clip={clip.id}
+              data-item={clip.id}
               className={clsx(
-                "flex w-56 shrink-0 flex-col overflow-hidden rounded-xl border bg-surface transition-all",
-                selected ? "border-accent ring-2 ring-accent/20" : "border-border hover:border-border-strong",
+                "group relative flex w-48 shrink-0 flex-col rounded-lg p-1",
+                selected && "bg-surface shadow-soft after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-lit-ink",
               )}
             >
               <button
                 type="button"
+                aria-current={selected ? "true" : undefined}
                 onClick={() => setActiveIndex(idx)}
-                className={`relative aspect-video w-full overflow-hidden bg-bg-muted text-left ${FOCUS_RING}`}
+                className={`block w-full rounded-md text-left ${FOCUS_RING}`}
               >
-                <OutputPreview
-                  outputId={clip.outputId}
-                  hasThumb={true}
-                  mime="video/webm"
-                  alt={clip.label || `Shot ${idx + 1}`}
-                  className="h-full w-full"
-                />
-                <span className="absolute top-1.5 left-1.5 rounded-md bg-surface/90 px-1.5 py-0.5 text-xs font-semibold text-fg tabular-nums backdrop-blur-xs">
-                  #{idx + 1}
+                <span className="relative block aspect-video w-full overflow-hidden rounded-md">
+                  <OutputPreview
+                    outputId={clip.outputId}
+                    hasThumb={true}
+                    mime="video/webm"
+                    alt={clip.label || `Shot ${idx + 1}`}
+                    className="h-full w-full"
+                  />
                 </span>
-                {trimBadge && (
-                  <span className="absolute right-1.5 bottom-1.5 rounded-md bg-surface/90 px-1.5 py-0.5 text-xs font-medium text-fg backdrop-blur-xs tabular-nums">
-                    {trimBadge}
-                  </span>
-                )}
+                <span className="flex items-baseline gap-1.5 px-1 pt-1.5 pb-1 text-xs">
+                  <span className="text-fg-muted tabular-nums">{idx + 1}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium text-fg">{clip.label || `Shot ${idx + 1}`}</span>
+                  {trimBadge && <span className="shrink-0 text-fg-muted tabular-nums">{trimBadge}</span>}
+                </span>
               </button>
-
-              <div className="flex flex-col gap-1.5 p-2">
-                <div className="flex items-center justify-between gap-1">
-                  <p className="min-w-0 flex-1 truncate text-xs font-medium text-fg">
-                    {clip.label || `Shot ${idx + 1}`}
-                  </p>
-                  <div className="flex items-center gap-0.5">
-                    <Tip content={STUDIO_REMIX.timeline.moveLeft}>
-                      <button
-                        type="button"
-                        aria-label={STUDIO_REMIX.timeline.moveLeft}
-                        disabled={idx === 0}
-                        onClick={() => void moveClip(idx, -1)}
-                        className={`rounded p-0.5 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-35 ${FOCUS_RING}`}
-                      >
-                        <ArrowLeft size={12} aria-hidden />
-                      </button>
-                    </Tip>
-                    <Tip content={STUDIO_REMIX.timeline.moveRight}>
-                      <button
-                        type="button"
-                        aria-label={STUDIO_REMIX.timeline.moveRight}
-                        disabled={idx + 1 >= props.clips.length}
-                        onClick={() => void moveClip(idx, 1)}
-                        className={`rounded p-0.5 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-35 ${FOCUS_RING}`}
-                      >
-                        <ArrowRight size={12} aria-hidden />
-                      </button>
-                    </Tip>
-                    <Tip content={clip.muted ? STUDIO_REMIX.timeline.unmuteClip : STUDIO_REMIX.timeline.muteClip}>
-                      <button
-                        type="button"
-                        aria-label={clip.muted ? STUDIO_REMIX.timeline.unmuteClip : STUDIO_REMIX.timeline.muteClip}
-                        onClick={() => void updateClip(clip.id, { muted: !clip.muted }).catch(props.onError)}
-                        className={`rounded p-0.5 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
-                      >
-                        {clip.muted ? <VolumeX size={12} aria-hidden /> : <Volume2 size={12} aria-hidden />}
-                      </button>
-                    </Tip>
-                    <Tip content={STUDIO_REMIX.timeline.removeClip}>
-                      <button
-                        type="button"
-                        aria-label={STUDIO_REMIX.timeline.removeClip}
-                        onClick={() => void removeClip(clip.id).catch(props.onError)}
-                        className={`rounded p-0.5 text-fg-muted hover:bg-danger/10 hover:text-danger ${FOCUS_RING}`}
-                      >
-                        <Trash2 size={12} aria-hidden />
-                      </button>
-                    </Tip>
-                  </div>
-                </div>
-
-                {/* Flow shot continuity actions */}
-                <div className="flex flex-wrap items-center gap-1">
-                  <Tip content={STUDIO_REMIX.timeline.extendTip}>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleExtendOrJump(clip, false)}
-                      className={`inline-flex items-center gap-1 rounded-md border border-border bg-bg px-1.5 py-0.5 text-xs font-medium text-fg hover:border-accent hover:text-accent disabled:opacity-50 ${FOCUS_RING}`}
-                    >
-                      <FastForward size={10} aria-hidden />
-                      {STUDIO_REMIX.timeline.extend}
-                    </button>
-                  </Tip>
-                  <Tip content={STUDIO_REMIX.timeline.jumpToTip}>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleExtendOrJump(clip, true)}
-                      className={`inline-flex items-center gap-1 rounded-md border border-border bg-bg px-1.5 py-0.5 text-xs font-medium text-fg hover:border-accent hover:text-accent disabled:opacity-50 ${FOCUS_RING}`}
-                    >
-                      <Sparkles size={10} aria-hidden />
-                      {STUDIO_REMIX.timeline.jumpTo}
-                    </button>
-                  </Tip>
-                  <Tip content={STUDIO_REMIX.timeline.remixClipTip}>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleMotionRemix(clip)}
-                      className={`inline-flex items-center gap-1 rounded-md border border-border bg-bg px-1.5 py-0.5 text-xs font-medium text-fg hover:border-accent hover:text-accent disabled:opacity-50 ${FOCUS_RING}`}
-                    >
-                      <Film size={10} aria-hidden />
-                      {STUDIO_REMIX.timeline.remixClip}
-                    </button>
-                  </Tip>
-                  <ClipTrimPopover clip={clip} onSave={(patch) => void updateClip(clip.id, patch).catch(props.onError)} />
-                </div>
+              {/* Over the picture's corner while the pointer or the keyboard is on the shot. */}
+              <div className="absolute top-2 right-2 flex items-center rounded-md bg-black/70 p-0.5 text-white opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                <TileAction label={STUDIO_REMIX.timeline.moveLeft} disabled={idx === 0} onClick={() => void moveClip(idx, -1)}>
+                  <ArrowLeft size={13} aria-hidden />
+                </TileAction>
+                <TileAction
+                  label={STUDIO_REMIX.timeline.moveRight}
+                  disabled={idx + 1 >= props.clips.length}
+                  onClick={() => void moveClip(idx, 1)}
+                >
+                  <ArrowRight size={13} aria-hidden />
+                </TileAction>
+                <TileAction
+                  label={clip.muted ? STUDIO_REMIX.timeline.unmuteClip : STUDIO_REMIX.timeline.muteClip}
+                  onClick={() => void updateClip(clip.id, { muted: !clip.muted }).catch(props.onError)}
+                >
+                  {clip.muted ? <VolumeX size={13} aria-hidden /> : <Volume2 size={13} aria-hidden />}
+                </TileAction>
+                <TileAction label={STUDIO_REMIX.timeline.removeClip} onClick={() => void removeClip(clip.id).catch(props.onError)}>
+                  <Trash2 size={13} aria-hidden />
+                </TileAction>
               </div>
             </div>
           );
         })}
 
+        {making.map((shot) => (
+          // Only a picture of where it will stand: the bar above says it in words.
+          <div key={shot.id} data-item={shot.id} data-remix-making aria-hidden className="flex w-48 shrink-0 flex-col p-1">
+            <span
+              className="niche developing block aspect-video w-full rounded-md"
+              style={{ "--done": Math.max(0.06, shot.share ?? 0) } as CSSProperties}
+            >
+              <i />
+            </span>
+            <span className="truncate px-1 pt-1.5 pb-1 text-xs text-fg-muted">{shot.label}</span>
+          </div>
+        ))}
+
         <button
           type="button"
+          data-item="add"
           onClick={props.onAddFromGallery}
-          className={`flex w-36 shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border-strong bg-bg/60 p-3 text-xs font-medium text-fg-muted hover:border-accent hover:text-fg ${FOCUS_RING}`}
+          className={`flex w-36 shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border-strong p-3 text-xs font-medium text-fg-muted hover:border-accent hover:text-fg ${FOCUS_RING}`}
         >
           <FolderPlus size={18} aria-hidden />
           {STUDIO_REMIX.timeline.addFromGallery}
         </button>
       </div>
+      {/* Another project's shots are another strip: they do not go from place to place. */}
+      <ListMotion key={props.projectId} list={strip} items={[...props.clips, ...making].map((c) => c.id)} />
+
+      {current && (
+        <div data-remix-shot-actions className="flex flex-wrap items-center gap-1.5">
+          <Tip content={STUDIO_REMIX.timeline.extendTip}>
+            <button type="button" disabled={busy} onClick={() => void handleExtendOrJump(current, false)} className={SHOT_ACTION}>
+              <FastForward size={13} aria-hidden />
+              {STUDIO_REMIX.timeline.extend}
+            </button>
+          </Tip>
+          <Tip content={STUDIO_REMIX.timeline.jumpToTip}>
+            <button type="button" disabled={busy} onClick={() => void handleExtendOrJump(current, true)} className={SHOT_ACTION}>
+              <SkipForward size={13} aria-hidden />
+              {STUDIO_REMIX.timeline.jumpTo}
+            </button>
+          </Tip>
+          <Tip content={STUDIO_REMIX.timeline.remixClipTip}>
+            <button type="button" disabled={busy} onClick={() => void handleMotionRemix(current)} className={SHOT_ACTION}>
+              <Film size={13} aria-hidden />
+              {STUDIO_REMIX.timeline.remixClip}
+            </button>
+          </Tip>
+          <ClipTrimPopover
+            key={current.id}
+            clip={current}
+            onSave={(patch) => void updateClip(current.id, patch).catch(props.onError)}
+          />
+        </div>
+      )}
     </section>
+  );
+}
+
+/** What can be done with the shot that is shown. */
+const SHOT_ACTION = `${CARD_BUTTON} inline-flex items-center gap-1.5 text-xs font-medium`;
+
+/** A small action over a shot's picture. */
+function TileAction(props: { label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <Tip content={props.label}>
+      <button
+        type="button"
+        aria-label={props.label}
+        disabled={props.disabled}
+        onClick={props.onClick}
+        className={`rounded p-1 hover:bg-white/20 disabled:opacity-40 ${FOCUS_RING}`}
+      >
+        {props.children}
+      </button>
+    </Tip>
   );
 }
 
@@ -297,9 +292,9 @@ function ClipTrimPopover(props: {
       <Popover.Trigger asChild>
         <button
           type="button"
-          className={`inline-flex items-center gap-1 rounded-md border border-border bg-bg px-1.5 py-0.5 text-xs font-medium text-fg-muted hover:border-border-strong hover:text-fg ${FOCUS_RING}`}
+          className={SHOT_ACTION}
         >
-          <Scissors size={10} aria-hidden />
+          <Scissors size={13} aria-hidden />
           {STUDIO_REMIX.timeline.trim}
         </button>
       </Popover.Trigger>

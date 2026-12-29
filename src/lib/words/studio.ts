@@ -471,6 +471,8 @@ export const STUDIO_REFS = {
   /** An input zone with its file, which another replaces. */
   change: (label: string, media: "image" | "video" | "audio" = "image") =>
     `${label}: change the ${media === "video" ? "video" : media === "audio" ? "audio" : "picture"}`,
+  /** A file dropped on a zone of video or audio clips that is neither. */
+  notMedia: { video: "That file is not a video.", audio: "That file is not a sound file." },
   /** The most references of `role` the model takes (`null`: of any role, together). */
   takes(max: number, role: RefRole | null): string {
     const [one, many] = PICTURE_NOUNS[role ?? "reference"];
@@ -758,6 +760,16 @@ export const STUDIO_CHAT_LINK = {
   noModel: "There is no picture model yet: open Studio to get one.",
 } as const;
 
+/** The card in a chat for a picture, video or voice clip the model made, when there is nothing
+ *  left to show: it was deleted since, or could not be read. */
+export const MEDIA_CARD = {
+  pictureGone: "This picture is no longer in Studio.",
+  videoGone: "This video is no longer in Studio.",
+  clipGone: "This voice clip is no longer in Voice.",
+  pictureUnread: "This picture could not be read from Studio.",
+  videoUnread: "This video could not be read from Studio.",
+  clipUnread: "This voice clip could not be read from Voice.",
+} as const;
 
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
 function resultName(kind: MediaKind, n: number, of: number): string {
@@ -1053,6 +1065,7 @@ export const MASK_PAINTER = {
   bottom: "Bottom",
   pixels: (n: number) => `${n} px`,
   tooBig: "The picture would be too big for this model.",
+  unreadable: "This picture could not be opened. Close this, then add the picture again.",
   extendFoot: "The new edges are painted in the mask, so only they change.",
 } as const;
 
@@ -1107,12 +1120,20 @@ export const STUDIO_REMIX = {
   planInChat: "Plan in Chat",
   exportScene: "Export scene",
   exporting: "Exporting…",
+  /** A shot that ended without a result; `why` is the run's own reason, when it has one. */
+  shotNotMade: (label: string, why: string | null) => `“${label}” was not made.${why ? ` ${why}` : ""}`,
+  shotNotMadeNext: "Try again, or pick another model.",
+  shotNotAdded: (label: string) => `“${label}” is finished, but could not be added to this project.`,
+  shotNotAddedNext: "It is in Studio's gallery: add it from there.",
   exportedTo: (count: number, dir: string) =>
     `Exported ${count === 1 ? "1 clip" : `${count} clips`} and storyboard.json to ${dir}`,
   ingredients: {
     title: "Ingredients",
     subtitle: "Click to activate in your shot",
-    empty: "Drop characters, locations, props, motion clips, or audio here — or pick from your Studio gallery.",
+    empty: "Upload characters, locations, props, motion clips, or audio — or pick from your Studio gallery.",
+    /** Files that were not added, each with why ("a.mov: That file is empty."). */
+    notAdded: (files: string[]) => `Not added: ${files.join(" ")}`,
+    notAddedNext: "The other files were added.",
     upload: "Upload",
     fromGallery: "From gallery",
     all: "All",
@@ -1143,19 +1164,19 @@ export const STUDIO_REMIX = {
     },
     motion: {
       label: "Motion Remix",
-      short: "Motion Remix",
+      short: "Motion remix",
       hint: "Transfer camera movement and choreography from a reference video (VACE / H3 Omni)",
       capability: "motionRemix",
     },
     sound: {
       label: "Sound to Video",
-      short: "Sound to Video",
+      short: "Sound to video",
       hint: "Drive lip-sync and performance from a voice or music clip (Wan 2.2 S2V)",
       capability: "audioDriven",
     },
     image: {
       label: "Create Ingredient",
-      short: "New Asset",
+      short: "New asset",
       hint: "Generate or edit consistent characters, sets, and props for your Ingredients Bin",
       capability: "imageEdit",
     },
@@ -1165,14 +1186,14 @@ export const STUDIO_REMIX = {
     framing: "Framing",
     sound: "Sound",
     cameras: [
-      { id: "dolly-in", label: "Dolly In", prompt: "smooth slow dolly in camera move" },
-      { id: "dolly-out", label: "Dolly Out", prompt: "smooth dolly out revealing the scene" },
-      { id: "pan-left", label: "Pan Left", prompt: "steady cinematic pan left" },
-      { id: "pan-right", label: "Pan Right", prompt: "steady cinematic pan right" },
-      { id: "tilt-up", label: "Tilt Up", prompt: "slow tilt up" },
-      { id: "tilt-down", label: "Tilt Down", prompt: "slow tilt down" },
+      { id: "dolly-in", label: "Dolly in", prompt: "smooth slow dolly in camera move" },
+      { id: "dolly-out", label: "Dolly out", prompt: "smooth dolly out revealing the scene" },
+      { id: "pan-left", label: "Pan left", prompt: "steady cinematic pan left" },
+      { id: "pan-right", label: "Pan right", prompt: "steady cinematic pan right" },
+      { id: "tilt-up", label: "Tilt up", prompt: "slow tilt up" },
+      { id: "tilt-down", label: "Tilt down", prompt: "slow tilt down" },
       { id: "orbit", label: "Orbit", prompt: "360-degree orbiting camera around the subject" },
-      { id: "crane", label: "Crane Up", prompt: "sweeping crane shot rising upward" },
+      { id: "crane", label: "Crane up", prompt: "sweeping crane shot rising upward" },
       { id: "tracking", label: "Tracking", prompt: "dynamic tracking shot following the subject" },
       { id: "handheld", label: "Handheld", prompt: "intimate handheld documentary camera" },
       { id: "static", label: "Locked", prompt: "locked-off tripod shot" },
@@ -1186,8 +1207,8 @@ export const STUDIO_REMIX = {
     sounds: [
       { id: "dialogue", label: "Dialogue", prompt: "natural synchronized spoken dialogue" },
       { id: "ambient", label: "Ambient SFX", prompt: "immersive realistic ambient environmental sound" },
-      { id: "score", label: "Cinematic Score", prompt: "atmospheric cinematic orchestral score" },
-      { id: "foley", label: "Crisp Foley", prompt: "detailed synchronized foley sound effects" },
+      { id: "score", label: "Cinematic score", prompt: "atmospheric cinematic orchestral score" },
+      { id: "foley", label: "Crisp foley", prompt: "detailed synchronized foley sound effects" },
       { id: "silent", label: "Silent", prompt: "quiet minimal soundscape" },
     ],
   },
@@ -1200,18 +1221,21 @@ export const STUDIO_REMIX = {
     prevShot: "Previous shot",
     nextShot: "Next shot",
     captureFrame: "Capture frame",
+    useAsStart: "Use as start frame",
     capturedAsIngredient: "Frame saved to Ingredients",
     capturedAsStart: "Frame set as Start Frame",
     mute: "Mute playback",
     unmute: "Unmute playback",
+    /** Under why a shot cannot be shown here. */
+    cannotShow: "Remove it from the scene, or put another clip in its place.",
     shotCounter: (idx: number, total: number) => `Shot ${idx} of ${total}`,
   },
   timeline: {
-    title: "SceneBuilder Timeline",
+    title: "Timeline",
     addFromGallery: "Add clip from gallery",
     extend: "Extend",
     extendTip: "Capture last frame as Start Frame to seamlessly continue this shot",
-    jumpTo: "Jump To",
+    jumpTo: "Jump to",
     jumpToTip: "Use last frame as Start Frame and pick an End Frame to bridge to a new scene",
     remixClip: "Remix",
     remixClipTip: "Load this clip into Motion Remix to restyle or transfer its movement",
@@ -1235,6 +1259,11 @@ export const STUDIO_REMIX = {
     endFrame: "End frame",
     motionVideo: "Motion video",
     drivingAudio: "Driving audio",
+    portrait: "Portrait / Scene",
+    /** Why a shot was not sent: what is in it that the model does not take, or has no room for. */
+    cannotUse: (model: string, names: string[]) => `${model} cannot use ${names.join(", ")} in this shot.`,
+    noRoom: (takes: string, names: string[]) => `${takes} There is no room for ${names.join(", ")}.`,
+    takeOut: "Take it out of the shot, or pick another model.",
     model: "Model",
     noMatchingModel: "No model installed for this mode yet",
     getRecommended: "Get recommended model",
@@ -1243,6 +1272,10 @@ export const STUDIO_REMIX = {
     generate: "Generate shot",
     generating: "Generating…",
     generateAsset: "Create asset",
+    startedShot: "Generating shot — it will drop onto your SceneBuilder timeline when ready.",
+    startedAsset: "Creating asset — it will appear in your Ingredients Bin when ready.",
+    startedShotLoose: "Generating shot — it will be in Studio's gallery when ready.",
+    startedAssetLoose: "Creating asset — it will be in Studio's gallery when ready.",
   },
   addToRemix: "Add to Remix",
   addedToRemix: "Added to Remix",
@@ -1251,6 +1284,7 @@ export const STUDIO_REMIX = {
     pictures: "Pictures",
     videos: "Videos",
     empty: "No matching items in your Studio gallery yet.",
+    retry: "Try again",
     close: "Done",
   },
 } as const;

@@ -201,7 +201,7 @@ impl OpenAiImages {
                 self.endpoint(req),
                 body,
                 self.limits.picture_timeout,
-                self.limits.response_cap,
+                self.limits.answer_cap(req),
                 scratch,
             )
             .await?;

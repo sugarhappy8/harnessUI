@@ -13,8 +13,12 @@ import {
   User,
 } from "lucide-react";
 import { STUDIO_REMIX } from "../../../lib/words";
-import { useRemix } from "../../../store/remix";
+import { toErrorInfo } from "../../../store/app";
+import { clipText, useRemix } from "../../../store/remix";
 import { readImage } from "../../Composer";
+import { ListMotion } from "../../light/ListMotion";
+import { MovingLight } from "../../light/MovingLight";
+import { Scene } from "../../light/Scene";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
 import * as api from "../api";
@@ -50,8 +54,16 @@ function defaultRoleFor(kind: RemixIngredientKind): RemixIngredientRole {
 function stemOf(fileName: string): string {
   const dot = fileName.lastIndexOf(".");
   const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
-  return stem.trim().slice(0, 48) || "Asset";
+  return clipText(stem.trim(), 48) || "Asset";
 }
+
+/** A chip of the role filter; the light behind the chosen one is `MovingLight`'s. */
+const roleChip = (active: boolean) =>
+  clsx(
+    "rounded-lg px-2 py-0.5 text-xs font-medium",
+    active ? "text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
+    FOCUS_RING,
+  );
 
 /** Left-hand Ingredients Bin for a Remix project: upload, pull from gallery, filter by role,
  *  and click any ingredient to toggle it active in the current shot & mention `@Name`. */
@@ -71,6 +83,8 @@ export function IngredientsBin(props: {
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const chips = useRef<HTMLDivElement>(null);
+  const cards = useRef<HTMLDivElement>(null);
 
   const visible =
     roleFilter === "all" ? props.ingredients : props.ingredients.filter((i) => i.role === roleFilter);
@@ -78,8 +92,9 @@ export function IngredientsBin(props: {
   async function handleFiles(files: File[]) {
     if (files.length === 0) return;
     setUploading(true);
-    try {
-      for (const file of files) {
+    const failed: { name: string; error: unknown }[] = [];
+    for (const file of files) {
+      try {
         const lower = file.name.toLowerCase();
         const isVideo = file.type.startsWith("video/") || /\.(mp4|webm|mov)$/i.test(lower);
         const isAudio = file.type.startsWith("audio/") || /\.(wav|mp3|ogg|flac|m4a)$/i.test(lower);
@@ -108,12 +123,24 @@ export function IngredientsBin(props: {
           refSha256,
           mime,
         });
+      } catch (error) {
+        // The files after it are still added.
+        failed.push({ name: file.name, error });
       }
-    } catch (e) {
-      props.onError(e);
-    } finally {
-      setUploading(false);
     }
+    setUploading(false);
+    if (failed.length === 0) return;
+    const words = STUDIO_REMIX.ingredients;
+    const info = failed.map(({ name, error }) => ({
+      name,
+      why: error instanceof Error && !("code" in error) ? { message: error.message, nextStep: "", details: "" } : toErrorInfo(error),
+    }));
+    props.onError({
+      code: "remix_upload",
+      message: words.notAdded(info.map(({ name, why }) => `${name}: ${why.message}`)),
+      nextStep: failed.length < files.length ? words.notAddedNext : (info[0]?.why.nextStep ?? ""),
+      details: info.map(({ why }) => why.details).filter(Boolean).join("\n"),
+    });
   }
 
   async function handleGalleryPick(run: Run, output: Output) {
@@ -126,7 +153,7 @@ export function IngredientsBin(props: {
       await addIngredient({
         kind,
         role: defaultRoleFor(kind),
-        name: run.prompt.trim().slice(0, 36) || (isVideo ? "Motion clip" : "Studio asset"),
+        name: clipText(run.prompt.trim(), 36) || (isVideo ? "Motion clip" : "Studio asset"),
         refSha256: ref.sha256,
         mime: ref.mime,
         outputId: output.id,
@@ -153,9 +180,9 @@ export function IngredientsBin(props: {
     <aside
       aria-label={STUDIO_REMIX.ingredients.title}
       data-remix-ingredients
-      className="flex min-h-0 w-64 shrink-0 flex-col overflow-hidden border-r border-border bg-surface/60 max-lg:max-h-56 max-lg:w-full max-lg:border-r-0 max-lg:border-b"
+      className="flex min-h-0 w-64 shrink-0 flex-col side-wall overflow-hidden max-lg:max-h-[16.5rem] max-lg:w-full"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-fg">{STUDIO_REMIX.ingredients.title}</h3>
           <p className="text-xs text-fg-muted">
@@ -171,7 +198,7 @@ export function IngredientsBin(props: {
               disabled={uploading}
               aria-label={STUDIO_REMIX.ingredients.upload}
               onClick={() => fileInput.current?.click()}
-              className={`rounded-lg border border-border bg-bg p-1.5 text-fg-muted hover:border-border-strong hover:text-fg disabled:opacity-50 ${FOCUS_RING}`}
+              className={`raised rounded-lg p-1.5 text-fg-muted hover:text-fg disabled:opacity-50 ${FOCUS_RING}`}
             >
               <Upload size={14} aria-hidden />
             </button>
@@ -181,7 +208,7 @@ export function IngredientsBin(props: {
               type="button"
               aria-label={STUDIO_REMIX.ingredients.fromGallery}
               onClick={() => setGalleryOpen(true)}
-              className={`rounded-lg border border-border bg-bg p-1.5 text-fg-muted hover:border-border-strong hover:text-fg ${FOCUS_RING}`}
+              className={`raised rounded-lg p-1.5 text-fg-muted hover:text-fg ${FOCUS_RING}`}
             >
               <FolderOpen size={14} aria-hidden />
             </button>
@@ -200,16 +227,13 @@ export function IngredientsBin(props: {
         />
       </div>
 
-      <div className="flex flex-wrap gap-1 border-b border-border px-2.5 py-2">
+      <div ref={chips} className="relative isolate mx-2 mb-2 flex flex-wrap gap-0.5">
+        <MovingLight within={chips} watch={roleFilter} className="lit-chip" />
         <button
           type="button"
           aria-pressed={roleFilter === "all"}
           onClick={() => setRoleFilter("all")}
-          className={clsx(
-            "rounded-full px-2 py-0.5 text-xs font-medium transition-colors",
-            roleFilter === "all" ? "bg-accent/15 text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
-            FOCUS_RING,
-          )}
+          className={roleChip(roleFilter === "all")}
         >
           {STUDIO_REMIX.ingredients.all}
         </button>
@@ -219,26 +243,23 @@ export function IngredientsBin(props: {
             type="button"
             aria-pressed={roleFilter === r}
             onClick={() => setRoleFilter(r)}
-            className={clsx(
-              "rounded-full px-2 py-0.5 text-xs font-medium transition-colors",
-              roleFilter === r ? "bg-accent/15 text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
-              FOCUS_RING,
-            )}
+            className={roleChip(roleFilter === r)}
           >
             {STUDIO_REMIX.ingredients.roles[r]}
           </button>
         ))}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+      <div className="min-h-0 flex-1 overflow-y-auto fade-foot p-2.5 pb-6">
         {visible.length === 0 ? (
-          <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-border p-4 text-center">
+          <div className="flex flex-col items-center gap-2.5 p-3 text-center">
+            <Scene name="library" size="sm" />
             <p className="text-xs leading-relaxed text-fg-muted">{STUDIO_REMIX.ingredients.empty}</p>
             <div className="flex flex-wrap justify-center gap-1.5">
               <button
                 type="button"
                 onClick={() => fileInput.current?.click()}
-                className={`inline-flex items-center gap-1 rounded-lg border border-border bg-bg px-2.5 py-1 text-xs font-medium hover:border-border-strong ${FOCUS_RING}`}
+                className={`inline-flex items-center gap-1 raised rounded-lg px-2.5 py-1 text-xs font-medium ${FOCUS_RING}`}
               >
                 <Upload size={12} aria-hidden />
                 {STUDIO_REMIX.ingredients.upload}
@@ -246,7 +267,7 @@ export function IngredientsBin(props: {
               <button
                 type="button"
                 onClick={() => setGalleryOpen(true)}
-                className={`inline-flex items-center gap-1 rounded-lg border border-border bg-bg px-2.5 py-1 text-xs font-medium hover:border-border-strong ${FOCUS_RING}`}
+                className={`inline-flex items-center gap-1 raised rounded-lg px-2.5 py-1 text-xs font-medium ${FOCUS_RING}`}
               >
                 <FolderOpen size={12} aria-hidden />
                 {STUDIO_REMIX.ingredients.fromGallery}
@@ -254,7 +275,7 @@ export function IngredientsBin(props: {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2 max-lg:grid-cols-4 max-sm:grid-cols-2">
+          <div ref={cards} className="relative grid grid-cols-2 gap-2 max-lg:grid-cols-[repeat(auto-fill,6.5rem)]">
             {visible.map((item) => {
               const active = activeIds.includes(item.id);
               const RoleIcon = ROLE_ICON[item.role];
@@ -262,9 +283,10 @@ export function IngredientsBin(props: {
                 <div
                   key={item.id}
                   data-remix-ingredient={item.id}
+                  data-item={item.id}
                   className={clsx(
-                    "group relative flex flex-col overflow-hidden rounded-xl border bg-surface transition-all",
-                    active ? "border-accent ring-2 ring-accent/25" : "border-border hover:border-border-strong",
+                    "group relative flex flex-col overflow-hidden rounded-xl",
+                    active ? "choice choice-lit" : "slab",
                   )}
                 >
                   <button
@@ -276,13 +298,13 @@ export function IngredientsBin(props: {
                     <div className="relative aspect-square w-full overflow-hidden bg-bg-muted">
                       <RefThumb sha256={item.refSha256} mime={item.mime} alt={item.name} className="h-full w-full" />
                       {active && (
-                        <span className="absolute top-1.5 left-1.5 grid size-5 place-items-center rounded-full bg-accent text-white shadow-soft">
+                        <span className="pop-on absolute top-1.5 left-1.5 grid size-5 place-items-center rounded-full bg-accent text-accent-fg shadow-soft">
                           <Check size={12} aria-hidden />
                         </span>
                       )}
-                      <span className="absolute bottom-1 left-1 inline-flex items-center gap-1 rounded-full bg-surface/90 px-1.5 py-0.5 text-xs font-medium text-fg backdrop-blur-xs">
-                        <RoleIcon size={10} aria-hidden className="text-accent" />
-                        {STUDIO_REMIX.ingredients.roles[item.role]}
+                      <span className="absolute bottom-1 left-1 inline-flex max-w-[calc(100%-0.5rem)] items-center gap-1 rounded-full bg-surface/95 px-1.5 py-0.5 text-xs font-medium text-fg">
+                        <RoleIcon size={10} aria-hidden className="shrink-0 text-accent" />
+                        <span className="truncate">{STUDIO_REMIX.ingredients.roles[item.role]}</span>
                       </span>
                     </div>
                     <span className="truncate px-2 py-1.5 text-xs font-medium text-fg">@{item.name}</span>
@@ -291,7 +313,7 @@ export function IngredientsBin(props: {
                     type="button"
                     aria-label={`${STUDIO_REMIX.ingredients.remove} ${item.name}`}
                     onClick={() => void deleteIngredient(item.id).catch(props.onError)}
-                    className={`absolute top-1.5 right-1.5 rounded-full bg-surface/85 p-1 text-fg-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger hover:text-white ${FOCUS_RING}`}
+                    className={`absolute top-1.5 right-1.5 rounded-full bg-surface/85 p-1 text-fg-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger hover:text-danger-fg ${FOCUS_RING}`}
                   >
                     <Trash2 size={11} aria-hidden />
                   </button>
@@ -300,6 +322,7 @@ export function IngredientsBin(props: {
             })}
           </div>
         )}
+        <ListMotion key={roleFilter} list={cards} items={visible.map((i) => i.id)} />
       </div>
 
       <GalleryPickerDialog

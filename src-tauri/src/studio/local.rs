@@ -30,6 +30,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
@@ -39,6 +40,8 @@ use agent::media::{
     ParamSpec, Price, RawCatalog, RefRole, RequestPreview, SEED_MAX, Saved, SizeRules, Started,
 };
 use async_trait::async_trait;
+use image::ImageDecoder;
+use image::metadata::Orientation;
 use models::gen_catalog::{GenCatalog, GenEntry, GenInput, GenKind, GenRole, Quirk};
 use models::gen_fit::{GenSize, SHAPES, at_shape, shape_of};
 use models::sd::matching::MAX_REFERENCES;
@@ -120,6 +123,11 @@ const FIRST_RESOLUTION: &str = "480p";
 /// The length a clip starts at, in seconds.
 const FIRST_SECONDS: u32 = 2;
 
+/// The longest clip offered, in seconds. A recipe that states no most frames has the engine's
+/// own 4096, minutes of video no model makes: every length would be offered, and its fit asked
+/// for, one by one.
+const MAX_CLIP_SECONDS: u32 = 30;
+
 /// The most pictures one run makes.
 const MAX_PICTURES: u32 = 4;
 
@@ -179,9 +187,10 @@ const PREVIEW_DEVICES_WAIT: Duration = Duration::from_secs(5);
 /// not list them.
 type Listed = Option<Vec<SdDevice>>;
 
-/// The engine last asked for its devices and what it answered, shared with a listing still
-/// going ([`LocalMediaProvider::devices_of`]).
-type DeviceCache = Arc<tokio::sync::Mutex<Option<(Engine, Listed)>>>;
+/// The engine last asked for its devices, how many times its folder had been replaced by then
+/// ([`EngineUse::generation`]) and what it answered, shared with a listing still going
+/// ([`LocalMediaProvider::devices_of`]).
+type DeviceCache = Arc<tokio::sync::Mutex<Option<(Engine, u64, Listed)>>>;
 
 /// The picture and video models of the signed catalog.
 #[async_trait]
@@ -455,6 +464,8 @@ pub struct EngineUse(Arc<Mutex<EngineUseState>>);
 struct EngineUseState {
     processes: usize,
     replacing: bool,
+    /// How many claims on the folder have ended.
+    replaced: u64,
 }
 
 impl EngineUse {
@@ -480,6 +491,13 @@ impl EngineUse {
         Some(EngineReplace(self.clone()))
     }
 
+    /// How many times the engine's folder has been replaced or removed since the app started:
+    /// the same engine installed again in the same folder compares equal to the one before,
+    /// and this tells them apart.
+    fn generation(&self) -> u64 {
+        lock(&self.0).replaced
+    }
+
     /// Whether an engine process runs now.
     #[cfg(test)]
     pub fn in_use(&self) -> bool {
@@ -502,7 +520,9 @@ pub struct EngineReplace(EngineUse);
 
 impl Drop for EngineReplace {
     fn drop(&mut self) {
-        lock(&(self.0).0).replacing = false;
+        let mut state = lock(&(self.0).0);
+        state.replacing = false;
+        state.replaced += 1;
     }
 }
 
@@ -714,8 +734,8 @@ impl LocalMediaProvider {
     /// Length (video, from 480p and 2 s; its frames by the model's rule, [`frames_for`]); the
     /// pictures it takes, one field per role ([`picture_inputs`]). Under Advanced: the seed,
     /// steps, guidance (only when the default is above 1, which 4-step models are not), the
-    /// distilled guidance, the picture guidance and the high-noise part's steps and guidance
-    /// when the recipe takes them, the sampler and scheduler (the engine's full lists), an
+    /// distilled guidance, the picture guidance and the high-noise part's steps when the
+    /// recipe takes them, the sampler and scheduler (the engine's full lists), an
     /// exact size (on the model's multiple), the negative prompt (with guidance above 1), the
     /// LoRAs (when the recipe takes them), Memory saving and Run on (pictures: a clip runs on
     /// the graphics card only). No Extra fields. A catalog entry keeps its tested defaults and
@@ -872,17 +892,8 @@ impl LocalMediaProvider {
                     },
                 )
             });
-            params.push(ParamSpec {
-                company_default: high.map(|h| json!(decimal(h.cfg))),
-                help: Some("The guidance of the high-noise part.".to_owned()),
-                ..field(
-                    key::HIGH_NOISE_CFG,
-                    None,
-                    "High-noise guidance",
-                    Layer::Advanced,
-                    halves(GUIDANCE_RANGE),
-                )
-            });
+            // No high-noise guidance: the engine takes none (`runtime::sd::args::build_args`),
+            // so a control for it would do nothing.
         }
         if feature("vace") {
             params.push(ParamSpec {
@@ -1178,19 +1189,25 @@ impl LocalMediaProvider {
 
     /// The devices `engine` lists, listed once per engine and kept; `None` when it cannot
     /// list them, which is kept too, so it is not asked again (the runs leave the card to
-    /// it). The listing runs in a task of its own that holds the list until it is kept, so a
-    /// caller that stops waiting ([`LocalProvider::list_devices_for`]) leaves it to finish
-    /// for the run, and no second listing starts meanwhile.
+    /// it) until its folder is replaced (an engine downloaded again). The listing runs in a task
+    /// of its own that holds the list until it is kept, so a caller that stops waiting
+    /// ([`LocalProvider::list_devices_for`]) leaves it to finish for the run, and no second
+    /// listing starts meanwhile.
     async fn devices_of(&self, engine: &Engine) -> Option<Vec<SdDevice>> {
         let cache = Arc::clone(&self.devices);
         let engine = engine.clone();
         let in_use = self.in_use.clone();
         let listing = tokio::spawn(async move {
             let mut listed = cache.lock_owned().await;
-            if listed.as_ref().is_none_or(|(by, _)| *by != engine) {
+            let generation = in_use.generation();
+            if listed
+                .as_ref()
+                .is_none_or(|(by, at, _)| *by != engine || *at != generation)
+            {
                 // The engine's folder is being replaced or removed: nothing is listed, and it
                 // is asked again next time.
                 let process = in_use.process()?;
+                let generation = in_use.generation();
                 let devices = list_devices(&engine)
                     .await
                     .inspect_err(|failure| {
@@ -1201,9 +1218,9 @@ impl LocalMediaProvider {
                     })
                     .ok();
                 drop(process);
-                *listed = Some((engine, devices));
+                *listed = Some((engine, generation, devices));
             }
-            listed.as_ref().and_then(|(_, devices)| devices.clone())
+            listed.as_ref().and_then(|(_, _, devices)| devices.clone())
         });
         listing.await.ok().flatten()
     }
@@ -1222,8 +1239,8 @@ impl LocalMediaProvider {
     fn listed_backend(&self, description: &str) -> Option<String> {
         let engine = self.engine()?;
         let listed = self.devices.try_lock().ok()?;
-        let (by, devices) = listed.as_ref()?;
-        if *by != engine {
+        let (by, at, devices) = listed.as_ref()?;
+        if *by != engine || *at != self.in_use.generation() {
             return None;
         }
         backend_from(devices.as_deref()?, description)
@@ -1249,7 +1266,7 @@ impl LocalMediaProvider {
             .join(".partial")
             .join(PREVIEW_RUN);
         let loras = read(&self.loras).clone();
-        let job = self.job_for(
+        let mut job = self.job_for(
             &entry,
             &model,
             req,
@@ -1260,6 +1277,7 @@ impl LocalMediaProvider {
             &out_dir,
             PREVIEW_RUN,
         )?;
+        turn_pictures(&mut job);
         let args = build_args(&job).map_err(|e| args_refused(&e))?;
         let args = args
             .into_iter()
@@ -1395,10 +1413,7 @@ impl MediaProvider for LocalMediaProvider {
                 cost: Some(FREE),
             }),
             Some(Err(SdFailure::Cancelled)) => JobState::Gone,
-            Some(Err(f)) => JobState::Failed(failure(
-                failure_kind(f),
-                errors::engine_failure_details(f, run.kind),
-            )),
+            Some(Err(f)) => JobState::Failed(engine_failure(f, run.kind)),
             None => match &state.progress {
                 Some(progress) => JobState::Running {
                     progress: Some(overall(progress)),
@@ -1496,7 +1511,7 @@ impl LocalProvider for LocalMediaProvider {
             None => None,
         };
         let loras = self.read_loras().await;
-        let job = self.job_for(
+        let mut job = self.job_for(
             &entry,
             &model,
             req,
@@ -1507,7 +1522,9 @@ impl LocalProvider for LocalMediaProvider {
             scratch,
             run_id,
         )?;
+        let turned = turn_pictures(&mut job);
         build_args(&job).map_err(|e| args_refused(&e))?;
+        write_turned(&mut job, turned).await;
         let remote_id = format!("{REMOTE_PREFIX}{run_id}");
         self.spawn_run(engine, job, &remote_id, req.kind)?;
         Ok(Started::Job { remote_id })
@@ -1676,13 +1693,14 @@ fn fps_of(entry: &GenEntry) -> u32 {
 }
 
 /// The longest clip offered, in whole seconds: the most frames of the model's rule at its
-/// frames a second (at least 1; the starting length for a model with no rule).
+/// frames a second (at least 1; the starting length for a model with no rule), and never more
+/// than [`MAX_CLIP_SECONDS`].
 fn longest_seconds(entry: &GenEntry) -> u32 {
     entry
         .limits
         .video_rule()
         .map_or(FIRST_SECONDS, |rule| rule.max_frames / fps_of(entry))
-        .max(1)
+        .clamp(1, MAX_CLIP_SECONDS)
 }
 
 /// The longest side `entry` is made at here: its own longest, within the engine's.
@@ -1777,16 +1795,142 @@ fn picture_to_follow<'a>(entry: &GenEntry, req: &'a MediaRequest) -> Option<&'a 
     })
 }
 
-/// The width and height of the picture at `path`, from its header; `None` when it cannot be
-/// read (the run then takes the default size).
+/// The width and height of the picture at `path` as it is shown (a photo its header says to
+/// turn on its side is turned first), from its header; `None` when it cannot be read (the run
+/// then takes the default size).
 fn picture_size(path: &Path) -> Option<(u32, u32)> {
-    let reader = image::ImageReader::open(path)
-        .and_then(image::ImageReader::with_guessed_format)
-        .ok()?;
-    reader
-        .into_dimensions()
-        .ok()
-        .filter(|&(w, h)| w > 0 && h > 0)
+    let mut decoder = picture_decoder(path).ok()?;
+    let (w, h) = decoder.dimensions();
+    let on_its_side = matches!(
+        decoder.orientation(),
+        Ok(Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH)
+    );
+    let (w, h) = if on_its_side { (h, w) } else { (w, h) };
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// The picture at `path`, its header read.
+fn picture_decoder(path: &Path) -> image::ImageResult<impl ImageDecoder> {
+    image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .into_decoder()
+}
+
+/// The folder in a run's own that its turned pictures go in: a folder, so that the engine's
+/// second start, which removes the files the first one left, keeps them.
+const UPRIGHT_FOLDER: &str = "upright";
+
+/// A picture whose header says to turn it, and where its turned copy goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Turned {
+    from: PathBuf,
+    to: PathBuf,
+}
+
+/// Every picture `job` gives the engine, where the job names it.
+fn job_pictures(job: &mut SdJob) -> impl Iterator<Item = &mut PathBuf> {
+    [
+        &mut job.init_image,
+        &mut job.end_image,
+        &mut job.mask_image,
+        &mut job.control_image,
+    ]
+    .into_iter()
+    .flatten()
+    .chain(&mut job.ref_images)
+}
+
+/// Points `job` at an upright copy, in its run's folder, of each picture whose header says to
+/// turn it (a phone's photo, stored as the sensor saw it). The webview and [`picture_size`]
+/// show such a picture turned, while the engine reads its pixels as they are stored: the
+/// result would lie on its side, and a painted mask would not line up. Returns the copies to
+/// make ([`write_upright`]); none for a picture that cannot be read.
+fn turn_pictures(job: &mut SdJob) -> Vec<Turned> {
+    let folder = job.out_dir.join(UPRIGHT_FOLDER);
+    let mut turned = Vec::new();
+    for picture in job_pictures(job) {
+        let orientation = picture_decoder(picture).and_then(|mut d| d.orientation());
+        if orientation.is_ok_and(|o| o != Orientation::NoTransforms) {
+            let to = folder.join(format!("{}.png", turned.len()));
+            let from = std::mem::replace(picture, to.clone());
+            turned.push(Turned { from, to });
+        }
+    }
+    turned
+}
+
+/// Writes the upright copy of `picture`, its folder made when missing.
+fn write_upright(picture: &Turned) -> image::ImageResult<()> {
+    let mut decoder = picture_decoder(&picture.from)?;
+    let orientation = decoder.orientation()?;
+    let mut upright = image::DynamicImage::from_decoder(decoder)?;
+    upright.apply_orientation(orientation);
+    if let Some(folder) = picture.to.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    upright.save_with_format(&picture.to, image::ImageFormat::Png)
+}
+
+/// Set when what made it is dropped: the caller of a task that cannot be stopped is gone.
+#[derive(Default)]
+struct GoneWhenDropped(Arc<AtomicBool>);
+
+impl Drop for GoneWhenDropped {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Writes the upright copies `turned` into the run's folder `run_folder`, each with how that
+/// went. Once `stopped`, no more are made and the folder goes: the run was stopped, and what
+/// stopped it may have removed the folder before a copy was written there.
+fn write_all_upright(
+    turned: Vec<Turned>,
+    run_folder: &Path,
+    stopped: impl Fn() -> bool,
+) -> Vec<(Result<(), String>, Turned)> {
+    let mut written = Vec::with_capacity(turned.len());
+    for picture in turned {
+        if stopped() {
+            break;
+        }
+        written.push((write_upright(&picture).map_err(|e| e.to_string()), picture));
+    }
+    if stopped() {
+        match std::fs::remove_dir_all(run_folder) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("a stopped local Studio run's folder stayed: {e}"),
+        }
+    }
+    written
+}
+
+/// Writes the upright copies `turned` that `job` names. A picture that could not be turned is
+/// logged and goes to the engine as it is, as one it cannot turn would. Dropped (Stop), it
+/// leaves nothing in the run's folder.
+async fn write_turned(job: &mut SdJob, turned: Vec<Turned>) {
+    if turned.is_empty() {
+        return;
+    }
+    let caller = GoneWhenDropped::default();
+    let gone = Arc::clone(&caller.0);
+    let run_folder = job.out_dir.clone();
+    let written = tokio::task::spawn_blocking(move || {
+        write_all_upright(turned, &run_folder, || gone.load(Ordering::SeqCst))
+    })
+    .await
+    .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()));
+    for (result, picture) in written {
+        let Err(e) = result else { continue };
+        tracing::warn!("a picture for a local Studio run was not turned upright: {e}");
+        for named in job_pictures(job).filter(|p| **p == picture.to) {
+            named.clone_from(&picture.from);
+        }
+    }
 }
 
 /// `(w, h)` with its sides at most four times one another, as an exact size's are.
@@ -2019,23 +2163,21 @@ fn job_parts(parts: &[InstalledPart]) -> Vec<(PartRole, PathBuf)> {
         .collect()
 }
 
-/// The high-noise part's sampling (a two-model video family): its steps and guidance from the
-/// request over the entry's defaults (−1 steps, Automatic, and the entry's guidance when it
-/// states none), and its sampler from the defaults; `None` when neither sets any.
+/// The high-noise part's sampling (a two-model video family): its steps from the request over
+/// the entry's defaults (−1, Automatic, when it states none), and its guidance (else the
+/// entry's own) and sampler from the defaults; `None` when neither sets any. A
+/// [`key::HIGH_NOISE_CFG`] of an earlier request is not read: the engine takes none.
 fn high_noise(entry: &GenEntry, req: &MediaRequest) -> Result<Option<HighNoise>, MediaError> {
     let steps = integer_param(req, key::HIGH_NOISE_STEPS)?;
-    let cfg = number_param(req, key::HIGH_NOISE_CFG)?.map(|x| x as f32);
     let defaults = entry.defaults.high_noise.as_ref();
-    if defaults.is_none() && steps.is_none() && cfg.is_none() {
+    if defaults.is_none() && steps.is_none() {
         return Ok(None);
     }
     Ok(Some(HighNoise {
         steps: steps
             .or(defaults.map(|h| h.steps))
             .unwrap_or(AUTOMATIC_HIGH_NOISE_STEPS),
-        cfg: cfg
-            .or(defaults.map(|h| h.cfg))
-            .unwrap_or(entry.defaults.cfg),
+        cfg: defaults.map_or(entry.defaults.cfg, |h| h.cfg),
         sampler: defaults
             .and_then(|h| h.sampler.as_deref())
             .and_then(Sampler::from_cli),
@@ -2208,6 +2350,12 @@ pub(crate) fn media_kind(kind: GenKind) -> MediaKind {
         GenKind::Video => MediaKind::Video,
         GenKind::Image | GenKind::ImageEdit => MediaKind::Image,
     }
+}
+
+/// Engine failure `f` of a run of `kind` as the lane reads a failure: its kind, and what the
+/// engine did in the message.
+pub(super) fn engine_failure(f: &SdFailure, kind: MediaKind) -> MediaFailure {
+    failure(failure_kind(f), errors::engine_failure_details(f, kind))
 }
 
 /// The kind of failure an engine failure is. A stop is never reported as a failure (`check`
@@ -2497,6 +2645,7 @@ pub(crate) mod tests {
         SEED_MAX, Started, parse_catalog, validate,
     };
     use async_trait::async_trait;
+    use futures_util::FutureExt;
     use models::catalog::Catalog;
     use models::gen_catalog::{GenCatalog, GenEntry, GenPart, GenRole, Quirk, gen_catalog};
     use models::gguf::testing::diffusion_gguf;
@@ -3602,7 +3751,7 @@ pub(crate) mod tests {
         let engine = w.provider.engine().unwrap();
         assert!(matches!(
             w.provider.devices.lock().await.as_ref(),
-            Some((by, None)) if *by == engine
+            Some((by, _, None)) if *by == engine
         ));
         assert_eq!(backend(&w.provider.preview_local(&req("x"), &opts)), None);
         // Each command after it finds the failure kept.
@@ -3627,6 +3776,35 @@ pub(crate) mod tests {
         w.provider.list_devices_for(&opts).await;
         let shown = backend(&w.provider.preview_local(&req("x"), &opts));
         assert_eq!(shown.as_deref(), Some("vulkan0"));
+    }
+
+    /// The same engine installed again in the same folder (a damaged one downloaded again) is
+    /// asked for its devices again: a listing that failed before is not kept over it.
+    #[tokio::test]
+    async fn an_engine_installed_again_lists_its_devices_again() {
+        let w = world("devices-fail").await;
+        w.provider.fetch_catalog().await.unwrap();
+        let opts = on_the_rx_7600();
+        let listings = || {
+            std::fs::read_to_string(w.rec().join("devices-fail.txt"))
+                .map_or(0, |text| text.lines().count())
+        };
+        w.provider.list_devices_for(&opts).await;
+        w.provider.list_devices_for(&opts).await;
+        assert_eq!(listings(), 1);
+        drop(w.provider.in_use.replace().unwrap());
+        w.provider.list_devices_for(&opts).await;
+        assert_eq!(listings(), 2);
+        // And the new answer is kept in its turn.
+        w.provider.list_devices_for(&opts).await;
+        assert_eq!(listings(), 2);
+        // What the engine listed before it was replaced is not named in a command either.
+        w.provider.set_engine(Some(fake_engine("ok", &w.rec())));
+        w.provider.list_devices_for(&opts).await;
+        let shown = || backend(&w.provider.preview_local(&req("x"), &opts));
+        assert_eq!(shown().as_deref(), Some("vulkan0"));
+        drop(w.provider.in_use.replace().unwrap());
+        assert_eq!(shown(), None);
     }
 
     /// An engine that never lists its devices holds "See the exact command" up 5 s at most:
@@ -3679,7 +3857,7 @@ pub(crate) mod tests {
         let engine = w.provider.engine().unwrap();
         assert!(matches!(
             w.provider.devices.lock().await.as_ref(),
-            Some((by, None)) if *by == engine
+            Some((by, _, None)) if *by == engine
         ));
         assert!(!runtime::process_alive(pid), "{pid} still runs");
         // A command from now on comes at once, and starts no engine.
@@ -4940,7 +5118,8 @@ pub(crate) mod tests {
                 if (weight_min, weight_max, weight_default) == (-1.0, 2.0, 1.0)
                     && (weight_step - 0.05).abs() < 1e-9
         ));
-        assert!(has(&p, key::HIGH_NOISE_STEPS) && has(&p, key::HIGH_NOISE_CFG));
+        // Its steps only: the engine takes no guidance for the high-noise part.
+        assert!(has(&p, key::HIGH_NOISE_STEPS) && !has(&p, key::HIGH_NOISE_CFG));
         let steps = spec(&p, key::HIGH_NOISE_STEPS);
         assert_eq!(steps.layer, Layer::Advanced);
         assert_eq!(steps.company_default, Some(json!(-1)));
@@ -4948,7 +5127,8 @@ pub(crate) mod tests {
             matches!(steps.kind, ParamKind::Range { min, max, .. } if (min, max) == (-1.0, 50.0))
         );
         // The recipe's high-noise sampling and MoE boundary reach the job, the request's
-        // steps and guidance over them.
+        // steps over them; a guidance saved before it stopped being offered changes nothing,
+        // and is never refused.
         let clip = |params: Value| {
             let mut r = request("test/model", MediaKind::Video, "a wave", params);
             r.kind = MediaKind::Video;
@@ -4967,12 +5147,15 @@ pub(crate) mod tests {
             (j.moe_boundary, j.flow_shift, j.frames, j.fps),
             (Some(0.875), Some(12.0), Some(33), Some(16))
         );
-        let j = job(
-            &wan,
-            &clip(json!({"high_noise_steps": 8, "high_noise_cfg_scale": 3.5})),
-        )
-        .unwrap();
-        assert_eq!(j.high_noise.map(|h| (h.steps, h.cfg)), Some((8, 3.5)));
+        for old in [json!(3.5), json!("3.5"), json!(1e300)] {
+            let j = job(
+                &wan,
+                &clip(json!({"high_noise_steps": 8, "high_noise_cfg_scale": old})),
+            )
+            .unwrap();
+            assert_eq!(j.high_noise.map(|h| (h.steps, h.cfg)), Some((8, 7.0)));
+            assert!(!strings(build_args(&j).unwrap()).contains(&"3.5".to_owned()));
+        }
         // A high-noise LoRA reaches its tag.
         let dir = Scratch::new();
         let loras = dir.path().join("@loras");
@@ -5125,6 +5308,153 @@ pub(crate) mod tests {
             )
             .unwrap();
         assert_eq!((j.width, j.height), (1024, 1024));
+    }
+
+    /// A 32 × 16 photo, red on the left and blue on the right, whose header says to turn it a
+    /// quarter clockwise to show it (EXIF orientation 6, a phone held upright): it shows as
+    /// 16 × 32, red at the top.
+    fn photo_on_its_side(path: &Path) {
+        use image::ImageEncoder;
+        let pixels = image::RgbImage::from_fn(32, 16, |x, _| {
+            image::Rgb(if x < 16 { [220, 0, 0] } else { [0, 0, 220] })
+        });
+        let mut exif = b"II*\0\x08\0\0\0\x01\0".to_vec();
+        // Tag 0x0112 (orientation), one 16-bit value: 6. No other folder of tags follows.
+        exif.extend([0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+        let mut file = std::fs::File::create(path).unwrap();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 95);
+        encoder.set_exif_metadata(exif).unwrap();
+        encoder.encode_image(&pixels).unwrap();
+    }
+
+    /// A phone's photo stored on its side is shown upright, so the size follows it upright and
+    /// the engine, which reads no such header, gets an upright copy in the run's folder. A
+    /// picture stored as it is shown goes to the engine itself.
+    #[test]
+    fn a_photo_stored_on_its_side_reaches_the_engine_upright() {
+        let dir = Scratch::new();
+        let photo = dir.path().join("photo.jpg");
+        photo_on_its_side(&photo);
+        assert_eq!(picture_size(&photo), Some((16, 32)));
+        let plain = dir.path().join("mask.png");
+        image::RgbImage::new(16, 32).save(&plain).unwrap();
+
+        let inpaint = generic("sdxl-inpainting", SdVersion::SdxlInpaint);
+        let mut r = generic_req(json!({}));
+        r.refs = vec![added(RefRole::Source, &photo), added(RefRole::Mask, &plain)];
+        let mut j = job(&inpaint, &r).unwrap();
+        assert!(j.height > j.width, "{}x{}", j.width, j.height);
+        j.out_dir = dir.path().join("r1");
+        let turned = turn_pictures(&mut j);
+        let copy = dir.path().join("r1").join("upright").join("0.png");
+        assert_eq!(j.init_image.as_ref(), Some(&copy));
+        assert_eq!(j.mask_image.as_ref(), Some(&plain));
+        assert_eq!(
+            turned,
+            [Turned {
+                from: photo,
+                to: copy.clone(),
+            }]
+        );
+        write_upright(&turned[0]).unwrap();
+        let upright = image::open(&copy).unwrap().to_rgb8();
+        assert_eq!(upright.dimensions(), (16, 32));
+        assert!(upright.get_pixel(8, 4)[0] > 150 && upright.get_pixel(8, 28)[2] > 150);
+    }
+
+    /// Stop while a photo is turned leaves no copy of it: the work cannot be stopped, and may
+    /// write after the run's folder was removed.
+    #[test]
+    fn a_stop_while_a_photo_is_turned_leaves_nothing_behind() {
+        let dir = Scratch::new();
+        let photo = dir.path().join("photo.jpg");
+        photo_on_its_side(&photo);
+        let folder = dir.path().join("r1");
+        let turned = |n: usize| {
+            (0..n)
+                .map(|i| Turned {
+                    from: photo.clone(),
+                    to: folder.join(UPRIGHT_FOLDER).join(format!("{i}.png")),
+                })
+                .collect::<Vec<_>>()
+        };
+        // Stopped while the first of two is written.
+        let asked = std::cell::Cell::new(0);
+        let written = write_all_upright(turned(2), &folder, || asked.replace(asked.get() + 1) > 0);
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].0, Ok(()));
+        assert!(!folder.exists());
+        assert_eq!(write_all_upright(turned(2), &folder, || false).len(), 2);
+        assert!(folder.join(UPRIGHT_FOLDER).join("1.png").is_file());
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        // The start dropped before the work gets its turn, the folder removed: it stays so.
+        let one_at_a_time = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        one_at_a_time.block_on(async {
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let first = tokio::task::spawn_blocking(move || wait.recv());
+            let mut j = job(&generic("sdxl-inpainting", SdVersion::SdxlInpaint), &{
+                let mut r = generic_req(json!({}));
+                r.refs = vec![added(RefRole::Source, &photo), added(RefRole::Mask, &photo)];
+                r
+            })
+            .unwrap();
+            j.out_dir = folder.clone();
+            let start = write_turned(&mut j, turned(1)).now_or_never();
+            assert!(start.is_none(), "dropped while it waited");
+            go.send(()).unwrap();
+            first.await.unwrap().unwrap();
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+        });
+        assert!(!folder.exists());
+    }
+
+    /// The run writes the upright copy before the engine starts, and the exact command names
+    /// it where the run will.
+    #[tokio::test]
+    async fn a_run_turns_a_photo_stored_on_its_side() {
+        let w = world("ok").await;
+        w.provider.fetch_catalog().await.unwrap();
+        let photo = w.dir.path().join("photo.jpg");
+        photo_on_its_side(&photo);
+        let mut r = req("x");
+        r.refs = vec![added(RefRole::Reference, &photo)];
+        let shown = w.provider.preview(&r);
+        let shown: Vec<String> = serde_json::from_value(shown.body["argv"].clone()).unwrap();
+        assert!(
+            after(&shown, "-r").starts_with(PREVIEW_GALLERY),
+            "{shown:?}"
+        );
+        let Started::Job { remote_id } = w.provider.start(&r, &w.partial()).await.unwrap() else {
+            panic!("not a job")
+        };
+        let copy = w.run_dir(&remote_id).join("upright").join("0.png");
+        assert_eq!(image::image_dimensions(&copy).unwrap(), (16, 32));
+        poll_until_done(&w.provider, &remote_id).await;
+        assert_eq!(
+            after(&argv(&w.rec(), 0).unwrap(), "-r"),
+            copy.to_str().unwrap()
+        );
+        w.provider.release(&remote_id).await;
+        assert!(!copy.exists());
+    }
+
+    /// A recipe that states no most frames offers lengths up to 30 s, never the engine's own
+    /// 4096 frames; one whose rule has a limit offers up to it.
+    #[test]
+    fn a_clips_lengths_stop_at_30_seconds() {
+        let lengths = |entry: &GenEntry| {
+            let p = LocalMediaProvider::params_for(entry);
+            match &spec(&p, key::LENGTH).kind {
+                ParamKind::Enum { values } => values.len(),
+                other => panic!("not a list: {other:?}"),
+            }
+        };
+        assert_eq!(lengths(&generic("wan22-t2v", SdVersion::Wan2)), 30);
+        assert_eq!(lengths(&catalog().entries[WAN]), 5);
     }
 
     /// "See the exact command" shows the prompt as the engine reads it from its file: without

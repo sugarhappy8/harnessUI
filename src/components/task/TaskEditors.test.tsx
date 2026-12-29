@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useTalk } from "../../store/talk";
 import { TalkPanel } from "../talk/TalkPanel";
-import { TextEditor } from "./TaskEditors";
+import { ConstraintsEditor, StepsEditor, TextEditor } from "./TaskEditors";
 
 const INITIAL = useTalk.getState();
 
@@ -44,5 +44,33 @@ describe("TextEditor", () => {
     expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(end).not.toHaveBeenCalled();
+  });
+});
+
+it("does not apply on the Enter that takes an input method's word", () => {
+  const onApply = vi.fn();
+  render(<TextEditor label="Next action" value="ほん" busy={false} onApply={onApply} onCancel={vi.fn()} />);
+  const field = screen.getByRole("textbox", { name: "Next action" });
+  fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(field, { key: "Enter", keyCode: 229 });
+  expect(onApply).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(onApply).toHaveBeenCalledWith("ほん");
+});
+
+// The window's Esc stops the reply being written unless the field took the key.
+it("takes Escape in the editors of more than one line too", () => {
+  const onCancel = vi.fn();
+  const shared = { busy: false, onApply: vi.fn(), onCancel };
+  render(
+    <>
+      <TextEditor label="Goal" value="Ship it" multiline {...shared} />
+      <ConstraintsEditor value={["No new dependencies"]} {...shared} />
+      <StepsEditor value={[{ text: "Read it", status: "todo", byUser: false }]} {...shared} />
+    </>,
+  );
+  ["Goal", "Constraints, one per line", "Step 1"].forEach((name, i) => {
+    expect(fireEvent.keyDown(screen.getByRole("textbox", { name }), { key: "Escape" }), name).toBe(false);
+    expect(onCancel).toHaveBeenCalledTimes(i + 1);
   });
 });

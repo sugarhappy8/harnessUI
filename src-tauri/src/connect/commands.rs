@@ -86,13 +86,20 @@ pub async fn connect_pair_open(
     connect.open_pair_window().await
 }
 
+/// Ends pairing here. With `window_only`, just the code this computer shows: a dialog closed
+/// before its code arrived cleans up late, when a newer one may be pairing as the guest.
 #[tauri::command]
 pub async fn connect_pair_cancel(
     window: tauri::WebviewWindow,
     connect: State<'_, Arc<ConnectState>>,
+    window_only: Option<bool>,
 ) -> AppResult<()> {
     crate::commands::only_main_window(window.label())?;
-    connect.cancel_pair_window().await;
+    if window_only == Some(true) {
+        connect.cancel_pair_window().await;
+    } else {
+        connect.cancel_pairing().await;
+    }
     Ok(())
 }
 

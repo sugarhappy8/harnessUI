@@ -309,6 +309,9 @@ pub fn extension_for(kind: Kind, mime: &str, url: &str, head: &[u8]) -> Option<&
         // (a disk image saved as `.img` would be opened by a double-click).
         return sniff(head).filter(|e| PICTURE_FORMATS.contains(e));
     }
+    if kind == Kind::Animation && is_dotlottie(url, head) {
+        return Some("lottie");
+    }
     if let Some(e) = sniff(head) {
         // The bytes decide; a font that sniffs as a picture is still a picture.
         return Some(e);
@@ -349,7 +352,7 @@ pub fn extension_for(kind: Kind, mime: &str, url: &str, head: &[u8]) -> Option<&
     }
     let allowed: &[&'static str] = match kind {
         Kind::Font => &["woff2", "woff", "ttf", "otf", "eot"],
-        Kind::Animation => &["json", "lottie"],
+        Kind::Animation => &["json"],
         Kind::Video => &["mp4", "webm", "ogv", "mp3", "ogg", "wav"],
         Kind::Picture | Kind::Icon | Kind::StyleSheet | Kind::Script => &[],
     };
@@ -423,6 +426,12 @@ pub fn is_lottie(bytes: &[u8]) -> bool {
     };
     ["v", "fr", "ip", "op"].iter().all(|k| o.contains_key(*k))
         && o.get("layers").is_some_and(serde_json::Value::is_array)
+}
+
+/// Whether a file is a dotLottie animation: named `.lottie`, and the zip file that format is.
+pub fn is_dotlottie(url: &str, bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04")
+        && crate::capture::names::extension_of_url(url).as_deref() == Some("lottie")
 }
 
 /// The SVG namespace, the only one whose elements a cleaned picture keeps.
@@ -598,7 +607,10 @@ pub fn neutralise_svg(text: &str) -> Option<String> {
                     local.as_str(),
                     "animate" | "set" | "animateMotion" | "animateTransform"
                 );
+                // A `<style>` holds text only: an element inside it would end the reading of
+                // its text early, and what follows would be written unchecked.
                 let kept = is_svg
+                    && style.is_none()
                     && SVG_ELEMENTS.contains(&local.as_str())
                     && !(animation && (target == "href" || target.starts_with("on")));
                 if !kept {
@@ -889,6 +901,54 @@ mod tests {
         ));
         assert!(!is_lottie(br#"{"user":"ada","email":"ada@example.com"}"#));
         assert!(!is_lottie(b"not json"));
+    }
+
+    #[test]
+    fn dotlottie_files_are_kept_by_name_and_first_bytes() {
+        let url = "https://a.example/hero.lottie?v=2";
+        for mime in [
+            "application/zip+dotlottie",
+            "application/octet-stream",
+            "application/json",
+            "",
+        ] {
+            assert_eq!(kind_of("Fetch", mime, url), Some(Kind::Animation), "{mime}");
+            assert_eq!(
+                extension_for(Kind::Animation, mime, url, b"PK\x03\x04rest"),
+                Some("lottie"),
+                "{mime}"
+            );
+        }
+        // Another zip, or a `.lottie` that is no zip, is not one.
+        for (url, head) in [
+            ("https://a.example/data.json", &b"PK\x03\x04rest"[..]),
+            (url, &b"<html>"[..]),
+        ] {
+            assert_eq!(
+                extension_for(Kind::Animation, "", url, head),
+                Some("json"),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_element_inside_a_style_cannot_hide_css_from_the_check() {
+        for inner in [
+            "<style></style>",
+            "<style/>",
+            "<g></g>",
+            "<script/>",
+            "<style><style></style></style>",
+        ] {
+            let svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"><style>.a{{x:y}}{inner}@import url(https://attacker.example/x.css); rect{{fill:url(https://attacker.example/p.svg#a)}}</style><rect/></svg>"
+            );
+            let out = neutralise_svg(&svg).unwrap();
+            assert!(!out.contains("attacker.example"), "{inner}: {out}");
+            assert_eq!(out.matches("<style>").count(), 1, "{inner}: {out}");
+            assert!(out.contains(".a{x:y}") && out.contains("<rect/>"), "{out}");
+        }
     }
 
     #[test]

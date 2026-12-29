@@ -225,6 +225,109 @@ fn is_option(word: &str) -> bool {
     word.starts_with('-')
 }
 
+/// Options of a program whose value is the next word (`npm --prefix ui test`), so that the
+/// value is not taken for the subcommand, the script or the target. With `=` or written
+/// together (`-j8`) the value is part of the option's own word.
+const WITH_VALUE: &[(&[&str], &[&str])] = &[
+    (
+        &["npm"],
+        &["--prefix", "-C", "-w", "--workspace", "--loglevel"],
+    ),
+    (&["pnpm"], &["--filter", "-F", "-C", "--dir"]),
+    (&["yarn"], &["--cwd"]),
+    (&["bun"], &["--filter", "-F", "--cwd"]),
+    (
+        &["cargo"],
+        &["--manifest-path", "-C", "--config", "--color"],
+    ),
+    (&["go"], &["-C"]),
+    (
+        &["make", "gmake", "mingw32-make"],
+        &["-C", "--directory", "-f", "--file", "--makefile", "-I"],
+    ),
+    (
+        &["just"],
+        &["-f", "--justfile", "-d", "--working-directory"],
+    ),
+    (&["rake"], &["-f", "--rakefile"]),
+    (
+        &["gradle", "gradlew"],
+        &["-p", "--project-dir", "-x", "--exclude-task"],
+    ),
+    (
+        &["mvn", "mvnw"],
+        &["-f", "--file", "-pl", "--projects", "-P", "-s"],
+    ),
+    (&["ant"], &["-f", "-buildfile"]),
+    (&["node"], &["-r", "--require", "--import"]),
+    (&["python", "python3", "py"], &["-W", "-X"]),
+    (&["env"], &["-u", "-C"]),
+    (&["timeout"], &["-s", "--signal", "-k", "--kill-after"]),
+    (&["sudo"], &["-u", "-g"]),
+    (&["npx"], &["-p", "--package"]),
+    (&["dotenv"], &["-e"]),
+    (&["uv"], &["--with", "--python", "-p", "--project"]),
+];
+
+/// Whether the word after this option of `program` is the option's value.
+fn takes_value(program: &str, option: &str) -> bool {
+    // `bash -o pipefail`, also among other letters: `bash -euo pipefail`.
+    if POSIX_SHELLS.contains(&program) {
+        return option == "+o"
+            || (is_option(option) && !option.starts_with("--") && option.ends_with('o'));
+    }
+    WITH_VALUE
+        .iter()
+        .any(|(programs, options)| programs.contains(&program) && options.contains(&option))
+}
+
+/// `args` of `program` without the values of its options.
+fn without_values(program: &str, args: &[String]) -> Vec<String> {
+    let is_make = ["make", "gmake", "mingw32-make"].contains(&program);
+    let mut out = Vec::new();
+    let mut words = args.iter().peekable();
+    while let Some(word) = words.next() {
+        out.push(word.clone());
+        // What follows `--` is for the script, not for the program.
+        if word == "--" {
+            break;
+        }
+        // The number of `make -j 8` can be left out.
+        let number_follows = is_make
+            && matches!(word.as_str(), "-j" | "--jobs" | "-l")
+            && words.peek().is_some_and(|w| w.parse::<f64>().is_ok());
+        if takes_value(program, word) || number_follows {
+            words.next();
+        }
+    }
+    out.extend(words.cloned());
+    out
+}
+
+/// A length of time as `timeout` takes it: `300`, `5m`, `1.5h`.
+fn is_duration(word: &str) -> bool {
+    word.strip_suffix(['s', 'm', 'h', 'd'])
+        .unwrap_or(word)
+        .parse::<f64>()
+        .is_ok()
+}
+
+/// Whether `option` makes the interpreter run the code in the next word (`python -c`,
+/// `node -e`), also as the last of several letters (`python -uc`).
+fn runs_inline_code(interpreter: &str, option: &str) -> bool {
+    match interpreter {
+        "python" | "python3" | "py" => {
+            is_option(option)
+                && !["--", "-W", "-X"].iter().any(|o| option.starts_with(o))
+                && option.ends_with('c')
+        }
+        "node" | "bun" => ["-e", "--eval", "-p", "--print", "-pe"].contains(&option),
+        "ruby" => ["-e", "-ne", "-pe"].contains(&option),
+        "php" => option == "-r",
+        _ => false,
+    }
+}
+
 /// Programs that only start another program: what follows them is judged.
 const WRAPPERS: &[&str] = &[
     "time",
@@ -374,6 +477,8 @@ const INTERPRETERS: &[&str] = &[
     "python", "python3", "py", "node", "ruby", "php", "deno", "bun",
 ];
 
+const POSIX_SHELLS: &[&str] = &["bash", "sh", "zsh", "dash"];
+
 const SHELLS: &[&str] = &["bash", "sh", "zsh", "dash", "pwsh", "powershell", "cmd"];
 
 /// Options that make a run something other than a check with a verdict.
@@ -442,11 +547,12 @@ fn words_are_a_check(words: &[String], depth: usize) -> bool {
         let program = program_of(first);
         if WRAPPERS.contains(&program.as_str()) {
             rest = &rest[1..];
-            while rest
+            while let Some(w) = rest
                 .first()
-                .is_some_and(|w| is_option(w) || is_assignment(w) || w.parse::<f64>().is_ok())
+                .filter(|w| is_option(w) || is_assignment(w) || is_duration(w))
             {
-                rest = &rest[1..];
+                let used = if takes_value(&program, w) { 2 } else { 1 };
+                rest = rest.get(used..).unwrap_or_default();
             }
             continue;
         }
@@ -455,16 +561,17 @@ fn words_are_a_check(words: &[String], depth: usize) -> bool {
             && WRAPPER_PAIRS.contains(&(program.as_str(), second.as_str()))
         {
             rest = &rest[2..];
-            while rest.first().is_some_and(|w| is_option(w)) {
-                rest = &rest[1..];
+            while let Some(w) = rest.first().filter(|w| is_option(w)) {
+                let used = if takes_value(&program, w) { 2 } else { 1 };
+                rest = rest.get(used..).unwrap_or_default();
             }
             continue;
         }
         break;
     }
     let program = program_of(&rest[0]);
-    let args = &rest[1..];
     let p = program.as_str();
+    let args = without_values(p, &rest[1..]);
     // The first plain argument, lower case, skipping a toolchain (`cargo +1.99 test`).
     let first_plain = || {
         args.iter()
@@ -559,6 +666,9 @@ fn words_are_a_check(words: &[String], depth: usize) -> bool {
                 return args
                     .get(i + 1)
                     .is_some_and(|m| ALWAYS.contains(&m.to_lowercase().as_str()));
+            }
+            if runs_inline_code(p, w) {
+                return false;
             }
             if !is_option(w) {
                 // A script: by its name, or by the command it is given (`manage.py test`).
@@ -759,6 +869,37 @@ mod tests {
             ("npm test 2>&1", true),
             ("npm test > out.txt 2>&1", true),
             ("cd app; npm test", true),
+            // The value of an option is not the subcommand, the script or the target.
+            ("npm --prefix frontend test", true),
+            ("npm --prefix ui run build", true),
+            ("npm run --prefix ui build", true),
+            ("npm -w web test", true),
+            ("pnpm --filter web test", true),
+            ("pnpm -w test", true),
+            ("yarn --cwd app test", true),
+            ("cargo --manifest-path x/Cargo.toml test", true),
+            ("make -j 8", true),
+            ("make -j build", true),
+            ("make -C app", true),
+            ("timeout 5m cargo test", true),
+            ("timeout -s KILL 1.5h cargo test", true),
+            ("bash -o pipefail -c \"npm test\"", true),
+            ("bash -euo pipefail -c \"npm test\"", true),
+            ("make -C build clean", false),
+            ("pnpm --filter test-utils add lodash", false),
+            ("npm --prefix test install", false),
+            // Code on the command line is not a script's name.
+            ("python -c \"print('build ok')\"", false),
+            ("python3 -uc \"print('test')\"", false),
+            (
+                "python3 -c \"import json; print(json.load(open('test.json')))\"",
+                false,
+            ),
+            ("node -e \"console.log('test')\"", false),
+            ("node --eval \"build()\"", false),
+            ("ruby -e \"puts 'test'\"", false),
+            ("php -r \"echo 'build';\"", false),
+            ("python -W ignore scripts/build.py", true),
             ("export CI=1\nnpm test", true),
             // Not checks at all.
             ("ls -la", false),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, Plus, RotateCw, Trash2 } from "lucide-react";
+import { AlertTriangle, ChevronRight, Plus, RotateCw, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
@@ -12,8 +12,12 @@ import { visiblePath } from "./FolderChip";
 import { CheckboxField } from "./ui/CheckboxField";
 import { SwitchField } from "./ui/SwitchField";
 import { Tip } from "./ui/Tip";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
+import { EmptyPanel } from "./light/Scene";
+import { ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON, SMALL_BUTTON } from "./studio/styles";
+import { StatusPill, type PillTone } from "./settings/parts";
 import { SettingsCard } from "./settings/SettingsPage";
+import { LINE_BUTTON } from "./settings/styles";
 import type { ErrorInfo } from "../lib/types";
 
 /** What to install when a server's runtime is missing (section 15). */
@@ -24,18 +28,18 @@ function missingRuntimeHint(reason: string): { label: string; url: string } | nu
   return null;
 }
 
-function stateText(s: McpServerDto): { text: string; tone: string } {
+function stateText(s: McpServerDto): { text: string; tone: PillTone } {
   switch (s.state.type) {
     case "ready":
-      return { text: s.signedIn ? MCP_SIGN_IN.signedIn : MCP_SIGN_IN.running, tone: "text-success" };
+      return { text: s.signedIn ? MCP_SIGN_IN.signedIn : MCP_SIGN_IN.running, tone: "success" };
     case "starting":
-      return { text: MCP_SIGN_IN.starting, tone: "text-fg-muted" };
+      return { text: MCP_SIGN_IN.starting, tone: "plain" };
     case "needsSignIn":
-      return { text: MCP_SIGN_IN.needsSignIn, tone: "text-warning" };
+      return { text: MCP_SIGN_IN.needsSignIn, tone: "warning" };
     case "failed":
-      return { text: MCP_SIGN_IN.failed, tone: "text-danger" };
+      return { text: MCP_SIGN_IN.failed, tone: "danger" };
     default:
-      return { text: s.enabled ? MCP_SIGN_IN.stopped : MCP_SIGN_IN.off, tone: "text-fg-muted" };
+      return { text: s.enabled ? MCP_SIGN_IN.stopped : MCP_SIGN_IN.off, tone: "plain" };
   }
 }
 
@@ -51,7 +55,7 @@ function ToolRow(props: { tool: ToolDto; onChange: () => void; onError: (e: Erro
     }
   }
   return (
-    <li className="rounded-md border border-border p-2">
+    <li className="py-2.5 first:pt-1 last:pb-1">
       <div className="flex items-start gap-2">
         <div className="mt-0.5">
           <CheckboxField
@@ -118,10 +122,10 @@ function ServerRow(props: {
   const showSignOut = !s.builtin && s.kind === "http" && s.id !== null && Boolean(s.signedIn) && !waiting;
 
   return (
-    <li className="rounded-lg border border-border">
+    <li className="slab overflow-clip rounded-xl">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-        <button type="button" aria-expanded={open} aria-label="Show details" onClick={() => setOpen(!open)}>
-          {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+        <button type="button" aria-expanded={open} aria-label="Show details" onClick={() => setOpen(!open)} className={ICON_BUTTON}>
+          <ChevronRight size={14} aria-hidden className={`transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
         </button>
         <div className="min-w-0 flex-1">
           <div className="font-medium">
@@ -135,7 +139,7 @@ function ServerRow(props: {
             <bdi dir="ltr">{visiblePath(s.summary)}</bdi>
           </div>
         </div>
-        <span className={`text-xs ${st.tone}`}>{st.text}</span>
+        <StatusPill tone={st.tone}>{st.text}</StatusPill>
         <span className="text-xs text-fg-muted">{s.toolCount} tools</span>
         {showSignIn && (
           <button
@@ -189,7 +193,14 @@ function ServerRow(props: {
               onChange={(checked) => act(() => ipc.setMcpServerEnabled(s.name, checked))()}
             />
             <Tip content="Restart">
-              <button type="button" aria-label="Restart" onClick={act(() => ipc.restartMcpServer(s.name))}>
+              {/* A server that is switched off has nothing running to restart. */}
+              <button
+                type="button"
+                aria-label="Restart"
+                disabled={!s.enabled}
+                onClick={act(() => ipc.restartMcpServer(s.name))}
+                className={ICON_BUTTON}
+              >
                 <RotateCw size={14} aria-hidden />
               </button>
             </Tip>
@@ -197,34 +208,35 @@ function ServerRow(props: {
               <button
                 type="button"
                 aria-label="Remove"
+                className={ICON_BUTTON}
                 onClick={act(async () => {
-                if (await confirmBox(`Remove ${s.name}? Its saved secrets are deleted from the keychain.`))
-                  await ipc.removeMcpServer(s.name);
-              })}
-            >
-              <Trash2 size={14} aria-hidden />
-            </button>
+                  if (await confirmBox(`Remove ${s.name}? Its saved secrets are deleted from the keychain.`))
+                    await ipc.removeMcpServer(s.name);
+                })}
+              >
+                <Trash2 size={14} aria-hidden />
+              </button>
             </Tip>
           </>
         )}
       </div>
       {waiting && (
-        <div role="status" className="border-t border-border/70 bg-bg-subtle/60 px-3 py-2 text-xs text-fg-muted">
+        <div role="status" className="groove enter-fade px-3.5 py-2 text-xs text-fg-muted">
           {ev?.host ? `${MCP_SIGN_IN.signInAt(ev.host)} ${MCP_SIGN_IN.waiting}` : MCP_SIGN_IN.waiting}
         </div>
       )}
       {ev && ev.state === "timedOut" && (
-        <div role="status" className="border-t border-border/70 bg-warning/10 px-3 py-2 text-xs text-warning">
+        <div role="status" className="groove enter-fade bg-warning/10 px-3.5 py-2 text-xs text-warning">
           {MCP_SIGN_IN.timedOut}
         </div>
       )}
       {ev && ev.state === "failed" && ev.error && (
-        <div role="alert" className="border-t border-border/70 bg-danger/10 px-3 py-2 text-xs text-danger">
+        <div role="alert" className="groove enter-fade bg-danger/10 px-3.5 py-2 text-xs text-danger">
           {ev.error}
         </div>
       )}
       {open && (
-        <div className="space-y-2 border-t border-border px-3 py-2 text-sm">
+        <div className="groove enter-fade space-y-2 px-3.5 py-3 text-sm">
           {s.state.type === "failed" && (
             <div className="space-y-1">
               <p className="text-danger whitespace-pre-wrap">{s.state.reason}</p>
@@ -248,7 +260,7 @@ function ServerRow(props: {
                 Tools of a new server start off. Turn on the ones you want offered to the model; each chat can still
                 switch them off.
               </p>
-              <ul className="space-y-1">
+              <ul className="divide-y divide-border/60">
                 {tools.map((t) => (
                   <ToolRow key={t.exposed} tool={t} onChange={loadTools} onError={props.onError} />
                 ))}
@@ -256,9 +268,12 @@ function ServerRow(props: {
             </>
           )}
           {s.stderrTail.length > 0 && (
-            <details>
-              <summary className="cursor-pointer text-xs text-fg-muted">Server log (last lines)</summary>
-              <pre className="max-h-48 overflow-auto rounded bg-bg p-2 font-mono text-xs whitespace-pre-wrap">
+            <details className="group/fold">
+              <summary className={`flex w-fit cursor-pointer list-none items-center gap-1 rounded text-xs text-fg-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
+                <ChevronRight size={13} aria-hidden className="shrink-0 transition-transform group-open/fold:rotate-90" />
+                Server log (last lines)
+              </summary>
+              <pre className="niche mt-1.5 max-h-48 overflow-auto rounded-lg p-2.5 font-mono text-xs whitespace-pre-wrap">
                 {s.stderrTail.join("\n")}
               </pre>
             </details>
@@ -300,7 +315,7 @@ function AddServers(props: { onDone: () => void; onError: (e: ErrorInfo) => void
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-border p-3">
+    <div className="slab enter space-y-3 rounded-2xl p-4">
       <label className="block text-sm font-medium" htmlFor="mcp-json">
         Paste a configuration (mcpServers or servers JSON, as used by Claude Desktop, Cursor or VS Code)
       </label>
@@ -310,7 +325,7 @@ function AddServers(props: { onDone: () => void; onError: (e: ErrorInfo) => void
         onChange={(e) => (setJson(e.target.value), setPreview(null))}
         rows={6}
         spellCheck={false}
-        className="w-full rounded-md border border-border bg-bg p-2 font-mono text-xs"
+        className="w-full niche rounded-lg px-2.5 py-2 font-mono text-xs"
         placeholder='{ "mcpServers": { "example": { "command": "npx", "args": ["-y", "some-mcp-server"] } } }'
       />
       {!preview && (
@@ -318,7 +333,7 @@ function AddServers(props: { onDone: () => void; onError: (e: ErrorInfo) => void
           type="button"
           disabled={!json.trim()}
           onClick={() => void check()}
-          className="rounded-md bg-accent px-3 py-1 text-sm text-accent-fg disabled:opacity-40"
+          className="rounded-lg btn-primary px-3 py-1.5 text-sm font-medium"
         >
           Check
         </button>
@@ -327,7 +342,7 @@ function AddServers(props: { onDone: () => void; onError: (e: ErrorInfo) => void
         <div className="space-y-2">
           <ul className="space-y-1">
             {preview.map((p) => (
-              <li key={p.name} className="rounded-md border border-border p-2 text-sm">
+              <li key={p.name} className="niche rounded-lg p-2.5 text-sm">
                 <CheckboxField
                   alignTop
                   disabled={p.exists}
@@ -369,7 +384,7 @@ function AddServers(props: { onDone: () => void; onError: (e: ErrorInfo) => void
               onChange={setMoveCredentials}
             />
           )}
-          <div className="flex items-start gap-2 rounded-md border border-warning/60 p-2 text-sm">
+          <div className="flex items-start gap-2 rounded-lg bg-warning/10 p-3 text-sm">
             <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warning" aria-hidden />
             <CheckboxField
               alignTop
@@ -383,11 +398,11 @@ function AddServers(props: { onDone: () => void; onError: (e: ErrorInfo) => void
               type="button"
               disabled={!ack || chosen.size === 0}
               onClick={() => void add()}
-              className="rounded-md bg-accent px-3 py-1 text-sm text-accent-fg disabled:opacity-40"
+              className="rounded-lg btn-primary px-3 py-1.5 text-sm font-medium"
             >
               Add {chosen.size === 1 ? "server" : `${chosen.size} servers`}
             </button>
-            <button type="button" onClick={() => setPreview(null)} className="px-3 py-1 text-sm">
+            <button type="button" onClick={() => setPreview(null)} className={SMALL_BUTTON}>
               Back
             </button>
           </div>
@@ -422,7 +437,7 @@ function RenamedNote() {
     void ipc.setSetting(RENAMED_SERVERS, []).catch(() => undefined);
   };
   return (
-    <div role="status" className="flex items-start gap-2 rounded-md border border-border p-2 text-sm">
+    <div role="status" className="slab enter flex items-start gap-2 rounded-xl p-3 text-sm">
       <div className="min-w-0 flex-1 space-y-1">
         {renamed.map((r) => (
           <p key={`${r.from}\n${r.to}`}>
@@ -433,7 +448,7 @@ function RenamedNote() {
           </p>
         ))}
       </div>
-      <button type="button" onClick={close} className="rounded-md border border-border px-2 py-0.5 text-xs">
+      <button type="button" onClick={close} className="raised rounded-lg px-2.5 py-1 text-xs">
         OK
       </button>
     </div>
@@ -493,15 +508,17 @@ export function McpSettings() {
             <button
               type="button"
               onClick={() => setAdding(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-accent hover:bg-bg-muted"
+              className={LINE_BUTTON}
             >
-              <Plus size={14} aria-hidden /> Add servers
+              <Plus size={14} aria-hidden className="text-accent" /> Add servers
             </button>
           ) : undefined
         }
       >
         {servers.length === 0 ? (
-          <p className="text-xs text-fg-muted">No MCP servers configured yet.</p>
+          <EmptyPanel scene="tools" size="sm">
+            No MCP servers configured yet.
+          </EmptyPanel>
         ) : (
           <ul className="space-y-2">
             {servers.map((s) => (

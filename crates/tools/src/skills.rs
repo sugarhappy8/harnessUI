@@ -30,6 +30,8 @@ pub const FIELDS: &[&str] = &[
 /// Zip import limits.
 pub const MAX_IMPORT_FILES: usize = 512;
 pub const MAX_IMPORT_BYTES: u64 = 16 * 1024 * 1024;
+/// Text `read_skill_file` reads of one file at most.
+const MAX_SKILL_FILE_READ: usize = 1024 * 1024;
 /// Index entry limits.
 const INDEX_NAME_MAX: usize = 64;
 const INDEX_DESC_MAX: usize = 1024;
@@ -305,10 +307,14 @@ pub fn import_zip(zip_path: &Path, dest_root: &Path) -> Result<PathBuf, SkillErr
         }
         entries.push((i, rel, e.is_dir()));
     }
-    // SKILL.md at the root, or inside one top-level folder.
-    let skill_md = entries.iter().find(|(_, r, d)| {
-        !d && r.file_name().is_some_and(|n| n == "SKILL.md") && r.components().count() <= 2
-    });
+    // SKILL.md at the root, else inside one top-level folder (which may be an example of
+    // the skill at the root, stored before it).
+    let skill_md = entries
+        .iter()
+        .filter(|(_, r, d)| {
+            !d && r.file_name().is_some_and(|n| n == "SKILL.md") && r.components().count() <= 2
+        })
+        .min_by_key(|(_, r, _)| r.components().count());
     let Some((_, md_rel, _)) = skill_md else {
         return Err(bad("the zip has no SKILL.md at its top level".into()));
     };
@@ -869,10 +875,12 @@ impl BuiltinServer for SkillsServer {
                         policy::sanitize::one_line(path, 300)
                     ));
                 }
+                let cut;
                 let text = match std::fs::File::open(&checked.canonical).and_then(|f| {
                     let meta_len = f.metadata().ok().map(|m| m.len());
                     let mut buf = Vec::new();
-                    f.take(1024 * 1024).read_to_end(&mut buf)?;
+                    f.take(MAX_SKILL_FILE_READ as u64 + 1)
+                        .read_to_end(&mut buf)?;
                     Ok((buf, meta_len))
                 }) {
                     Ok((b, meta_len)) if b.iter().take(8192).any(|&c| c == 0) => {
@@ -882,7 +890,11 @@ impl BuiltinServer for SkillsServer {
                             meta_len.unwrap_or(b.len() as u64)
                         ));
                     }
-                    Ok((b, _)) => String::from_utf8_lossy(&b).into_owned(),
+                    Ok((mut b, _)) => {
+                        cut = b.len() > MAX_SKILL_FILE_READ;
+                        b.truncate(MAX_SKILL_FILE_READ);
+                        String::from_utf8_lossy(&b).into_owned()
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                         return ToolOutput::error(missing_skill_file(&skill, path));
                     }
@@ -899,6 +911,14 @@ impl BuiltinServer for SkillsServer {
                     .and_then(Value::as_u64)
                     .unwrap_or(1)
                     .max(1) as usize;
+                if offset > lines.len().max(1) && cut {
+                    return ToolOutput::error(format!(
+                        "offset {offset} is past what read_skill_file can read of {}: only the first 1 MB of the file, which is {} lines. Use an offset from 1 to {}.",
+                        policy::sanitize::one_line(path, 300),
+                        lines.len(),
+                        lines.len().max(1)
+                    ));
+                }
                 if offset > lines.len().max(1) {
                     return ToolOutput::error(format!(
                         "offset {offset} is past the end of {}: it has {} line{}. Use an offset from 1 to {}.",
@@ -925,7 +945,9 @@ impl BuiltinServer for SkillsServer {
                     last = i + 1;
                 }
                 if last < lines.len() {
-                    out.push_str(&format!("[Showing lines {offset}–{last} of {}. Call read_skill_file with offset={} to continue.]", lines.len(), last + 1));
+                    out.push_str(&format!("[Showing lines {offset}–{last} of {}{}. Call read_skill_file with offset={} to continue.]", lines.len(), if cut { " (in the first 1 MB, which is all of the file it can read)" } else { "" }, last + 1));
+                } else if cut {
+                    out.push_str("[This is not the end of the file: read_skill_file can read only its first 1 MB.]");
                 }
                 ToolOutput::text(out)
             }
@@ -1033,6 +1055,21 @@ mod tests {
         let none = dir.path().join("n.zip");
         make_zip(&none, &[("readme.txt", b"x")]);
         assert!(import_zip(&none, &dest).is_err());
+        // The skill at the root, not the example in it that is stored first.
+        let nested = dir.path().join("nested.zip");
+        let example = GOOD.replace("name: pdf-tools", "name: an-example");
+        let whole = GOOD.replace("name: pdf-tools", "name: whole");
+        make_zip(
+            &nested,
+            &[
+                ("examples/SKILL.md", example.as_bytes()),
+                ("SKILL.md", whole.as_bytes()),
+                ("scripts/run.py", b"print(1)"),
+            ],
+        );
+        let out = import_zip(&nested, &dest).unwrap();
+        assert!(out.ends_with("whole"), "{out:?}");
+        assert!(out.join("scripts/run.py").is_file() && out.join("examples/SKILL.md").is_file());
     }
 
     #[test]
@@ -1260,6 +1297,48 @@ mod tests {
         zw.write_all(&vec![b'A'; 2 * 1024 * 1024]).unwrap();
         zw.finish().unwrap();
         assert!(import_zip(&bomb_path, &dest).is_err());
+    }
+
+    /// Only the first 1 MB of a file is read, and that is said wherever it could be taken for
+    /// the whole file.
+    #[tokio::test]
+    async fn read_skill_file_says_when_a_file_is_too_long_to_read_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let sdir = dunce::canonicalize(dir.path()).unwrap().join("skill");
+        std::fs::create_dir_all(&sdir).unwrap();
+        std::fs::write(sdir.join("SKILL.md"), GOOD).unwrap();
+        // 1024 bytes a line: the first 1 MB is 1024 lines.
+        let line = format!("{}\n", "x".repeat(1023));
+        std::fs::write(sdir.join("whole.txt"), line.repeat(1024)).unwrap();
+        std::fs::write(sdir.join("long.txt"), line.repeat(3000)).unwrap();
+        let server = SkillsServer::new();
+        server.set_enabled(vec![parse(GOOD, &sdir).unwrap()]);
+        let chat = ChatContext::default();
+        let read = async |path: &str, offset: u64| {
+            let a = json!({"name": "pdf-tools", "path": path, "offset": offset});
+            let a = a.as_object().unwrap();
+            let Described::Action(action) = server.describe("read_skill_file", a, &chat).await
+            else {
+                panic!("expected action")
+            };
+            let ctx = CallContext {
+                chat: chat.clone(),
+                cancel: CancellationToken::new(),
+                progress: None,
+            };
+            let out = server.call("read_skill_file", a, &action, ctx).await;
+            (out.is_error, out.joined_text())
+        };
+        let (_, text) = read("long.txt", 1).await;
+        assert!(text.contains("of 1024 (in the first 1 MB"), "{text}");
+        let (error, text) = read("long.txt", 1024).await;
+        assert!(!error && text.contains("not the end of the file"), "{text}");
+        let (error, text) = read("long.txt", 2000).await;
+        assert!(error && text.contains("only the first 1 MB"), "{text}");
+        let (error, text) = read("whole.txt", 1024).await;
+        assert!(!error && !text.contains('['), "{text}");
+        let (error, text) = read("whole.txt", 2000).await;
+        assert!(error && text.contains("it has 1024 lines"), "{text}");
     }
 
     #[cfg(unix)]

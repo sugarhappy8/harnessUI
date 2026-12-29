@@ -1,6 +1,6 @@
 // [0.6.5 C1.7] Settings → Library page and reusable folder list (also used by ProjectDialog in C3.10).
-import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, FolderOpen, Pause, Play, RefreshCw, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, FolderOpen, Pause, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import { formatBytes } from "../../lib/format";
 import { listenInEffect } from "../../lib/listen";
@@ -9,10 +9,27 @@ import { LIBRARY_WORDS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { SECONDARY_BUTTON } from "../studio/styles";
 import { SettingsCard } from "./SettingsPage";
+import { Progress } from "../light/Progress";
+import { EmptyPanel } from "../light/Scene";
+import { SkeletonLines } from "../light/Skeleton";
+import { IconTile } from "../light/IconTile";
+import { FOCUS_RING } from "../ui/styles";
+import { DANGER_BUTTON, LINE_BUTTON } from "./styles";
 
 const SKIPPED_PAGE_SIZE = 200;
+
+/** How often the page asks how far a library model's download is, and at most how seldom. */
+const DOWNLOAD_POLL_MS = 2500;
+const DOWNLOAD_POLL_MAX_MS = 20_000;
+
+/** How many of the skipped, or of the failed, files are listed, and whether there are more. */
+interface Listed {
+  count: number;
+  more: boolean;
+}
+const NOT_LISTED: Listed = { count: 0, more: false };
 
 /** Cuts a long path in the middle while keeping both the start and the folder's own name readable. */
 function cutMiddle(text: string, max = 52): string {
@@ -49,6 +66,8 @@ export function LibraryFolderList(props: {
   folders: FolderRow[];
   onChanged: () => void | Promise<void>;
   disabled?: boolean;
+  /** Another button beside *Add a folder…*. */
+  action?: ReactNode;
 }) {
   const { libraryId, folders, onChanged, disabled } = props;
   const [busy, setBusy] = useState(false);
@@ -96,10 +115,12 @@ export function LibraryFolderList(props: {
           type="button"
           disabled={busy || disabled}
           onClick={() => void handleAddFolder()}
-          className={`${SECONDARY_BUTTON} min-h-7`}
+          className={LINE_BUTTON}
         >
+          <Plus size={14} aria-hidden className="text-accent" />
           {LIBRARY_WORDS.addFolder}
         </button>
+        {props.action}
       </div>
 
       {refusedMsg && (
@@ -109,9 +130,9 @@ export function LibraryFolderList(props: {
       )}
 
       {folders.length === 0 ? (
-        <p className="text-xs text-fg-muted">{LIBRARY_WORDS.emptyFolders}</p>
+        <EmptyPanel scene="library" row className="py-2">{LIBRARY_WORDS.emptyFolders}</EmptyPanel>
       ) : (
-        <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
+        <ul className="slab divide-y divide-border rounded-xl">
           {folders.map((folder) => {
             const shownPath = visiblePath(folder.path);
             const asking = confirmRemove?.id === folder.id;
@@ -152,7 +173,7 @@ export function LibraryFolderList(props: {
                 </div>
 
                 {asking && (
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-bg-subtle p-2 text-xs">
+                  <div className="enter-fade mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-danger/10 p-2 text-xs">
                     <p className="min-w-0 flex-1 text-fg">{LIBRARY_WORDS.removeAsk(visiblePath(folder.name))}</p>
                     <div className="flex shrink-0 gap-1.5">
                       <button
@@ -167,7 +188,7 @@ export function LibraryFolderList(props: {
                         type="button"
                         disabled={busy}
                         onClick={() => void handleRemoveFolder(folder)}
-                        className={`${PRIMARY_BUTTON} min-h-7 text-xs`}
+                        className={`btn-primary min-h-7 rounded-lg px-2.5 py-1.5 text-xs font-medium ${FOCUS_RING}`}
                       >
                         {LIBRARY_WORDS.remove}
                       </button>
@@ -192,7 +213,7 @@ function ModelSection(props: {
 }) {
   const { model, reranker, busy, onDownload, onRemove } = props;
   return (
-    <section className="space-y-2 rounded-lg border border-border bg-bg-subtle p-3 text-sm" aria-label="Library model">
+    <section className="slab space-y-2 rounded-xl p-3 text-sm" aria-label="Library model">
       {model.state === "notOffered" && (
         <p className="text-xs text-fg-muted">{LIBRARY_WORDS.noOffer}</p>
       )}
@@ -203,14 +224,17 @@ function ModelSection(props: {
             type="button"
             disabled={busy}
             onClick={() => onDownload("embed")}
-            className={`${PRIMARY_BUTTON} min-h-7 text-xs`}
+            className={`btn-primary min-h-7 rounded-lg px-2.5 py-1.5 text-xs font-medium ${FOCUS_RING}`}
           >
             {LIBRARY_WORDS.getModel(formatBytes(model.size))}
           </button>
         </div>
       )}
       {model.state === "downloading" && (
-        <p className="text-xs text-fg-muted tabular-nums">{LIBRARY_WORDS.gettingModel(model.pct)}</p>
+        <div className="space-y-2">
+          <p className="text-xs text-fg-muted tabular-nums">{LIBRARY_WORDS.gettingModel(model.pct)}</p>
+          <Progress value={model.pct / 100} />
+        </div>
       )}
       {model.state === "ready" && (
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -232,7 +256,7 @@ function ModelSection(props: {
       )}
 
       {reranker.state === "offered" && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 groove pt-2">
           <p className="text-xs text-fg-muted">{LIBRARY_WORDS.rerankOffer(formatBytes(reranker.size))}</p>
           <button
             type="button"
@@ -245,12 +269,13 @@ function ModelSection(props: {
         </div>
       )}
       {reranker.state === "downloading" && (
-        <p className="border-t border-border pt-2 text-xs text-fg-muted tabular-nums">
-          {LIBRARY_WORDS.gettingModel(reranker.pct)}
-        </p>
+        <div className="space-y-2 groove pt-2">
+          <p className="text-xs text-fg-muted tabular-nums">{LIBRARY_WORDS.gettingModel(reranker.pct)}</p>
+          <Progress value={reranker.pct / 100} />
+        </div>
       )}
       {reranker.state === "ready" && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 groove pt-2">
           <p className="text-xs text-fg-muted">{LIBRARY_WORDS.rerankReady}</p>
           {!reranker.dev && (
             <button
@@ -273,15 +298,19 @@ export function LibrarySettings() {
   const [status, setStatus] = useState<LibraryStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // The first read failed: nothing is on its way then, also once its message is dismissed.
+  const [unread, setUnread] = useState(false);
   const [skippedOpen, setSkippedOpen] = useState(false);
   const [skippedFiles, setSkippedFiles] = useState<LibraryFile[]>([]);
-  const [skippedOffset, setSkippedOffset] = useState(0);
-  const [hasMoreSkipped, setHasMoreSkipped] = useState(false);
+  const [skippedListed, setSkippedListed] = useState<Listed>(NOT_LISTED);
+  const [failedListed, setFailedListed] = useState<Listed>(NOT_LISTED);
+  const hasMoreSkipped = skippedListed.more || failedListed.more;
   const [confirmClear, setConfirmClear] = useState(false);
 
-  const loadStatus = useCallback(async () => {
+  /** `rescan` false: without having the folders looked through again when the last look is old. */
+  const loadStatus = useCallback(async (rescan = true) => {
     try {
-      const next = await ipc.libraryStatus();
+      const next = await ipc.libraryStatus(undefined, rescan);
       setStatus(next);
     } catch (err) {
       setError(toErrorInfo(err));
@@ -296,7 +325,9 @@ export function LibrarySettings() {
         if (alive) setStatus(next);
       })
       .catch((err: unknown) => {
-        if (alive) setError(toErrorInfo(err));
+        if (!alive) return;
+        setError(toErrorInfo(err));
+        setUnread(true);
       });
     return () => {
       alive = false;
@@ -313,15 +344,69 @@ export function LibrarySettings() {
                 state: ev.state,
                 done: ev.done,
                 total: ev.total,
+                cannotStart: ev.cannotStart ?? false,
               }
             : prev,
         );
+        // The end of a check asks for no other one: files that take long to read and stay
+        // unread would be read over and over while the page is open.
         if (ev.state === "idle") {
-          void loadStatus();
+          void loadStatus(false);
         }
       }),
     );
   }, [loadStatus]);
+
+  // The library says nothing of its models' downloads: how far one is, and its end, are asked for.
+  // Less and less often while it does not move (paused, or waiting its turn).
+  const downloading = status?.model.state === "downloading" || status?.reranker.state === "downloading";
+  useEffect(() => {
+    if (!downloading) return;
+    // `rescan` false: opening the page has the folders looked through again when the last look is a
+    // minute old; asking how far a download is does not.
+    let alive = true;
+    let timer = 0;
+    let wait = DOWNLOAD_POLL_MS;
+    let before = "";
+    const ask = () => {
+      ipc
+        .libraryStatus(undefined, false)
+        .then((next) => {
+          if (!alive) return;
+          setStatus(next);
+          const far = JSON.stringify([next.model, next.reranker]);
+          wait = far === before ? Math.min(wait * 2, DOWNLOAD_POLL_MAX_MS) : DOWNLOAD_POLL_MS;
+          before = far;
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (alive) timer = window.setTimeout(ask, wait);
+        });
+    };
+    timer = window.setTimeout(ask, wait);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [downloading]);
+
+  // Reading stopped for want of the model, and the model is here now: it goes on at once, not at
+  // the next check half an hour later. Asked once for each time the model comes.
+  const modelState = status?.model.state;
+  const readingWaits = status?.state === "needsModel";
+  const askedToRead = useRef(false);
+  useEffect(() => {
+    if (modelState !== "ready") {
+      askedToRead.current = false;
+      return;
+    }
+    if (!readingWaits || askedToRead.current) return;
+    askedToRead.current = true;
+    ipc
+      .libraryRescan()
+      .then(setStatus)
+      .catch((err: unknown) => setError(toErrorInfo(err)));
+  }, [modelState, readingWaits]);
 
   async function handlePauseToggle(paused: boolean) {
     setBusy(true);
@@ -364,8 +449,8 @@ export function LibrarySettings() {
       ]);
       const combined = [...skipped, ...failed];
       setSkippedFiles(combined);
-      setSkippedOffset(skipped.length);
-      setHasMoreSkipped(skipped.length === SKIPPED_PAGE_SIZE);
+      setSkippedListed({ count: skipped.length, more: skipped.length === SKIPPED_PAGE_SIZE });
+      setFailedListed({ count: failed.length, more: failed.length === SKIPPED_PAGE_SIZE });
       setSkippedOpen(true);
     } catch (err) {
       setError(toErrorInfo(err));
@@ -378,10 +463,13 @@ export function LibrarySettings() {
     if (!status || busy) return;
     setBusy(true);
     try {
-      const page = await ipc.libraryFiles("skipped", skippedOffset, SKIPPED_PAGE_SIZE, status.libraryId);
+      // The skipped files first, then the failed ones.
+      const [filter, listed, setListed] = skippedListed.more
+        ? (["skipped", skippedListed, setSkippedListed] as const)
+        : (["failed", failedListed, setFailedListed] as const);
+      const page = await ipc.libraryFiles(filter, listed.count, SKIPPED_PAGE_SIZE, status.libraryId);
       setSkippedFiles((prev) => [...prev, ...page]);
-      setSkippedOffset((prev) => prev + page.length);
-      setHasMoreSkipped(page.length === SKIPPED_PAGE_SIZE);
+      setListed({ count: listed.count + page.length, more: page.length === SKIPPED_PAGE_SIZE });
     } catch (err) {
       setError(toErrorInfo(err));
     } finally {
@@ -437,8 +525,8 @@ export function LibrarySettings() {
 
   return (
     <div className="space-y-4 text-sm" data-library-settings>
-      <div className="space-y-1">
-        <h3 className="text-base font-semibold">{LIBRARY_WORDS.navName}</h3>
+      <div className="groove space-y-1 pt-5">
+        <h3 className="text-section">{LIBRARY_WORDS.navName}</h3>
         <p className="text-xs text-fg-muted">{LIBRARY_WORDS.intro}</p>
         <p className="text-xs text-fg-muted">{LIBRARY_WORDS.privacy}</p>
         <p className="text-xs text-fg-muted">{LIBRARY_WORDS.kinds}</p>
@@ -446,6 +534,7 @@ export function LibrarySettings() {
 
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
+      {!status && !unread && <SkeletonLines lines={5} />}
       {status && (
         <>
           <SettingsCard title="Library model">
@@ -458,30 +547,23 @@ export function LibrarySettings() {
             />
           </SettingsCard>
 
-          <SettingsCard
-            title="Watched folders"
-            action={
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleRescan()}
-                className={`${SECONDARY_BUTTON} inline-flex min-h-7 items-center gap-1.5 text-xs`}
-              >
-                <RefreshCw size={12} aria-hidden />
-                {LIBRARY_WORDS.rescan}
-              </button>
-            }
-          >
+          <SettingsCard title="Watched folders">
             <LibraryFolderList
               libraryId={status.libraryId}
               folders={status.folders}
-              onChanged={loadStatus}
+              onChanged={() => loadStatus()}
               disabled={busy}
+              action={
+                <button type="button" disabled={busy} onClick={() => void handleRescan()} className={LINE_BUTTON}>
+                  <RefreshCw size={14} aria-hidden />
+                  {LIBRARY_WORDS.rescan}
+                </button>
+              }
             />
 
             {/* Reading / paused progress */}
             {(status.state === "reading" || status.state === "waitingForReply" || status.state === "paused") && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs">
+              <div className="slab flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs">
                 <span className="tabular-nums">
                   {status.state === "reading"
                     ? LIBRARY_WORDS.reading(status.done, status.total)
@@ -510,7 +592,17 @@ export function LibrarySettings() {
                     {LIBRARY_WORDS.pause}
                   </button>
                 )}
+                {status.total > 0 && (
+                  <Progress value={status.done / status.total} state={status.state === "reading" ? "going" : "paused"} />
+                )}
               </div>
+            )}
+
+            {status.state === "needsModel" && status.cannotStart && (
+              <p role="status" className="flex items-start gap-1 text-xs text-warning">
+                <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
+                {LIBRARY_WORDS.cannotStart(Math.max(0, status.total - status.done))}
+              </p>
             )}
 
             {/* Skipped & failed files */}
@@ -528,7 +620,7 @@ export function LibrarySettings() {
                   </button>
                 </div>
                 {skippedOpen && (
-                  <div className="max-h-56 overflow-y-auto rounded-lg border border-border bg-surface p-2">
+                  <div className="enter-fade slab max-h-56 overflow-y-auto rounded-lg p-2">
                     <ul className="divide-y divide-border">
                       {skippedFiles.map((f) => (
                         <li key={f.docId} className="py-1.5">
@@ -576,8 +668,9 @@ export function LibrarySettings() {
               </button>
             </div>
             {confirmClear && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface p-2.5 text-xs">
-                <p className="min-w-0 flex-1 text-fg">{LIBRARY_WORDS.deleteIndexAsk}</p>
+              <div className="slab enter flex flex-wrap items-center justify-between gap-3 rounded-xl p-3 text-xs">
+                <IconTile icon={Trash2} tone="danger" size="sm" />
+                <p className="min-w-48 flex-1 text-fg">{LIBRARY_WORDS.deleteIndexAsk}</p>
                 <div className="flex shrink-0 gap-1.5">
                   <button
                     type="button"
@@ -591,7 +684,7 @@ export function LibrarySettings() {
                     type="button"
                     disabled={busy}
                     onClick={() => void handleClear()}
-                    className={`${PRIMARY_BUTTON} min-h-7 text-xs`}
+                    className={`${DANGER_BUTTON} text-xs`}
                   >
                     {LIBRARY_WORDS.deleteIndex}
                   </button>

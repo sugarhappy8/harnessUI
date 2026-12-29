@@ -5,6 +5,7 @@ import * as dictateApi from "../lib/dictate/api";
 import type { TimedText, TranscriptFormat } from "../lib/dictate/types";
 import * as ipc from "../lib/ipc";
 import type { ErrorInfo } from "../lib/types";
+import { TRANSCRIBE_WORDS } from "../lib/words";
 import { toErrorInfo } from "./app";
 
 export interface TranscribeState {
@@ -22,6 +23,8 @@ export interface TranscribeState {
   segments: TimedText[];
   /** Plain-text view of the transcript. */
   text: string;
+  /** True when part of the recording could not be read, so the transcript is not all of it. */
+  partial: boolean;
   /** True when a transcript exists and has not been saved to disk yet. */
   unsaved: boolean;
   /** Error from the last transcription or save attempt. */
@@ -54,6 +57,7 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
   totalSeconds: 0,
   segments: [],
   text: "",
+  partial: false,
   unsaved: false,
   error: null,
   notice: null,
@@ -69,6 +73,7 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
       totalSeconds: 0,
       segments: [],
       text: "",
+      partial: false,
       unsaved: false,
       error: null,
       notice: null,
@@ -105,9 +110,12 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
         requestId: null,
         segments: res.segments,
         text: res.text,
+        partial: res.whole === false,
         doneSeconds: res.seconds,
         totalSeconds: res.seconds,
         unsaved: hasWords,
+        // Music or silence is no failure for the engine; said here, or it would end saying nothing.
+        error: hasWords ? null : { code: "dictate_nothing_heard", ...TRANSCRIBE_WORDS.nothingHeard, details: "" },
       });
       syncQuitHold(hasWords);
     } catch (e) {
@@ -158,6 +166,7 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
       totalSeconds: 0,
       segments: [],
       text: "",
+      partial: false,
       unsaved: false,
       error: null,
       notice: null,

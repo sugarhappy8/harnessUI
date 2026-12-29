@@ -11,7 +11,8 @@
 //!   and streams the request/response over a dedicated QUIC bi-stream (5s stream-open timeout).
 //! - Answers `GET /v1/models` locally from the cached `LinkSnapshot` with no round trip.
 //! - Answers host link failures with HTTP **424** (`type: "harnessui_computer"`) and the exact
-//!   plain sentence so `crates/agent` shows it as written without retries.
+//!   plain sentence so `crates/agent` shows it as written without retries. A link whose streams
+//!   are all taken is not a failure: it answers the host's own HTTP 429 `computer_busy`.
 
 use std::convert::Infallible;
 use std::io;
@@ -33,17 +34,22 @@ use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 use zeroize::Zeroizing;
 
 use super::dto::LoadOnResultDto;
 use super::words;
 use crate::share::proxy::{
     self, Api, HEADER_TIMEOUT, MAX_BODY, MAX_CONNECTIONS, PEER_HOST, Refused, Route, check_target,
-    error_body, key_matches, models_body, route,
+    error_body, key_matches, models_body, peer_busy_response, route,
 };
 
 type Body = BoxBody<Bytes, io::Error>;
+
+/// How long a paired computer may take to load a model asked for from here. It answers once the
+/// load is over: it may first wait for its model to be free, and gives the load itself up to 15
+/// minutes (`runtime_manager::load_timeout`). A link that ends stops the wait at once.
+const REMOTE_LOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Why a paired computer's stream cut off mid-reply (queried by `turns.rs`, CN1.8c).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,26 +227,43 @@ pub async fn request_remote_load(
     computer_name: &str,
     key: String,
 ) -> LoadOnResultDto {
+    request_remote_load_within(dialer, peer, computer_name, key, REMOTE_LOAD_TIMEOUT).await
+}
+
+pub(super) async fn request_remote_load_within(
+    dialer: &dyn TunnelDialer,
+    peer: DeviceId,
+    computer_name: &str,
+    key: String,
+    timeout: Duration,
+) -> LoadOnResultDto {
+    let not_loaded = |reason: String| LoadOnResultDto {
+        ok: false,
+        reason: Some(reason),
+    };
     let session = match dialer.dial_or_get(peer).await {
         Ok(s) => s,
         Err(err) => {
             dialer.record_link_error(peer, &err);
-            let (_, msg) = link_error_code_and_message(&err, computer_name);
-            return LoadOnResultDto {
-                ok: false,
-                reason: Some(msg),
-            };
+            return not_loaded(link_error_code_and_message(&err, computer_name).1);
         }
     };
-    match session.request_load(key, Duration::from_secs(60)).await {
+    // From here on the link was up. If it ended meanwhile, whoever watches the session has
+    // recorded how, so nothing is recorded here: the computer may be connected again by now.
+    match session.request_load(key, timeout).await {
         Ok((ok, reason)) => LoadOnResultDto { ok, reason },
+        // Slow, not lost.
+        Err(LinkError::StreamTimeout) if session.is_alive() => {
+            not_loaded(words::err_busy(computer_name))
+        }
         Err(err) => {
-            dialer.record_link_error(peer, &err);
-            let (_, msg) = link_error_code_and_message(&err, computer_name);
-            LoadOnResultDto {
-                ok: false,
-                reason: Some(msg),
-            }
+            let err = match session.snapshot().state {
+                LinkStateKind::NotSharing => LinkError::NotSharing,
+                LinkStateKind::NotAllowed => LinkError::NotAllowed,
+                LinkStateKind::Removed => LinkError::Removed,
+                _ => err,
+            };
+            not_loaded(link_error_code_and_message(&err, computer_name).1)
         }
     }
 }
@@ -383,6 +406,42 @@ fn computer_424_response(api: Api, err: &LinkError, computer_name: &str) -> Resp
     json_response(StatusCode::FAILED_DEPENDENCY, &body)
 }
 
+/// Notes in `slot` why the host would cut off the request that starts now, until the returned
+/// guard is dropped. The guard goes wherever the request goes, so one that is stopped at any
+/// point leaves no watcher behind to blame a later reply on.
+fn watch_for_cut_off(
+    mut link: tokio::sync::watch::Receiver<LinkSnapshot>,
+    slot: Arc<Mutex<Option<CutOffCause>>>,
+) -> DropGuard {
+    let initial_model = link.borrow().status.model.as_ref().map(|m| m.name.clone());
+    let cancel = CancellationToken::new();
+    let token = cancel.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                () = token.cancelled() => break,
+                res = link.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                    let snap = link.borrow().clone();
+                    if snap.host_stopped {
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(CutOffCause::StoppedThere);
+                    } else if let Some(ref before) = initial_model {
+                        let now_name = snap.status.model.as_ref().map(|m| m.name.as_str());
+                        if now_name != Some(before.as_str()) {
+                            *slot.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(CutOffCause::ModelChanged);
+                        }
+                    }
+                }
+            }
+        }
+    });
+    cancel.drop_guard()
+}
+
 async fn forward_to_peer(
     req: Request<Incoming>,
     api: Api,
@@ -439,6 +498,10 @@ async fn forward_to_peer(
         .await
     {
         Ok(pair) => pair,
+        // The link is up, with as many requests under way as the other computer takes.
+        Err(LinkError::StreamTimeout) if session.is_alive() => {
+            return peer_busy_response(api, &words::err_busy(&computer_name));
+        }
         Err(err) => {
             shared.dialer.record_link_error(shared.peer, &err);
             return computer_424_response(api, &err, &computer_name);
@@ -450,34 +513,7 @@ async fn forward_to_peer(
         .cutoff_cause
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = None;
-    let initial_model = session.snapshot().status.model.map(|m| m.name);
-    let mut watch_rx = session.subscribe();
-    let cutoff_slot = Arc::clone(&shared.cutoff_cause);
-    let watcher_cancel = CancellationToken::new();
-    let watcher_token = watcher_cancel.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                () = watcher_token.cancelled() => break,
-                res = watch_rx.changed() => {
-                    if res.is_err() {
-                        break;
-                    }
-                    let snap = watch_rx.borrow().clone();
-                    if snap.host_stopped {
-                        *cutoff_slot.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(CutOffCause::StoppedThere);
-                    } else if let Some(ref before) = initial_model {
-                        let now_name = snap.status.model.as_ref().map(|m| m.name.as_str());
-                        if now_name != Some(before.as_str()) {
-                            *cutoff_slot.lock().unwrap_or_else(|e| e.into_inner()) =
-                                Some(CutOffCause::ModelChanged);
-                        }
-                    }
-                }
-            }
-        }
-    });
+    let watcher = watch_for_cut_off(session.subscribe(), Arc::clone(&shared.cutoff_cause));
 
     // Forward HTTP/1.1 over the dedicated QUIC bi-stream, stripping auth headers and setting
     // Host: harnessui.peer.
@@ -485,7 +521,6 @@ async fn forward_to_peer(
     let (mut sender, conn) = match hyper::client::conn::http1::handshake(io).await {
         Ok(pair) => pair,
         Err(e) => {
-            watcher_cancel.cancel();
             let err = LinkError::Closed(e.to_string());
             return computer_424_response(api, &err, &computer_name);
         }
@@ -516,7 +551,6 @@ async fn forward_to_peer(
     let out_req = match builder.body(Full::new(collected)) {
         Ok(r) => r,
         Err(e) => {
-            watcher_cancel.cancel();
             let err = LinkError::Closed(e.to_string());
             return computer_424_response(api, &err, &computer_name);
         }
@@ -525,18 +559,26 @@ async fn forward_to_peer(
     let upstream = match sender.send_request(out_req).await {
         Ok(resp) => resp,
         Err(e) => {
-            watcher_cancel.cancel();
             let err = LinkError::Closed(e.to_string());
             return computer_424_response(api, &err, &computer_name);
         }
     };
 
     let (parts, body) = upstream.into_parts();
-    // Stream frames back via mpsc + StreamBody so `watcher_cancel` stops on finish or error.
+    // Stream frames back via mpsc + StreamBody so the watcher stops on finish or error.
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<hyper::body::Frame<Bytes>, io::Error>>(8);
     tokio::spawn(async move {
+        let _watcher = watcher;
         let mut body = body;
-        while let Some(frame) = body.frame().await {
+        loop {
+            let next = tokio::select! {
+                biased;
+                () = tx.closed() => None,
+                frame = body.frame() => frame,
+            };
+            let Some(frame) = next else {
+                break;
+            };
             match frame {
                 Ok(f) => {
                     if let Ok(data) = f.into_data()
@@ -551,7 +593,6 @@ async fn forward_to_peer(
                 }
             }
         }
-        watcher_cancel.cancel();
     });
     let rx_body =
         http_body_util::StreamBody::new(futures_util::stream::unfold(rx, |mut rx| async move {

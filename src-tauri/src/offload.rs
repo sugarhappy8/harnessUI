@@ -388,7 +388,7 @@ impl<'a> Placer<'a> {
 }
 
 /// As much as fits decides the placement (no custom placement).
-fn is_fit(gpu: GpuUse, fine: &FineLaunch) -> bool {
+pub(crate) fn is_fit(gpu: GpuUse, fine: &FineLaunch) -> bool {
     gpu == GpuUse::Fit && !fine.custom_placement()
 }
 
@@ -869,8 +869,9 @@ pub fn measure_config(
 /// The picture for `plan` with llama.cpp's own figures (`offload_measure`, 4.2 step 6):
 /// the estimate when the file's details cannot be read; `noTool` at once when the backend a
 /// load would use cannot measure; the measured rows (device rows on the graphics bar, the
-/// host and buffer types on the computer bar, the projector added as in the estimate, the
-/// free figures `Machine`'s); on a failure or time-out the estimate with that reason.
+/// host and buffer types on the computer bar, the projector and the speed-up file added as in
+/// the estimate, the free figures `Machine`'s); on a failure or time-out the estimate with that
+/// reason.
 pub async fn measured(
     measurements: &Measurements,
     path: &str,
@@ -880,6 +881,8 @@ pub async fn measured(
 ) -> OffloadPreview {
     let resolved = &plan.resolved;
     let machine = &plan.machine;
+    let eff = facts.for_speculation(&resolved.speculation);
+    let facts = &eff;
     let mut picture = estimate(draft_key(path, &plan.overrides), facts, machine, resolved);
     let Some(placer) = Placer::new(facts, machine, resolved.save_memory) else {
         return picture;
@@ -947,8 +950,8 @@ pub async fn measured(
 }
 
 /// The split llama.cpp measured: device rows on the graphics side, the host and every
-/// buffer type in computer memory, the projector's file size as the estimate places it
-/// (llama.cpp does not measure it), the layer counts of the estimate's placement. The saved
+/// buffer type in computer memory, the projector's and the speed-up file's size as the
+/// estimate places them (llama.cpp does not measure them), the layer counts of the estimate's placement. The saved
 /// copies of a long chat are made while a chat goes on, so not measured either: the caller
 /// sizes them for this split ([`Placer::copies_of`]).
 fn measured_split(
@@ -960,8 +963,10 @@ fn measured_split(
     let (mut gpu, mut cpu) = rows_to_parts(rows);
     if graphics {
         gpu.image_reader = facts.projector_bytes;
+        gpu.model = gpu.model.saturating_add(facts.speedup_bytes);
     } else {
         cpu.image_reader = facts.projector_bytes;
+        cpu.model = cpu.model.saturating_add(facts.speedup_bytes);
     }
     Split {
         gpu,
@@ -1010,12 +1015,15 @@ pub struct LaunchFacts<'a> {
     pub apple: bool,
     /// The image projector loaded with it (llama.cpp's report leaves it out).
     pub projector_bytes: u64,
+    /// The speed-up file loaded with it (left out of the report too); 0 for none.
+    pub speedup_bytes: u64,
 }
 
 /// Where the loaded model went (section 5), from the ready line's memory `report`: device
 /// rows on the graphics side, named by the probe's description of the device (else
 /// "Graphics card", on a Mac "Apple graphics"), the host and buffer types in computer
-/// memory, the projector's file size where it runs. The layer count is exact for All of it
+/// memory, the projector's file size where it runs, and the speed-up file's with the model's
+/// weights there. The layer count is exact for All of it
 /// (every unit), a chosen count and the processor (0); for As much as fits
 /// `placement::explain` works it out from the model bytes on the card in llama.cpp's own
 /// order ("About"), or it stays unknown and only amounts are given. Expert layers on the
@@ -1046,6 +1054,13 @@ pub fn placement_from_report(report: &MemoryReport, launch: &LaunchFacts) -> Pla
     } else {
         Some((Layers::All, ExpertsPick::None))
     };
+    // After the layers were worked out from the model's own bytes on the card.
+    let with_speedup = if launch.graphics && on_device {
+        &mut gpu
+    } else {
+        &mut cpu
+    };
+    with_speedup.model = with_speedup.model.saturating_add(launch.speedup_bytes);
     let layers_on_graphics = chosen.and_then(|(layers, _)| match (layers, units) {
         (Layers::All, Some(u)) => Some(u),
         (Layers::All, None) => None,

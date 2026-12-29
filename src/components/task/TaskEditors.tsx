@@ -1,10 +1,18 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { FOCUS_RING } from "../ui/styles";
-import { STEP_LABEL, STEP_MARK } from "./TaskParts";
+import { STEP_LABEL, StepMark } from "./TaskParts";
 import type { StepStatus, TaskStep } from "./types";
 
-const field = `w-full rounded-md border border-border bg-bg px-2 py-1 text-sm focus:border-accent ${FOCUS_RING}`;
+const field = `niche w-full rounded-lg px-2 py-1 text-sm ${FOCUS_RING}`;
+
+/** Escape in a field leaves the edit. The field's own key: not also the chat's (Talk ends, a reply
+ *  stops on Esc). */
+function cancelOnEscape(e: KeyboardEvent, onCancel: () => void) {
+  if (e.key !== "Escape") return;
+  e.preventDefault();
+  onCancel();
+}
 
 function Buttons(props: { onApply: () => void; onCancel: () => void; busy: boolean }) {
   return (
@@ -12,7 +20,7 @@ function Buttons(props: { onApply: () => void; onCancel: () => void; busy: boole
       <button
         type="button"
         onClick={props.onCancel}
-        className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+        className="raised rounded-md px-2.5 py-1 text-xs"
       >
         Cancel
       </button>
@@ -47,6 +55,7 @@ export function TextEditor(props: {
           value={value}
           autoFocus
           onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => cancelOnEscape(e, props.onCancel)}
         />
       ) : (
         <input
@@ -56,12 +65,9 @@ export function TextEditor(props: {
           autoFocus
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") props.onApply(value);
-            if (e.key === "Escape") {
-              // The field's own key: not also the chat's (Talk ends, a reply stops on Esc).
-              e.preventDefault();
-              props.onCancel();
-            }
+            // Not the Enter that takes an input method's word (Safari's comes after it, as key 229).
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && !props.busy) props.onApply(value);
+            cancelOnEscape(e, props.onCancel);
           }}
         />
       )}
@@ -91,6 +97,7 @@ export function ConstraintsEditor(props: {
         value={text}
         autoFocus
         onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => cancelOnEscape(e, props.onCancel)}
       />
       <Buttons busy={props.busy} onApply={() => props.onApply(lines())} onCancel={props.onCancel} />
     </div>
@@ -116,17 +123,18 @@ export function StepsEditor(props: {
           <li key={i} className="flex items-center gap-1.5">
             <button
               type="button"
-              className="w-6 shrink-0 text-center text-accent"
+              className="grid size-6 shrink-0 place-items-center rounded hover:bg-bg-muted"
               aria-label={`Step ${i + 1} is ${STEP_LABEL[row.status]}. Change it.`}
               onClick={() => change(i, { ...row, status: NEXT_STATUS[row.status] })}
             >
-              {STEP_MARK[row.status]}
+              <StepMark status={row.status} />
             </button>
             <input
               aria-label={`Step ${i + 1}`}
               className={field}
               value={row.text}
               onChange={(e) => change(i, { ...row, text: e.target.value })}
+              onKeyDown={(e) => cancelOnEscape(e, props.onCancel)}
             />
             <button
               type="button"

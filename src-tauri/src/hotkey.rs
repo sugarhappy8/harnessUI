@@ -32,6 +32,10 @@ pub struct HotkeyStatus {
 #[derive(Default)]
 pub struct Hotkey {
     status: Mutex<HotkeyStatus>,
+    /// Why the saved Quick ask shortcut does nothing, when it could not be registered.
+    quickask_error: Mutex<Option<String>>,
+    /// The same for the Hands Free shortcut.
+    handsfree_error: Mutex<Option<String>>,
     change_lock: tokio::sync::Mutex<()>,
 }
 
@@ -44,6 +48,25 @@ impl Hotkey {
             .filter(|s| s.registered)
             .map(|s| s.accelerator.clone())
     }
+
+    /// Why the saved Hands Free shortcut does nothing, for Settings.
+    pub(crate) fn handsfree_error(&self) -> Option<String> {
+        current(&self.handsfree_error)
+    }
+
+    /// Why the saved Quick ask shortcut does nothing, for Settings.
+    fn quickask_error(&self) -> Option<String> {
+        current(&self.quickask_error)
+    }
+}
+
+fn current(slot: &Mutex<Option<String>>) -> Option<String> {
+    slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Keeps what registering the saved shortcut (or having none) came to.
+fn keep(slot: &Mutex<Option<String>>, result: Result<(), String>) {
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = result.err();
 }
 
 /// Validates a candidate hotkey string before unregistering any working shortcut:
@@ -168,9 +191,12 @@ pub async fn init(app: &AppHandle) {
         .get_setting::<String>(crate::quickask::QUICKASK_HOTKEY_SETTING)
         .await
         && !qa.trim().is_empty()
-        && let Err(e) = register_quickask(app, &qa)
     {
-        tracing::warn!("quick ask hotkey not registered: {e}");
+        let result = register_quickask(app, &qa);
+        if let Err(e) = &result {
+            tracing::warn!("quick ask hotkey not registered: {e}");
+        }
+        keep(&app.state::<Hotkey>().quickask_error, result);
     }
 
     // [0.8.5] Register saved Hands Free shortcut if the user chose one (off by default).
@@ -179,9 +205,12 @@ pub async fn init(app: &AppHandle) {
         .get_setting::<String>(crate::handsfree::HANDSFREE_HOTKEY_SETTING)
         .await
         && !hf.trim().is_empty()
-        && let Err(e) = register_handsfree(app, &hf)
     {
-        tracing::warn!("hands free hotkey not registered: {e}");
+        let result = register_handsfree(app, &hf);
+        if let Err(e) = &result {
+            tracing::warn!("hands free hotkey not registered: {e}");
+        }
+        keep(&app.state::<Hotkey>().handsfree_error, result);
     }
 }
 
@@ -257,6 +286,7 @@ pub(crate) async fn set_handsfree_hotkey(
 
     match next {
         None => {
+            keep(&hotkey.handsfree_error, Ok(()));
             state
                 .store
                 .set_setting(
@@ -268,7 +298,7 @@ pub(crate) async fn set_handsfree_hotkey(
         Some(ref candidate) => {
             if let Err(err) = register_handsfree(app, candidate) {
                 if let Some(ref old_str) = previous {
-                    let _ = register_handsfree(app, old_str);
+                    keep(&hotkey.handsfree_error, register_handsfree(app, old_str));
                 }
                 return Err(AppError::new(
                     "hotkey_unavailable",
@@ -277,6 +307,7 @@ pub(crate) async fn set_handsfree_hotkey(
                     err,
                 ));
             }
+            keep(&hotkey.handsfree_error, Ok(()));
             state
                 .store
                 .set_setting(crate::handsfree::HANDSFREE_HOTKEY_SETTING, &Some(candidate))
@@ -291,6 +322,9 @@ pub(crate) async fn set_handsfree_hotkey(
 #[serde(rename_all = "camelCase")]
 pub struct QuickAskSettingsDto {
     pub shortcut: Option<String>,
+    /// Why the shortcut does nothing, when it could not be registered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut_error: Option<String>,
     pub include_copied: bool,
 }
 
@@ -334,6 +368,7 @@ fn register_quickask(app: &AppHandle, accelerator: &str) -> Result<(), String> {
 pub async fn quickask_settings(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
+    hotkey: State<'_, Hotkey>,
 ) -> AppResult<QuickAskSettingsDto> {
     crate::commands::only_main_window(window.label())?;
     let shortcut: Option<String> = state
@@ -352,6 +387,7 @@ pub async fn quickask_settings(
         .unwrap_or(false);
     Ok(QuickAskSettingsDto {
         shortcut,
+        shortcut_error: hotkey.quickask_error(),
         include_copied,
     })
 }
@@ -414,6 +450,7 @@ pub async fn set_quickask_hotkey(
 
     match next {
         None => {
+            keep(&hotkey.quickask_error, Ok(()));
             state
                 .store
                 .set_setting(
@@ -425,7 +462,7 @@ pub async fn set_quickask_hotkey(
         Some(ref candidate) => {
             if let Err(err) = register_quickask(&app, candidate) {
                 if let Some(ref old_str) = previous {
-                    let _ = register_quickask(&app, old_str);
+                    keep(&hotkey.quickask_error, register_quickask(&app, old_str));
                 }
                 return Err(AppError::new(
                     "hotkey_unavailable",
@@ -434,6 +471,7 @@ pub async fn set_quickask_hotkey(
                     err,
                 ));
             }
+            keep(&hotkey.quickask_error, Ok(()));
             state
                 .store
                 .set_setting(crate::quickask::QUICKASK_HOTKEY_SETTING, &Some(candidate))
@@ -450,6 +488,7 @@ pub async fn set_quickask_hotkey(
         .unwrap_or(false);
     Ok(QuickAskSettingsDto {
         shortcut: next,
+        shortcut_error: hotkey.quickask_error(),
         include_copied,
     })
 }
@@ -458,6 +497,7 @@ pub async fn set_quickask_hotkey(
 pub async fn set_quickask_include_copied(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
+    hotkey: State<'_, Hotkey>,
     on: bool,
 ) -> AppResult<QuickAskSettingsDto> {
     crate::commands::only_main_window(window.label())?;
@@ -474,6 +514,7 @@ pub async fn set_quickask_include_copied(
         .filter(|s: &String| !s.trim().is_empty());
     Ok(QuickAskSettingsDto {
         shortcut,
+        shortcut_error: hotkey.quickask_error(),
         include_copied: on,
     })
 }
@@ -603,6 +644,26 @@ mod tests {
         assert!(!lost.registered);
         assert_eq!(lost.accelerator, "Control+Alt+Backspace");
         assert_eq!(lost.error.as_deref(), Some("busy"));
+    }
+
+    /// Settings says when a saved shortcut does nothing, and stops once it works or is gone.
+    #[test]
+    fn a_shortcut_that_could_not_be_registered_is_told_to_settings() {
+        let hotkey = Hotkey::default();
+        let dto = |h: &Hotkey| {
+            serde_json::to_value(QuickAskSettingsDto {
+                shortcut: Some("Alt+Space".into()),
+                shortcut_error: h.quickask_error(),
+                include_copied: false,
+            })
+            .unwrap()
+        };
+        assert!(dto(&hotkey).get("shortcutError").is_none());
+        keep(&hotkey.quickask_error, Err("another app uses it".into()));
+        assert_eq!(dto(&hotkey)["shortcutError"], "another app uses it");
+        assert_eq!(hotkey.handsfree_error(), None);
+        keep(&hotkey.quickask_error, Ok(()));
+        assert!(dto(&hotkey).get("shortcutError").is_none());
     }
 
     #[test]

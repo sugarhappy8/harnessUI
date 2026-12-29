@@ -372,6 +372,25 @@ pub async fn refresh_installed_reranker(
     Ok(Some(model))
 }
 
+/// Records the library models that a finished download of a file of `repo` brought. Returns
+/// whether it was one the library uses.
+pub async fn record_downloaded(
+    store: &store::Store,
+    models_dir: &Path,
+    catalog: &Catalog,
+    repo: &str,
+) -> AppResult<bool> {
+    let embed = offered_embed(catalog).filter(|e| e.repo == repo);
+    let reranker = offered_reranker(catalog).filter(|e| e.repo == repo);
+    if embed.is_some() {
+        refresh_installed_embed(store, models_dir, embed.as_ref()).await?;
+    }
+    if reranker.is_some() {
+        refresh_installed_reranker(store, models_dir, reranker.as_ref()).await?;
+    }
+    Ok(embed.is_some() || reranker.is_some())
+}
+
 async fn downloading_pct(
     store: &store::Store,
     repo: &str,
@@ -680,5 +699,37 @@ mod tests {
             !bad.present_inside(&models_dir),
             "file outside models_dir must not count as installed"
         );
+    }
+
+    #[tokio::test]
+    async fn a_finished_download_is_recorded_without_the_library_page() {
+        let mut catalog = Catalog::bundled();
+        let licence = catalog.dictation.values().next().unwrap()["licence"].clone();
+        catalog.embedding = serde_json::from_value(serde_json::json!({ "e": {
+            "order": 1,
+            "name": "Test Embed",
+            "repo": "org/test-embed-gguf",
+            "revision": "a".repeat(40),
+            "file": { "path": "model-q8_0.gguf", "size": 4, "sha256": "b".repeat(64) },
+            "licence": licence,
+            "dims": 768,
+            "maxTokens": 512
+        }}))
+        .unwrap();
+        let entry = offered_embed(&catalog).expect("offered");
+        let dir = TempDir::new().unwrap();
+        let store = store::Store::open_in_memory().unwrap();
+        let file =
+            ::models::download::destination(dir.path(), &entry.repo, &entry.file.path).unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"GGUF").unwrap();
+
+        // Another file finished: nothing of the library's.
+        let ours = record_downloaded(&store, dir.path(), &catalog, "org/other").await;
+        assert!(!ours.unwrap());
+        assert!(recorded_embed(&store).await.is_none());
+        let ours = record_downloaded(&store, dir.path(), &catalog, &entry.repo).await;
+        assert!(ours.unwrap());
+        assert_eq!(recorded_embed(&store).await.unwrap().catalog_id, "e");
     }
 }

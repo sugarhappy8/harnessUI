@@ -24,6 +24,9 @@ use crate::ids::{ChatId, sql_enum};
 /// Changed files listed per task (the most recently changed).
 pub const MAX_CHANGED_FILES: usize = 200;
 
+/// Files kept in [`TaskState::unlisted_files`] (the most recently changed).
+const MAX_UNLISTED_FILES: usize = 1000;
+
 /// Checks kept per task (the most recently run), one per command.
 pub const MAX_CHECKS: usize = 30;
 
@@ -151,6 +154,11 @@ pub struct TaskState {
     pub changed_files: Vec<ChangedFile>,
     /// Changed files no longer listed because the list is full.
     pub files_not_listed: u32,
+    /// The entries behind `files_not_listed`, the most recently changed last, so that a file
+    /// changed again is not counted twice. Not all of them when there are very many, or when
+    /// an older version wrote the state.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unlisted_files: Vec<ChangedFile>,
     /// Checks that ran, the most recent last, one per command.
     pub checks: Vec<TaskCheck>,
     /// The very next thing to do.
@@ -177,7 +185,12 @@ impl TaskState {
             .changed_files
             .iter()
             .position(|f| f.path == path)
-            .map(|i| self.changed_files.remove(i).kind);
+            .map(|i| self.changed_files.remove(i).kind)
+            .or_else(|| {
+                let i = self.unlisted_files.iter().position(|f| f.path == path)?;
+                self.files_not_listed = self.files_not_listed.saturating_sub(1);
+                Some(self.unlisted_files.remove(i).kind)
+            });
         let now = match (before, kind) {
             // New in this task and gone again: as if nothing had happened to it.
             (Some(Created), Deleted) => return,
@@ -193,8 +206,11 @@ impl TaskState {
             at,
         });
         while self.changed_files.len() > MAX_CHANGED_FILES {
-            self.changed_files.remove(0);
+            self.unlisted_files.push(self.changed_files.remove(0));
             self.files_not_listed = self.files_not_listed.saturating_add(1);
+        }
+        while self.unlisted_files.len() > MAX_UNLISTED_FILES {
+            self.unlisted_files.remove(0);
         }
     }
 
@@ -785,5 +801,44 @@ mod tests {
             serde_json::json!("deleted")
         );
         assert_eq!(Task::new(ChatId(3)).status, TaskStatus::Active);
+    }
+
+    #[test]
+    fn a_file_no_longer_listed_is_not_counted_twice() {
+        let mut state = TaskState::default();
+        state.record_file("/w/new.txt", FileChange::Created, 0);
+        state.record_file("/w/gone.txt", FileChange::Created, 0);
+        for i in 0..MAX_CHANGED_FILES {
+            state.record_file(&format!("/w/f{i}.txt"), FileChange::Edited, 1);
+        }
+        assert_eq!(state.files_not_listed, 2);
+        // It keeps how it differs from the start, and another file leaves the list for it.
+        state.record_file("/w/new.txt", FileChange::Edited, 2);
+        assert_eq!(state.files_not_listed, 2);
+        assert_eq!(
+            state
+                .changed_files
+                .last()
+                .map(|f| (f.path.as_str(), f.kind)),
+            Some(("/w/new.txt", FileChange::Created))
+        );
+        // Created in this task and deleted again: not a changed file at all.
+        state.record_file("/w/gone.txt", FileChange::Deleted, 3);
+        assert_eq!(state.files_not_listed, 1);
+        assert_eq!(state.changed_files.len(), MAX_CHANGED_FILES);
+
+        // Going over all of them again changes no count, also after a save and a load.
+        let json = serde_json::to_string(&state).expect("json");
+        let mut state: TaskState = serde_json::from_str(&json).expect("state");
+        for i in 0..MAX_CHANGED_FILES {
+            state.record_file(&format!("/w/f{i}.txt"), FileChange::Edited, 4);
+        }
+        assert_eq!(state.files_not_listed, 1);
+        // The files remembered are capped; the count is not.
+        for i in 0..MAX_UNLISTED_FILES + 10 {
+            state.record_file(&format!("/w/more{i}.txt"), FileChange::Edited, 5);
+        }
+        assert_eq!(state.unlisted_files.len(), MAX_UNLISTED_FILES);
+        assert_eq!(state.files_not_listed as usize, 1 + MAX_UNLISTED_FILES + 10);
     }
 }

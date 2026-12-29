@@ -8,6 +8,8 @@ import { LOCAL_WARNING } from "../lib/words";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { useStudio } from "../store/studio";
 import { ErrorBanner } from "./ErrorBanner";
+import { IconTile } from "./light/IconTile";
+import { Progress } from "./light/Progress";
 
 /**
  * Where the box floats. It never covers the chat's message box, its send button or the
@@ -220,14 +222,14 @@ function ReadyBox(props: { update: UpdateInfo; placement: UpdatePlacement; onLat
       data-update-box
       // A column, so the release notes shrink first when room is short; past that the box
       // scrolls.
-      className={`enter fixed z-20 flex max-h-[calc(100vh-2rem)] flex-col overflow-y-auto rounded-xl border border-border bg-surface p-3 text-sm shadow-float ${PLACES[props.placement]}`}
+      className={`toast-in fixed z-20 flex max-h-[calc(100vh-2rem)] flex-col overflow-y-auto rounded-2xl border border-border bg-surface p-3.5 text-sm shadow-float ${PLACES[props.placement]}`}
       style={{
         top: props.placement === "below-header" ? `${room.top ?? HEADER_FALLBACK + GAP}px` : undefined,
         maxHeight: room.maxHeight === null ? undefined : `${room.maxHeight}px`,
       }}
     >
-      <div className="flex shrink-0 items-start gap-2">
-        <Download size={15} className="mt-0.5 shrink-0 text-accent" aria-hidden />
+      <div className="flex shrink-0 items-start gap-3">
+        <IconTile icon={Download} size="sm" />
         <div className="min-w-0 flex-1">
           <h2 id={headingId} className="font-medium">
             Update ready
@@ -244,7 +246,7 @@ function ReadyBox(props: { update: UpdateInfo; placement: UpdatePlacement; onLat
           role="region"
           aria-label="Release notes"
           tabIndex={0}
-          className="mt-2 max-h-40 min-h-12 overflow-y-auto rounded-md border border-border bg-bg-subtle p-2 text-xs break-words whitespace-pre-wrap text-fg-muted"
+          className="mt-2 max-h-40 min-h-12 overflow-y-auto niche rounded-lg p-2 text-xs break-words whitespace-pre-wrap text-fg-muted"
         >
           {notes}
         </div>
@@ -259,7 +261,7 @@ function ReadyBox(props: { update: UpdateInfo; placement: UpdatePlacement; onLat
           type="button"
           disabled={installing}
           onClick={() => void install()}
-          className="rounded-md bg-accent px-3 py-1 font-medium text-accent-fg hover:opacity-90 disabled:opacity-60"
+          className="btn-primary rounded-lg px-3 py-1.5 font-medium"
         >
           {installing ? "Updating…" : "Restart and update"}
         </button>
@@ -267,7 +269,7 @@ function ReadyBox(props: { update: UpdateInfo; placement: UpdatePlacement; onLat
           type="button"
           disabled={installing}
           onClick={props.onLater}
-          className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-40"
+          className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
         >
           Later
         </button>
@@ -283,6 +285,8 @@ function ReadyBox(props: { update: UpdateInfo; placement: UpdatePlacement; onLat
           </button>
         )}
       </div>
+      {/* Nobody can say how far it is: the app ends and starts again by itself. */}
+      {installing && <Progress value={null} className="mt-3 shrink-0" />}
       {error && (
         <div className="mt-2 shrink-0">
           <ErrorBanner error={error} onDismiss={() => setError(null)} />

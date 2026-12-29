@@ -407,6 +407,7 @@ impl MessagesDecoder {
 
     /// Keeps a finished response that thought, exactly as received, for later requests: one
     /// that called tools under its call ids, a finished reply without calls under its text.
+    /// Text blocks of only white space are left out: the API refuses them in a request.
     /// Not kept: a reply cut off, one with a block the app cannot send back, one with
     /// arguments that are not a JSON object.
     fn keep_for_replay(&mut self) {
@@ -426,6 +427,8 @@ impl MessagesDecoder {
         for block in self.blocks.values() {
             match block {
                 Block::Text(piece) if piece.is_empty() => {}
+                // The API writes blank text blocks but refuses them when they are sent back.
+                Block::Text(piece) if piece.trim().is_empty() => text.push_str(piece),
                 Block::Text(piece) => {
                     text.push_str(piece);
                     blocks.push(json!({"type": "text", "text": piece}));
@@ -460,10 +463,13 @@ impl MessagesDecoder {
                 Block::Other => return,
             }
         }
+        // The app stores a step whose text is blank without text
+        // (`HistoryMessage::assistant_calls`), so it is looked up that way.
+        let shown = if text.trim().is_empty() { "" } else { &text };
         let key = ReplayKey {
             prefix: *prefix,
             reply: reply_hash(
-                &text,
+                shown,
                 calls
                     .iter()
                     .map(|(id, name, input)| (id.as_str(), name.as_str(), input)),

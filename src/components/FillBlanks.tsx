@@ -55,9 +55,9 @@ export function FillBlanks(props: {
       <Dialog.Portal>
         <Dialog.Overlay className={DIALOG_OVERLAY} />
         <Dialog.Content className={`${DIALOG_PANEL} max-w-md`} aria-describedby={undefined}>
-          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="dialog-bar flex items-center justify-between gap-2 rounded-t-2xl px-5 py-3">
             <div className="min-w-0">
-              <Dialog.Title className="truncate text-base font-semibold">{props.title}</Dialog.Title>
+              <Dialog.Title className="truncate text-title">{props.title}</Dialog.Title>
               {props.subtitle && <p className="truncate text-xs text-fg-muted">{props.subtitle}</p>}
             </div>
             <button
@@ -69,7 +69,7 @@ export function FillBlanks(props: {
               <X size={16} aria-hidden />
             </button>
           </div>
-          <form onSubmit={handleSubmit} className="space-y-4 p-4">
+          <form onSubmit={handleSubmit} className="space-y-4 px-5 py-4">
             <div className="max-h-64 space-y-3 overflow-y-auto pr-1">
               {props.fields.map((field, index) => {
                 const inputId = `fill-blank-${index}`;

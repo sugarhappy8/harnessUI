@@ -1741,6 +1741,28 @@ mod tests {
         assert!(Bare.cancel("vid_1").await.is_ok());
     }
 
+    /// Every picture a run may ask for fits in its answer: ten of 50 MiB are more than the
+    /// usual cap once they are base64.
+    #[test]
+    fn an_answer_may_hold_all_the_pictures_asked_for() {
+        let limits = MediaLimits::default();
+        let cap = |params: serde_json::Value| {
+            limits.answer_cap(&crate::media::MediaRequest {
+                kind: MediaKind::Image,
+                model: "m".into(),
+                prompt: "p".into(),
+                params: params.as_object().cloned().unwrap_or_default(),
+                extra: Map::new(),
+                refs: Vec::new(),
+                routing: None,
+                provider_options: std::collections::BTreeMap::new(),
+            })
+        };
+        assert_eq!(cap(json!({})), limits.response_cap);
+        assert_eq!(cap(json!({"n": 2})), limits.response_cap);
+        assert!(cap(json!({"n": 10})) > 10 * limits.picture_cap / 3 * 4 + 1024 * 1024);
+    }
+
     #[test]
     fn media_limits_default_to_the_caps() {
         let limits = MediaLimits::default();

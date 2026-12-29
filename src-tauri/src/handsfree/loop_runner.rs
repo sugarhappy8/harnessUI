@@ -190,25 +190,27 @@ async fn call_vision_model(
     Ok((out, elapsed_ms))
 }
 
+/// Waits until run `run_id` may go on and returns how many pauses there have been by then
+/// ([`HandsFreeManager::go_ahead`]), or `None` when it was stopped.
 async fn wait_while_paused(
     manager: &HandsFreeManager,
     run_id: u64,
     resume_notify: &Arc<Notify>,
     cancel: &CancellationToken,
-) -> bool {
-    loop {
+) -> Option<u64> {
+    let pauses = loop {
         let notified = resume_notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if !manager.take_pause_requested(run_id) {
-            break;
+        if let Some(pauses) = manager.go_ahead(run_id) {
+            break pauses;
         }
         tokio::select! {
-            _ = cancel.cancelled() => return false,
+            _ = cancel.cancelled() => return None,
             _ = &mut notified => {}
         }
-    }
-    !cancel.is_cancelled()
+    };
+    (!cancel.is_cancelled()).then_some(pauses)
 }
 
 struct OverlayGuard {
@@ -222,7 +224,7 @@ impl OverlayGuard {
     fn hide_now(&mut self) {
         if !self.hidden {
             self.hidden = true;
-            if self.manager.is_current_run(self.run_id) {
+            if self.manager.may_hide_overlay(self.run_id) {
                 (self.on_hide_overlay)();
             }
         }
@@ -273,7 +275,11 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
     let mut history: Vec<String> = Vec::new();
     let mut frames: Vec<FrameRecord> = Vec::new();
     let mut last_fingerprint: Option<u64> = None;
+    let mut mutated_last_step = false;
     let mut last_injected_cursor: Option<computer::GlobalPoint> = None;
+    // The pauses there had been when this step looked at the screen: with one more, what the
+    // step planned is no longer done.
+    let mut pauses: u64 = 0;
     let mut consecutive_parse_errors: u32 = 0;
     let mut consecutive_action_errors: u32 = 0;
     let mut requested_screen_perm = false;
@@ -298,9 +304,15 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             overlay_guard.hide_now();
             return;
         }
-        if !wait_while_paused(&deps.manager, run_id, &resume_notify, &cancel).await {
+        let Some(now) = wait_while_paused(&deps.manager, run_id, &resume_notify, &cancel).await
+        else {
             overlay_guard.hide_now();
             return;
+        };
+        if now != pauses {
+            // The user had the mouse while it was paused: that movement asks for no new pause.
+            pauses = now;
+            last_injected_cursor = None;
         }
 
         // Drain any live mid-task steering instructions from the user.
@@ -321,10 +333,13 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                 )) {
                     (deps.on_state)(&st);
                 }
-                if !wait_while_paused(&deps.manager, run_id, &resume_notify, &cancel).await {
+                let Some(now) =
+                    wait_while_paused(&deps.manager, run_id, &resume_notify, &cancel).await
+                else {
                     overlay_guard.hide_now();
                     return;
-                }
+                };
+                pauses = now;
                 last_injected_cursor = None;
             }
         }
@@ -404,12 +419,19 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             }
         };
 
+        // Stop hid the overlay while the picture was taken: it must not come back.
+        if cancel.is_cancelled() {
+            overlay_guard.hide_now();
+            return;
+        }
         if overlay_monitor != Some(shot.monitor.bounds) {
             overlay_monitor = Some(shot.monitor.bounds);
             (deps.on_show_overlay)(Some(shot.monitor.bounds), mode);
         }
 
-        if step > 1 && last_fingerprint == Some(shot.fingerprint) && mode == HandsFreeMode::Act {
+        let prev_mutated = std::mem::replace(&mut mutated_last_step, false);
+        if prev_mutated && last_fingerprint == Some(shot.fingerprint) && mode == HandsFreeMode::Act
+        {
             tokio::select! {
                 _ = cancel.cancelled() => {
                     overlay_guard.hide_now();
@@ -425,7 +447,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             }
         }
         let screen_unchanged =
-            step > 1 && last_fingerprint == Some(shot.fingerprint) && mode == HandsFreeMode::Act;
+            should_report_screen_unchanged(prev_mutated, last_fingerprint, shot.fingerprint, mode);
         last_fingerprint = Some(shot.fingerprint);
         let cursor_model_coord = shot.cursor.and_then(|c| shot.geometry.global_to_model(c));
 
@@ -481,6 +503,21 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             (deps.on_state)(&st);
         }
 
+        // Paused while the model was thinking: its answer is about an older screen, so nothing
+        // of it is done, now or after Resume.
+        match wait_while_paused(&deps.manager, run_id, &resume_notify, &cancel).await {
+            None => {
+                overlay_guard.hide_now();
+                return;
+            }
+            Some(now) if now != pauses => {
+                pauses = now;
+                last_injected_cursor = None;
+                continue;
+            }
+            Some(_) => {}
+        }
+
         let parsed = match parse_response(&raw_reply) {
             Ok(p) => {
                 consecutive_parse_errors = 0;
@@ -527,8 +564,13 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
 
         // Handle Guide mode or terminal actions first.
         let mut did_pointer_action = false;
+        let mut step_did_mutate = false;
         let mut emitted_acting_for_step = false;
         for (act_idx, act) in parsed.actions.iter().enumerate() {
+            // Stop or Pause also ends the actions this step still had to do.
+            if cancel.is_cancelled() || deps.manager.go_ahead(run_id) != Some(pauses) {
+                break;
+            }
             match act {
                 ParsedAction::Done { message } => {
                     (deps.on_overlay)(OverlayStatePayload {
@@ -556,7 +598,10 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                     if let Some(st) = deps.manager.request_pause(Some(question.clone())) {
                         (deps.on_state)(&st);
                     }
-                    if !wait_while_paused(&deps.manager, run_id, &resume_notify, &cancel).await {
+                    if wait_while_paused(&deps.manager, run_id, &resume_notify, &cancel)
+                        .await
+                        .is_none()
+                    {
                         overlay_guard.hide_now();
                         return;
                     }
@@ -680,7 +725,9 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                             }) {
                                 (deps.on_state)(&st);
                             }
-                            continue;
+                            // What follows was planned for after this action: typing would go
+                            // to whatever has the keyboard now.
+                            break;
                         }
                     };
 
@@ -738,12 +785,15 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                             _ = cancel.cancelled() => ConfirmDecision::Stop,
                             res = rx => res.unwrap_or(ConfirmDecision::Stop),
                         };
+                        // The user moved the mouse to answer.
+                        last_injected_cursor = None;
                         match decision {
                             ConfirmDecision::Allow => approved_always = true,
                             ConfirmDecision::Skip => {
                                 history
                                     .push(format!("step {step}: user skipped {}", planned.summary));
-                                continue;
+                                // The rest of the step was planned for after this action.
+                                break;
                             }
                             ConfirmDecision::Stop => {
                                 overlay_guard.hide_now();
@@ -763,12 +813,16 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                         }
                     }
 
+                    let Some(input) = deps.manager.begin_input(run_id, pauses) else {
+                        break;
+                    };
                     match computer
-                        .run_handsfree_action(&planned, approved_always, &cancel)
+                        .run_handsfree_action(&planned, approved_always, &input)
                         .await
                     {
                         Ok(result_msg) => {
                             consecutive_action_errors = 0;
+                            step_did_mutate = true;
                             if is_pointer_action(act) {
                                 did_pointer_action = true;
                             }
@@ -800,6 +854,14 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                             if cancel.is_cancelled() {
                                 overlay_guard.hide_now();
                                 return;
+                            }
+                            if input.is_cancelled() {
+                                step_did_mutate = true;
+                                history.push(format!(
+                                    "step {step}: the user paused during {}, it may be half done",
+                                    planned.summary
+                                ));
+                                break;
                             }
                             if is_accessibility_error(&err) {
                                 if let Some(req_perm) = &deps.on_request_permission {
@@ -851,13 +913,15 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                                 (deps.on_state)(&st);
                             }
                             history.push(format!("step {step}: failed — {err}"));
+                            break;
                         }
                     }
                 }
             }
         }
 
-        if mode == HandsFreeMode::Act {
+        mutated_last_step = step_did_mutate;
+        if mode == HandsFreeMode::Act && step_did_mutate {
             tokio::select! {
                 _ = cancel.cancelled() => {
                     overlay_guard.hide_now();
@@ -880,10 +944,28 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
     }
 }
 
+fn should_report_screen_unchanged(
+    prev_mutated: bool,
+    last_fingerprint: Option<u64>,
+    current_fingerprint: u64,
+    mode: HandsFreeMode,
+) -> bool {
+    prev_mutated && last_fingerprint == Some(current_fingerprint) && mode == HandsFreeMode::Act
+}
+
+fn reset_loading_phase(app: &AppHandle, manager: &HandsFreeManager, mark: u64) {
+    if let Some(reset) = manager.end_loading(mark) {
+        emit_state(app, &reset);
+    }
+}
+
 /// Resolves the loaded local vision model (auto-loading the first installed vision model when
-/// no model is currently running) and builds [`LoopDeps`] from the live Tauri app.
+/// no model is currently running) and builds [`LoopDeps`] from the live Tauri app. Nothing
+/// starts when the user pressed Stop or hid the pill since `mark`
+/// ([`HandsFreeManager::run_mark`]).
 pub async fn spawn_for_app(
     app: AppHandle,
+    mark: u64,
     goal: String,
     mode: HandsFreeMode,
     speed: HandsFreeSpeed,
@@ -892,6 +974,7 @@ pub async fn spawn_for_app(
     let state = app.state::<crate::state::AppState>();
     let manager = app.state::<HandsFreeManager>().inner().clone();
     let mut rt = state.runtime.status();
+    let mut set_loading_phase = false;
 
     // Auto-load an installed vision model if nothing is loaded yet.
     if matches!(rt.state, crate::dto::RuntimeStateDto::Stopped) {
@@ -904,19 +987,29 @@ pub async fn spawn_for_app(
             }
         }
         if let Some((path, name)) = chosen_path {
-            let loading_status = {
-                let mut g = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
-                g.status.phase = HandsFreePhase::Thinking;
-                g.status.caption = format!("Loading {name}…");
-                g.status.clone()
+            set_loading_phase = true;
+            let Some(loading_status) = manager.begin_loading(mark, format!("Loading {name}…"))
+            else {
+                return Ok(manager.snapshot());
             };
             emit_state(&app, &loading_status);
-            crate::models_cmd::load_local_model_for_connect(&app, path).await?;
+            let loaded = crate::models_cmd::load_local_model_for_connect(&app, path).await;
+            if manager.run_mark() != mark {
+                // Stopped while it loaded: the task is over, whatever the load did.
+                return Ok(manager.snapshot());
+            }
+            if let Err(err) = loaded {
+                reset_loading_phase(&app, &manager, mark);
+                return Err(err);
+            }
             rt = state.runtime.status();
         }
     }
 
     if !matches!(rt.state, crate::dto::RuntimeStateDto::Ready) {
+        if set_loading_phase {
+            reset_loading_phase(&app, &manager, mark);
+        }
         return Err(crate::error::AppError::new(
             "vision_required",
             "Load a vision model first to use Hands Free.",
@@ -925,6 +1018,9 @@ pub async fn spawn_for_app(
         ));
     }
     if !rt.vision {
+        if set_loading_phase {
+            reset_loading_phase(&app, &manager, mark);
+        }
         return Err(crate::error::AppError::new(
             "vision_required",
             "This model can't see the screen yet.",
@@ -933,17 +1029,30 @@ pub async fn spawn_for_app(
         ));
     }
 
-    let (base_url, api_key, model_path, _n_ctx) =
-        state.runtime.endpoint().await.ok_or_else(|| {
-            crate::error::AppError::new(
+    let (base_url, api_key, model_path, _n_ctx) = match state.runtime.endpoint().await {
+        Some(ep) => ep,
+        None => {
+            if set_loading_phase {
+                reset_loading_phase(&app, &manager, mark);
+            }
+            return Err(crate::error::AppError::new(
                 "vision_required",
                 "No local vision server is running.",
                 "Load a vision model first.",
                 String::new(),
-            )
-        })?;
+            ));
+        }
+    };
     let model_id = model_path.to_string_lossy().to_string();
-    let client = crate::runtime_manager::local_client(base_url, api_key)?;
+    let client = match crate::runtime_manager::local_client(base_url, api_key) {
+        Ok(c) => c,
+        Err(err) => {
+            if set_loading_phase {
+                reset_loading_phase(&app, &manager, mark);
+            }
+            return Err(err);
+        }
+    };
 
     let model_ref = rt
         .model_path
@@ -965,15 +1074,27 @@ pub async fn spawn_for_app(
     let computer_available = computer.is_some();
     let (sr_ok, ax_ok) = super::current_macos_permissions();
 
-    let (run_id, cancel, resume_notify, guide_next_notify) = manager.begin_run(BeginRunParams {
-        goal: goal.clone(),
-        mode,
-        speed,
-        model_name,
-        supports_vision: true,
-        computer_available,
-        speak_status: settings.speak_status,
-    });
+    let begun = manager.begin_run_since(
+        mark,
+        BeginRunParams {
+            goal: goal.clone(),
+            mode,
+            speed,
+            model_name,
+            supports_vision: true,
+            computer_available,
+            speak_status: settings.speak_status,
+        },
+    );
+    let Some((run_id, cancel, resume_notify, guide_next_notify)) = begun else {
+        return Ok(manager.snapshot());
+    };
+    let busy_guard = crate::runtime_manager::use_local_model(
+        &state,
+        &model_ref,
+        crate::state::BusyKind::ChatTurn,
+        &cancel,
+    );
     {
         let mut g = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.status.screen_recording_granted = sr_ok;
@@ -1009,12 +1130,23 @@ pub async fn spawn_for_app(
         on_request_permission: Some(Arc::new(move |kind| {
             #[cfg(target_os = "macos")]
             {
-                let _ = &app_perm;
-                match kind {
-                    "screen" => computer::request_screen_recording(),
-                    "accessibility" => computer::request_accessibility(),
-                    _ => false,
+                let (tx, rx) = std::sync::mpsc::sync_channel::<bool>(1);
+                let kind_owned = kind.to_string();
+                if app_perm
+                    .run_on_main_thread(move || {
+                        let granted = match kind_owned.as_str() {
+                            "screen" => computer::request_screen_recording(),
+                            "accessibility" => computer::request_accessibility(),
+                            _ => false,
+                        };
+                        let _ = tx.send(granted);
+                    })
+                    .is_err()
+                {
+                    return false;
                 }
+                rx.recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap_or(false)
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -1036,6 +1168,7 @@ pub async fn spawn_for_app(
                 crate::computer_cmd::handsfree_ended(&self.app, self.turn);
             }
         }
+        let _busy = busy_guard;
         let _aside = AsideGuard {
             app: aside_app,
             turn: aside_turn,
@@ -1056,4 +1189,43 @@ pub async fn spawn_for_app(
     });
 
     Ok(initial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_unchanged_requires_prior_mutating_action_in_act_mode() {
+        assert!(!should_report_screen_unchanged(
+            false,
+            Some(42),
+            42,
+            HandsFreeMode::Act
+        ));
+        assert!(should_report_screen_unchanged(
+            true,
+            Some(42),
+            42,
+            HandsFreeMode::Act
+        ));
+        assert!(!should_report_screen_unchanged(
+            true,
+            Some(42),
+            99,
+            HandsFreeMode::Act
+        ));
+        assert!(!should_report_screen_unchanged(
+            true,
+            Some(42),
+            42,
+            HandsFreeMode::Guide
+        ));
+        assert!(!should_report_screen_unchanged(
+            true,
+            None,
+            42,
+            HandsFreeMode::Act
+        ));
+    }
 }

@@ -9,18 +9,19 @@ import {
   FilePlus2,
   Film,
   Flame,
+  Gem,
   HardDrive,
   Laptop,
   Layers,
   Server,
-  Sparkles,
+  ThumbsUp,
   Trash2,
   TrendingUp,
   Type,
-  Volume2,
-  Wand2,
-  Zap,
   type LucideIcon,
+  Volume2,
+  Paintbrush,
+  Zap,
 } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import type { ErrorInfo } from "../../lib/types";
@@ -28,6 +29,9 @@ import { GET_MODELS, LOCAL_MODELS, MAKE_BIGGER, MODEL_TIERS } from "../../lib/wo
 import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
+import { ListMotion } from "../light/ListMotion";
+import { MovingLight } from "../light/MovingLight";
+import { Skeleton, SkeletonLines } from "../light/Skeleton";
 import { HardwareStrip, hardwareChips } from "../models/HardwareStrip";
 import { FOCUS_RING } from "../ui/styles";
 import { EngineLine } from "./EngineLine";
@@ -36,7 +40,7 @@ import { ModelDetail } from "./ModelDetail";
 import { ModelSearch } from "./ModelSearch";
 import { apartWords, installedApart } from "./sameName";
 import { LocalNotice } from "./LocalNotice";
-import { MODEL_GRID, SECONDARY_BUTTON } from "./styles";
+import { MODEL_CARD, MODEL_GRID, SECONDARY_BUTTON } from "./styles";
 import type {
   HardwareLine,
   LocalEntry,
@@ -68,7 +72,7 @@ const POWER_ICON: Record<PowerTier, LucideIcon> = {
 
 const QUALITY_ICON: Record<QualityTier, LucideIcon> = {
   flagship: Crown,
-  high: Sparkles,
+  high: Gem,
   fast: Zap,
 };
 
@@ -83,7 +87,7 @@ const CAPABILITY_FILTERS: Record<MediaKind, readonly { id: keyof typeof MODEL_TI
     { id: "fast", icon: Zap },
   ],
   image: [
-    { id: "imageEdit", icon: Wand2 },
+    { id: "imageEdit", icon: Paintbrush },
     { id: "typography", icon: Type },
     { id: "fast", icon: Zap },
   ],
@@ -128,7 +132,7 @@ export function groupCatalogEntries(entries: LocalEntry[], mode: CatalogGroupBy)
     }
     const rest = entries.filter((e) => !e.powerTier);
     if (rest.length > 0 && groups.length > 0) {
-      groups.push({ id: "power-other", title: MODEL_TIERS.groupBy.all, subtitle: "", icon: Sparkles, entries: rest });
+      groups.push({ id: "power-other", title: MODEL_TIERS.groupBy.all, subtitle: "", icon: Gem, entries: rest });
     }
     return groups;
   }
@@ -146,7 +150,7 @@ export function groupCatalogEntries(entries: LocalEntry[], mode: CatalogGroupBy)
   }
   const rest = entries.filter((e) => !e.qualityTier);
   if (rest.length > 0 && groups.length > 0) {
-    groups.push({ id: "quality-other", title: MODEL_TIERS.groupBy.all, subtitle: "", icon: Sparkles, entries: rest });
+    groups.push({ id: "quality-other", title: MODEL_TIERS.groupBy.all, subtitle: "", icon: Gem, entries: rest });
   }
   return groups;
 }
@@ -350,8 +354,10 @@ export function GetModelsView() {
       />
       {query !== "" ? (
         <Section title={GET_MODELS.results} icon={TrendingUp}>
-          {queryError && <ErrorBanner error={queryError} onDismiss={() => setQueryError(null)} />}
-          {!queryError && results === null && <Quiet status>{GET_MODELS.searching}</Quiet>}
+          {/* Dismissed, the words are asked for again, as Popular is: without an answer or its
+              failure the results would say "Searching…" with nothing asked. */}
+          {queryError && <ErrorBanner error={queryError} onDismiss={() => ask(query, filter)} />}
+          {!queryError && results === null && <Searching />}
           {results !== null && <Results hits={results.filter((h) => resultShown(h, repos, fitsOnly))} empty={GET_MODELS.noResults[filter]} onOpen={open} />}
         </Section>
       ) : (
@@ -359,7 +365,7 @@ export function GetModelsView() {
           {local && kind && (
             <Section
               title={GET_MODELS.recommended}
-              icon={Sparkles}
+              icon={ThumbsUp}
               note={kind === "video" ? GET_MODELS.videoNote : undefined}
               action={hasTiers ? <GroupByToggle value={groupBy} onChange={setGroupBy} /> : undefined}
             >
@@ -398,7 +404,7 @@ export function GetModelsView() {
                 </button>
               </div>
             ) : popularHits === null ? (
-              <Quiet status>{GET_MODELS.searching}</Quiet>
+              <Searching />
             ) : (
               <Results
                 hits={allPopular ? popularHits : popularHits.slice(0, POPULAR_SHOWN)}
@@ -490,9 +496,7 @@ export function Section(props: { title: string; icon: LucideIcon; note?: string;
     <section aria-labelledby={id} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h3 id={id} className="flex items-center gap-2 text-section">
-          <span className="grid size-6 place-items-center rounded-lg bg-accent/10 text-accent" aria-hidden>
-            <Icon size={14} />
-          </span>
+          <Icon size={16} aria-hidden className="icon-glass shrink-0 text-accent" />
           {props.title}
         </h3>
         {props.note && <p className="text-meta">{props.note}</p>}
@@ -514,14 +518,17 @@ export function Quiet(props: { children: ReactNode; status?: boolean }) {
 
 /** Segmented control to organize Recommended models by Power needed, Quality, or flat All. */
 function GroupByToggle(props: { value: CatalogGroupBy; onChange(mode: CatalogGroupBy): void }) {
+  const box = useRef<HTMLDivElement>(null);
   const options: readonly CatalogGroupBy[] = ["power", "quality", "all"];
   return (
     <div
+      ref={box}
       role="group"
       aria-label={MODEL_TIERS.groupByLabel}
       data-catalog-group-by
-      className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-bg-muted/80 p-0.5"
+      className="niche relative isolate inline-flex items-center gap-0.5 rounded-[0.625rem] p-0.5"
     >
+      <MovingLight within={box} watch={props.value} />
       {options.map((mode) => {
         const active = props.value === mode;
         return (
@@ -531,8 +538,8 @@ function GroupByToggle(props: { value: CatalogGroupBy; onChange(mode: CatalogGro
             aria-pressed={active}
             onClick={() => props.onChange(mode)}
             className={clsx(
-              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-              active ? "bg-surface text-fg shadow-soft" : "text-fg-muted hover:text-fg",
+              "rounded-md px-2.5 py-1 text-xs font-medium",
+              active ? "text-fg" : "text-fg-muted hover:text-fg",
               FOCUS_RING,
             )}
           >
@@ -544,6 +551,14 @@ function GroupByToggle(props: { value: CatalogGroupBy; onChange(mode: CatalogGro
   );
 }
 
+/** A chip of the capability filters; the light behind the chosen one is `MovingLight`'s. */
+const capabilityChip = (active: boolean) =>
+  clsx(
+    "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium",
+    active ? "text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
+    FOCUS_RING,
+  );
+
 /** Catalog models as cards, organized by Power needed or Quality with optional capability filters. */
 function Catalog(props: {
   entries: LocalEntry[];
@@ -553,6 +568,8 @@ function Catalog(props: {
   capability: string | null;
   onCapability(cap: string | null): void;
 }) {
+  const chips = useRef<HTMLDivElement>(null);
+  const cards = useRef<HTMLDivElement>(null);
   if (props.entries.length === 0) return <Quiet>{GET_MODELS.noneFit[props.kind]}</Quiet>;
   const availableCaps = CAPABILITY_FILTERS[props.kind].filter((cap) =>
     props.entries.some((e) => e.capabilities?.includes(cap.id)),
@@ -563,25 +580,22 @@ function Catalog(props: {
   const groups = props.groupBy === "all" ? [] : groupCatalogEntries(filtered, props.groupBy);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={cards} className="relative flex flex-col gap-4">
+      <ListMotion list={cards} items={(groups.length > 0 ? groups.flatMap((g) => g.entries) : filtered).map((e) => e.id)} />
       {availableCaps.length > 0 && (
         <div
+          ref={chips}
           role="group"
           aria-label={MODEL_TIERS.filterLabel}
           data-capability-filters
-          className="flex flex-wrap items-center gap-1.5"
+          className="relative isolate flex flex-wrap items-center gap-1"
         >
+          <MovingLight within={chips} watch={props.capability} className="lit-chip" />
           <button
             type="button"
             aria-pressed={props.capability === null}
             onClick={() => props.onCapability(null)}
-            className={clsx(
-              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-              props.capability === null
-                ? "border-accent bg-accent/10 text-accent"
-                : "border-border bg-surface text-fg-muted hover:border-border-strong hover:text-fg",
-              FOCUS_RING,
-            )}
+            className={capabilityChip(props.capability === null)}
           >
             {MODEL_TIERS.allCapabilities}
           </button>
@@ -593,13 +607,7 @@ function Catalog(props: {
                 type="button"
                 aria-pressed={active}
                 onClick={() => props.onCapability(active ? null : id)}
-                className={clsx(
-                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                  active
-                    ? "border-accent bg-accent/10 text-accent"
-                    : "border-border bg-surface text-fg-muted hover:border-border-strong hover:text-fg",
-                  FOCUS_RING,
-                )}
+                className={capabilityChip(active)}
               >
                 <Icon size={12} aria-hidden />
                 {MODEL_TIERS.capability[id].filter}
@@ -630,7 +638,7 @@ function Catalog(props: {
                     <Icon size={14} aria-hidden className="text-accent" />
                     {group.title}
                   </h4>
-                  <span className="rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted tabular-nums">
+                  <span className="rounded-full tint px-2 py-0.5 text-xs text-fg-muted tabular-nums">
                     {group.entries.length}
                   </span>
                   {group.subtitle && <p className="text-xs text-fg-muted">{group.subtitle}</p>}
@@ -655,11 +663,28 @@ function Catalog(props: {
   );
 }
 
+/** Results on their way: the word, over the shape of the cards. */
+function Searching() {
+  return (
+    <>
+      <Quiet status>{GET_MODELS.searching}</Quiet>
+      <div aria-hidden className={MODEL_GRID}>
+        {[0, 1, 2].map((i) => (
+          <div key={i} className={MODEL_CARD}>
+            <Skeleton className="h-4 w-3/5" />
+            <SkeletonLines lines={3} className="pt-1" />
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 /** Hugging Face results as cards, or `empty`. */
 function Results(props: { hits: LocalSearchHit[]; empty: string; onOpen(repo: string): void }) {
   if (props.hits.length === 0) return <Quiet>{props.empty}</Quiet>;
   return (
-    <div className={MODEL_GRID}>
+    <div className={`${MODEL_GRID} enter-fade`}>
       {props.hits.map((hit) => (
         <ResultCard key={hit.repo} hit={hit} onOpen={() => props.onOpen(hit.repo)} />
       ))}
@@ -672,6 +697,7 @@ function OnThisComputer(props: { local: LocalModels; kind: MediaKind | null; onE
   const { local, kind } = props;
   const upscalers = useStudio((s) => s.upscalers);
   const deleteUpscaler = useStudio((s) => s.deleteUpscaler);
+  const cards = useRef<HTMLDivElement>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const models = kind === null ? [] : local.installed.filter((m) => m.kind === kind);
   // Two installed models of one name each say what tells them apart.
@@ -684,7 +710,7 @@ function OnThisComputer(props: { local: LocalModels; kind: MediaKind | null; onE
       ) : (
         <div className="flex flex-col gap-4">
           {(models.length > 0 || local.loras.length > 0) && (
-            <div className={MODEL_GRID}>
+            <div ref={cards} className={`${MODEL_GRID} relative`}>
               {models.map((row) => {
                 const said = apart.get(row.id);
                 return <InstalledCard key={row.id} row={row} apart={said ? apartWords(said) : null} onError={props.onError} />;
@@ -694,6 +720,7 @@ function OnThisComputer(props: { local: LocalModels; kind: MediaKind | null; onE
               ))}
             </div>
           )}
+          <ListMotion list={cards} items={[...models, ...local.loras].map((m) => m.id)} />
           {upscalers.length > 0 && (
             <div className="flex flex-col gap-2">
               <h4 className="text-sm font-medium text-fg-muted">{MAKE_BIGGER.upscalers}</h4>
@@ -701,7 +728,7 @@ function OnThisComputer(props: { local: LocalModels; kind: MediaKind | null; onE
                 {upscalers.map((u) => (
                   <div
                     key={u.id}
-                    className="flex items-start justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 shadow-soft"
+                    className="slab flex items-start justify-between gap-3 rounded-xl p-3.5"
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{u.name}</p>

@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { HardDrive } from "lucide-react";
-import { useApp } from "../store/app";
-import { holdsModel } from "../store/modelChange";
-import { CHAT_WORDS, loadStageWords } from "../lib/words";
-import { LINK_BUTTON, NOTICE_CARD, PRIMARY_BUTTON } from "./studio/styles";
+import { HardDrive, TriangleAlert } from "lucide-react";
+import { toErrorInfo, useApp } from "../store/app";
+import { holdsModel, switchModel } from "../store/modelChange";
+import { CANT_OPEN, CHAT_WORDS, loadStageWords } from "../lib/words";
+import { openVoiceModels } from "../lib/openVoice";
+import { LINK_BUTTON, NOTICE_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { CutName, useCutNames } from "./studio/CutName";
 import { CHAT_COLUMN } from "./chatStyles";
 import { visiblePath } from "./FolderChip";
+import { openModelSettings } from "./ModelSettings";
+import { chooseAnotherModel, loadFailureOf } from "./RuntimeIndicator";
 import { localModelName } from "../lib/modelName";
 import type { ModelOption, RuntimeStatus } from "../lib/types";
+import { IconTile } from "./light/IconTile";
+import { Progress } from "./light/Progress";
 import { Tip } from "./ui/Tip";
 
 /** [0.4.0 A3] The name a model goes by here, as the header and the reply byline name it: its
@@ -44,6 +49,61 @@ export function gateShows(
     !holdsModel(runtime, path) &&
     (runtime.state === "ready" || runtime.state === "starting" || runtime.state === "failed");
   return nothingLoaded || otherModel;
+}
+
+/** Whether this chat's own model failed to load, which the card below then says. */
+export function gateFailed(modelRef: string | null, runtime: RuntimeStatus | null): boolean {
+  return runtime?.state === "failed" && modelRef?.startsWith("local:") === true && holdsModel(runtime, modelRef.slice(6));
+}
+
+/** The chat's own model did not load: which one, why, and what to do about it, right above the box
+ *  the person writes in. It is said once (`alert`), and stands still. */
+function LoadFailed(props: { path: string }) {
+  const runtime = useApp((s) => s.runtime);
+  const options = useApp((s) => s.modelOptions);
+  const showError = useApp((s) => s.showError);
+  const cantOpen = options.find((o) => o.ref === `local:${props.path}` && o.cantOpen) ?? null;
+  if (!runtime) return null;
+  const { dead, unreadable, why } = loadFailureOf(runtime, cantOpen);
+  const g = CHAT_WORDS.modelGate;
+  return (
+    <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-2`}>
+      <div role="alert" aria-label={g.group} data-gate-failed className={`${NOTICE_CARD} flex flex-wrap items-center gap-x-3 gap-y-2.5`}>
+        <IconTile icon={TriangleAlert} tone="danger" />
+        <div className="min-w-0 grow basis-64">
+          <p className="text-sm font-semibold wrap-anywhere">{g.failed(modelLabel(props.path, options))}</p>
+          {why && (
+            // The short words stand for the failure's own long sentence: that is the tooltip.
+            <p className="mt-0.5 text-sm wrap-anywhere text-fg-muted" data-gate-why>
+              {unreadable && runtime.error?.message ? <Tip content={runtime.error.message}><span tabIndex={0}>{why}</span></Tip> : why}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={SECONDARY_BUTTON} onClick={() => openModelSettings(props.path)}>
+            {g.settings}
+          </button>
+          {cantOpen?.cantOpenWhy === "voice" && (
+            <button type="button" className={SECONDARY_BUTTON} onClick={openVoiceModels}>
+              {CANT_OPEN.openVoice}
+            </button>
+          )}
+          <button type="button" className={dead ? PRIMARY_BUTTON : SECONDARY_BUTTON} onClick={chooseAnotherModel}>
+            {CANT_OPEN.chooseAnother}
+          </button>
+          {!dead && (
+            <button
+              type="button"
+              className={PRIMARY_BUTTON}
+              onClick={() => void switchModel(runtime, props.path).catch((e: unknown) => showError(toErrorInfo(e)))}
+            >
+              {g.tryAgain}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -116,6 +176,7 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
   const [cut = name] = useCutNames(cardRef, "gate", visible ? [name] : [], 40);
   const [keepCut = keepName] = useCutNames(cardRef, "gate-other", keep ? [keepName] : [], 40);
 
+  if (localPath !== null && gateFailed(modelRef, runtime)) return <LoadFailed key={localPath} path={localPath} />;
   if (!visible || !modelRef) return null;
 
   const g = CHAT_WORDS.modelGate;
@@ -137,9 +198,7 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
           className={`${NOTICE_CARD} space-y-2`}
         >
           <div className="flex items-center gap-3">
-            <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
-              <HardDrive size={16} />
-            </span>
+            <IconTile icon={HardDrive} size="sm" />
             <div className="min-w-0 flex-1">
               <p className="flex min-w-0 items-baseline text-sm">
                 <span className="shrink-0 whitespace-pre">{loadBefore}</span>
@@ -155,16 +214,7 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
               )}
             </div>
           </div>
-          {pct !== null ? (
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-muted" aria-hidden>
-              <div
-                className="brand-gradient h-full rounded-full transition-[width] duration-300 ease-out"
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-          ) : (
-            <div className="progress-indeterminate h-1.5 w-full rounded-full bg-bg-muted" aria-hidden />
-          )}
+          <Progress value={pct === null ? null : pct / 100} />
         </div>
       </div>
     );
@@ -182,9 +232,7 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
         data-model-gate
         className={`${NOTICE_CARD} flex flex-wrap items-center gap-x-3 gap-y-2`}
       >
-        <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
-          <HardDrive size={16} />
-        </span>
+        <IconTile icon={HardDrive} size="sm" />
         <p data-gate-text className="flex min-w-0 grow basis-48 items-baseline text-sm">
           <span className="shrink-0 whitespace-pre">{usesBefore}</span>
           <CutName mark="gate" full={name} shown={cut} className="font-medium" />

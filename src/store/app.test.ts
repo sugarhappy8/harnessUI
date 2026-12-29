@@ -64,6 +64,22 @@ describe("streamed turn events", () => {
     expect(g.reasoning).toBe("");
   });
 
+  it("keeps what the next step writes while the stored message is read", async () => {
+    useApp.setState({ detail: { ...detail, messages: [{ id: 4, role: "user" }] as never } });
+    let answer: () => void = () => undefined;
+    vi.mocked(ipc.getMessagesAfter).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve({ messages: [], parentSiblingIds: [] }))),
+    );
+    emit({ type: "content", text: "Step one." });
+    emit({ type: "messageSaved", messageId: 5, role: "assistant" });
+    emit({ type: "reasoning", text: "Next" });
+    emit({ type: "content", text: "Step two" });
+    answer();
+    await flush();
+    expect(useApp.getState().generation!.text).toBe("Step two");
+    expect(useApp.getState().generation!.reasoning).toBe("Next");
+  });
+
   it("starts an MCP tool's card even though the title list cannot be asked for (0.4.0 A2)", async () => {
     // The ipc mock above has no listToolTitles: asking for titles must never break a turn.
     emit({ type: "toolStarted", callId: "c9", name: "gh__create_issue", arguments: {}, recovered: false });

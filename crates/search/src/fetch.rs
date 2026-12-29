@@ -673,14 +673,18 @@ fn charset_in_markup(body: &[u8]) -> Option<String> {
 
 /// A body as text. The charset the server named is used; an HTML page that names none may
 /// name it in its first bytes (`<meta charset>`); otherwise it is read as UTF-8, with
-/// anything that is not UTF-8 replaced.
+/// anything that is not UTF-8 replaced. A page whose own tag says UTF-16 is read as UTF-8 too,
+/// as browsers do: the tag could not have been read if that were true.
 pub fn decode(body: &[u8], charset: Option<&str>, html: bool) -> String {
-    let named = charset
-        .map(str::to_string)
-        .or_else(|| html.then(|| charset_in_markup(body)).flatten());
-    let encoding = named
-        .and_then(|name| encoding_rs::Encoding::for_label(name.as_bytes()))
-        .unwrap_or(encoding_rs::UTF_8);
+    let encoding = match charset {
+        Some(name) => encoding_rs::Encoding::for_label(name.as_bytes()),
+        None => html
+            .then(|| charset_in_markup(body))
+            .flatten()
+            .and_then(|name| encoding_rs::Encoding::for_label(name.as_bytes()))
+            .filter(|e| *e != encoding_rs::UTF_16LE && *e != encoding_rs::UTF_16BE),
+    }
+    .unwrap_or(encoding_rs::UTF_8);
     // Removes a byte-order mark, and follows it when it names another encoding.
     let (text, _, _) = encoding.decode(body);
     text.into_owned()
@@ -842,6 +846,13 @@ mod tests {
             decode("ok é".as_bytes(), Some("no-such-charset"), true),
             "ok é"
         );
+        // A tag that could be read as ASCII cannot be telling the truth about UTF-16.
+        for label in ["utf-16", "utf-16le", "utf-16be"] {
+            let page = format!("<meta charset=\"{label}\"><p>café</p>");
+            assert_eq!(decode(page.as_bytes(), None, true), page);
+        }
+        // The server's word for it counts.
+        assert_eq!(decode(b"h\0i\0", Some("utf-16le"), true), "hi");
         assert_eq!(decode(b"\xEF\xBB\xBFtext", None, false), "text");
         assert_eq!(decode(b"", None, true), "");
     }

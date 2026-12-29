@@ -61,7 +61,7 @@ export function AudioChip(props: {
   }
 
   return (
-    <span data-audio-chip className={ATTACHMENT_CHIP}>
+    <span data-audio-chip data-item={`audio-${audio.id}`} className={ATTACHMENT_CHIP}>
       <FileAudio size={12} className="shrink-0 text-fg-muted" aria-hidden />
       <span className="truncate">{audio.fileName}</span>
       <button

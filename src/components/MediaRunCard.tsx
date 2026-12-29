@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ExternalLink, Loader2, MessageSquare } from "lucide-react";
 import { listenInEffect } from "../lib/listen";
-import { STUDIO_CHAT_LINK } from "../lib/words";
+import { MEDIA_CARD, STUDIO_CHAT_LINK } from "../lib/words";
+import { toErrorInfo, useApp } from "../store/app";
 import { useStudio } from "../store/studio";
 import * as studioApi from "./studio/api";
 import type { Run } from "./studio/types";
@@ -9,6 +10,9 @@ import * as voiceApi from "./voice/api";
 import type { VoiceClip } from "./voice/types";
 import type { ToolCallView } from "./ToolCallCard";
 import { CARD_BUTTON } from "./studio/styles";
+import { sidesOfRun } from "./studio/results";
+import { Progress } from "./light/Progress";
+import { FOCUS_RING } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
 /** Reference parsed from the anchored first line of a `make_picture`, `make_clip`, or
@@ -40,11 +44,26 @@ function isRunWorking(status: Run["status"]): boolean {
   );
 }
 
+/** What was made, under its tool's name: the tool's own card is its frame. */
+const CARD = "text-xs";
+
+/** A run's picture as large as it is shown here, before there is one: at most 20 by 16rem, its own
+ *  shape, never wider than the card. */
+function placeOf(run: Run): CSSProperties {
+  const [w, h] = sidesOfRun(run);
+  return { width: `min(100%, 20rem, ${((16 * w) / h).toFixed(2)}rem)`, aspectRatio: `${w} / ${h}` };
+}
+
 /** Live card for a `make_picture` or `make_clip` Studio run started from chat (0.7.0 C6). */
 function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
   const { runId, isVideo } = props;
   const [run, setRun] = useState<Run | null>(null);
+  // Why there is no run to show: it was deleted in Studio, or could not be read.
+  const [missing, setMissing] = useState<string | null>(null);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  // It was made while it was on screen: its picture comes out of the light.
+  const [seenMaking, setSeenMaking] = useState(false);
+  if (run && !seenMaking && isRunWorking(run.status)) setSeenMaking(true);
   const urlRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -52,9 +71,13 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
     studioApi
       .studioRun(runId)
       .then((found) => {
-        if (alive && found) setRun(found);
+        if (!alive) return;
+        if (found) setRun(found);
+        else setMissing(isVideo ? MEDIA_CARD.videoGone : MEDIA_CARD.pictureGone);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) setMissing(isVideo ? MEDIA_CARD.videoUnread : MEDIA_CARD.pictureUnread);
+      });
     const stop = listenInEffect(() =>
       studioApi.onStudioProgress((updated) => {
         if (alive && updated.id === runId) setRun(updated);
@@ -64,7 +87,7 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
       alive = false;
       stop();
     };
-  }, [runId]);
+  }, [runId, isVideo]);
 
   const firstOutput = run?.status === "done" ? (run.outputs[0] ?? null) : null;
   useEffect(() => {
@@ -102,26 +125,48 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
     window.dispatchEvent(new CustomEvent("app:open-studio", { detail: kind }));
   };
 
+  if (!run && missing !== null) {
+    return (
+      <div data-media-run-card={runId} className={`${CARD} text-fg-muted`}>
+        {missing}
+      </div>
+    );
+  }
+
   if (!run || isRunWorking(run.status)) {
     const pct = run?.progress != null ? Math.round(Math.min(1, Math.max(0, run.progress)) * 100) : null;
     return (
-      <div data-media-run-card={runId} className="mt-2 flex flex-wrap items-center gap-2.5 rounded-xl border border-border bg-bg-subtle px-3 py-2 text-xs">
-        <Loader2 size={14} className="shrink-0 animate-spin text-accent" aria-hidden />
-        <span className="text-fg">
-          {isVideo ? "Making video clip in Studio" : "Making picture in Studio"}
-          {pct !== null ? ` · ${pct}%` : "…"}
-        </span>
-        <button type="button" className={`${CARD_BUTTON} ml-auto inline-flex items-center gap-1`} onClick={openInStudio}>
-          <ExternalLink size={12} aria-hidden />
-          Open in Studio
-        </button>
+      <div data-media-run-card={runId} className={`${CARD} flex flex-col items-start gap-2`}>
+        {/* The picture's place at its own size, the light rising in it with the run. */}
+        {run && !isVideo && (
+          <span
+            aria-hidden
+            className="niche developing block shrink-0 rounded-lg"
+            style={{ ...placeOf(run), "--done": Math.max(0.06, (pct ?? 0) / 100) } as CSSProperties}
+          >
+            <i />
+          </span>
+        )}
+        {run && isVideo && pct !== null && <Progress value={pct / 100} />}
+        <div className="flex w-full flex-wrap items-center gap-2.5">
+          <Loader2 size={14} className="shrink-0 animate-spin text-accent" aria-hidden />
+          <span className="text-fg">
+            {isVideo ? "Making video clip in Studio" : "Making picture in Studio"}
+            {pct !== null ? ` · ${pct}%` : "…"}
+          </span>
+          <button type="button" className={`${CARD_BUTTON} ml-auto inline-flex items-center gap-1`} onClick={openInStudio}>
+            <ExternalLink size={12} aria-hidden />
+            Open in Studio
+          </button>
+        </div>
       </div>
     );
   }
 
   if (run.status === "done" && firstOutput) {
     return (
-      <div data-media-run-card={runId} className="mt-2 flex flex-col gap-2 rounded-xl border border-border bg-bg-subtle p-2.5">
+      <div data-media-run-card={runId} className={`${CARD} flex flex-col items-start gap-2`}>
+        {!mediaUrl && run.kind === "image" && <span aria-hidden className="niche block rounded-lg" style={placeOf(run)} />}
         {mediaUrl &&
           (run.kind === "video" ? (
             <video src={mediaUrl} controls className="max-h-72 max-w-full rounded-lg bg-black" />
@@ -131,7 +176,7 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
                 type="button"
                 onClick={openInStudio}
                 aria-label="Open in Studio"
-                className="group relative block max-w-xs overflow-hidden rounded-lg border border-border text-left"
+                className={`${seenMaking ? "exposed" : "enter-fade"} group relative block max-w-xs overflow-hidden rounded-lg border border-border text-left ${FOCUS_RING}`}
               >
                 <img src={mediaUrl} alt={run.prompt} className="max-h-64 w-auto object-contain" />
               </button>
@@ -146,7 +191,12 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
             <button
               type="button"
               className={`${CARD_BUTTON} inline-flex items-center gap-1`}
-              onClick={() => void useStudio.getState().sendToChat(firstOutput)}
+              onClick={() =>
+                useStudio
+                  .getState()
+                  .sendToChat(firstOutput)
+                  .catch((e: unknown) => useApp.getState().showError(toErrorInfo(e)))
+              }
             >
               <MessageSquare size={12} aria-hidden />
               {STUDIO_CHAT_LINK.sendToChat}
@@ -158,7 +208,7 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
   }
 
   return (
-    <div data-media-run-card={runId} className="mt-2 rounded-xl border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
+    <div data-media-run-card={runId} className={`${CARD} text-fg-muted`}>
       {run.error?.message || "Stopped before finishing in Studio."}
     </div>
   );
@@ -168,6 +218,8 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
 function VoiceMediaCard(props: { clipId: string }) {
   const { clipId } = props;
   const [clip, setClip] = useState<VoiceClip | null>(null);
+  // Why there is no clip to show, as for a Studio run.
+  const [missing, setMissing] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
 
@@ -176,9 +228,13 @@ function VoiceMediaCard(props: { clipId: string }) {
     voiceApi
       .voiceClip(clipId)
       .then((found) => {
-        if (alive && found) setClip(found);
+        if (!alive) return;
+        if (found) setClip(found);
+        else setMissing(MEDIA_CARD.clipGone);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) setMissing(MEDIA_CARD.clipUnread);
+      });
     const stop = listenInEffect(() =>
       voiceApi.onVoiceClip((updated) => {
         if (alive && updated.id === clipId) setClip(updated);
@@ -222,26 +278,35 @@ function VoiceMediaCard(props: { clipId: string }) {
     window.dispatchEvent(new Event("app:open-voice"));
   };
 
+  if (!clip && missing !== null) {
+    return (
+      <div data-media-clip-card={clipId} className={`${CARD} text-fg-muted`}>
+        {missing}
+      </div>
+    );
+  }
+
   if (!clip || clip.state === "working") {
     const progress =
       clip && clip.piecesTotal > 0 ? ` · ${clip.piecesDone} of ${clip.piecesTotal}` : "…";
     return (
-      <div data-media-clip-card={clipId} className="mt-2 flex flex-wrap items-center gap-2.5 rounded-xl border border-border bg-bg-subtle px-3 py-2 text-xs">
+      <div data-media-clip-card={clipId} className={`${CARD} flex flex-wrap items-center gap-2.5`}>
         <Loader2 size={14} className="shrink-0 animate-spin text-accent" aria-hidden />
         <span className="text-fg">Making voice clip{progress}</span>
         <button type="button" className={`${CARD_BUTTON} ml-auto inline-flex items-center gap-1`} onClick={openInVoice}>
           <ExternalLink size={12} aria-hidden />
           Open in Voice
         </button>
+        {clip && clip.piecesTotal > 1 && <Progress value={clip.piecesDone / clip.piecesTotal} />}
       </div>
     );
   }
 
   if (playable) {
     return (
-      <div data-media-clip-card={clipId} className="mt-2 flex flex-col gap-2 rounded-xl border border-border bg-bg-subtle p-2.5">
+      <div data-media-clip-card={clipId} className={`${CARD} flex flex-col items-start gap-2`}>
         {audioUrl && <audio src={audioUrl} controls className="w-full max-w-sm" />}
-        <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+        <div className="flex w-full flex-wrap items-center gap-2 text-xs text-fg-muted">
           <span>{clip.voiceLabel}</span>
           <button type="button" className={`${CARD_BUTTON} ml-auto inline-flex items-center gap-1`} onClick={openInVoice}>
             <ExternalLink size={12} aria-hidden />
@@ -253,7 +318,7 @@ function VoiceMediaCard(props: { clipId: string }) {
   }
 
   return (
-    <div data-media-clip-card={clipId} className="mt-2 rounded-xl border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
+    <div data-media-clip-card={clipId} className={`${CARD} text-fg-muted`}>
       {clip.error?.message || "The voice clip did not finish."}
     </div>
   );

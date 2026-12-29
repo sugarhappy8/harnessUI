@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { Tabs } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
+import { move } from "../../lib/motion";
 import type { ErrorInfo } from "../../lib/types";
 import { STUDIO_GRID, STUDIO_PANEL, UI } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
@@ -12,7 +13,7 @@ import { FOCUS_RING } from "../ui/styles";
 import { Composer } from "./Composer";
 import { Notices } from "./EmptyStates";
 import { GetModelsView } from "./GetModels";
-import { Grid } from "./Grid";
+import { Grid, matches } from "./Grid";
 import { ImportDialog } from "./ImportDialog";
 import { useNativePictureDrops } from "./RefTray";
 import { RemixView } from "./remix/RemixView";
@@ -20,7 +21,7 @@ import { queueSummary, RunCard } from "./RunCard";
 import { SettingsPanel } from "./SettingsPanel";
 import { CARD_BUTTON } from "./styles";
 import { TopBar } from "./TopBar";
-import type { Run } from "./types";
+import type { Run, RunsFilter } from "./types";
 import { Viewer } from "./Viewer";
 
 // Studio's view (0.1.0, design Wireframe 1; design 10.1 since 0.2.0 Task U3): the top bar
@@ -61,11 +62,32 @@ function useWideWindow(): boolean {
   );
 }
 
+/** How a run ends. */
+const ENDED: ReadonlySet<Run["status"]> = new Set<Run["status"]>(["done", "failed", "blocked", "cancelled", "interrupted"]);
+
+/** The runs of `live` that have ended. */
+const endedOf = (live: Record<string, Run>): ReadonlySet<string> =>
+  new Set(Object.values(live).flatMap((r) => (ENDED.has(r.status) ? [r.id] : [])));
+
+/** The tabs from left to right. */
+const SIDE: readonly string[] = ["image", "video", "remix"];
+
 /** The card stream of `tab`: the gallery's runs with each run's newest state, and the runs
- *  reported since (`live`) that it has not read, oldest first (the newest just above the composer). */
-function streamOf(runs: Run[], live: Record<string, Run>, tab: StudioTab): Run[] {
+ *  reported since (`live`) that it has not read, oldest first (the newest just above the composer).
+ *  Of those, one that had ended (`over`) when the gallery's search and Starred were set shows only
+ *  when they let it through. One that was being made then, or started since, keeps its card, with
+ *  how it ended. */
+function streamOf(runs: Run[], live: Record<string, Run>, tab: StudioTab, filter: RunsFilter, over: ReadonlySet<string>): Run[] {
+  const read = new Set(runs.map((r) => r.id));
+  const shown = (run: Run) =>
+    read.has(run.id) ||
+    !ENDED.has(run.status) ||
+    !over.has(run.id) ||
+    (matches(run, { ...filter, kind: tab }) && (!filter.starred || run.outputs.some((o) => o.starred)));
   const byId = new Map<string, Run>();
-  for (const run of [...Object.values(live), ...runs]) if (run.kind === tab && !byId.has(run.id)) byId.set(run.id, run);
+  for (const run of [...Object.values(live).filter(shown), ...runs]) {
+    if (run.kind === tab && !byId.has(run.id)) byId.set(run.id, run);
+  }
   return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
 }
 
@@ -90,7 +112,12 @@ export function StudioView() {
   const openViewer = useStudio((s) => s.openViewer);
   const more = useStudio((s) => s.next !== null);
   const startedRun = useStudio((s) => s.startedRun);
-  const stream = useMemo(() => streamOf(runs, live, tab), [runs, live, tab]);
+  // The gallery's filter, and the runs that had ended when it was set.
+  const filter = useStudio((s) => s.filter);
+  const [seenFilter, setSeenFilter] = useState(() => ({ filter, over: endedOf(live) }));
+  if (seenFilter.filter !== filter) setSeenFilter({ filter, over: endedOf(live) });
+  const over = seenFilter.over;
+  const stream = useMemo(() => streamOf(runs, live, tab, filter, over), [runs, live, tab, filter, over]);
   const scroller = useRef<HTMLElement>(null);
   // [0.5.0 E1.1] In a short window (under 28rem: the smallest window at 150% is 320 px tall) the
   // results and the composer scroll as one column (below), as the composer alone took most of the
@@ -100,6 +127,7 @@ export function StudioView() {
     const outer = column.current;
     return outer && getComputedStyle(outer).overflowY !== "visible" ? outer : scroller.current;
   };
+  const atWork = useMemo(() => Object.values(live).filter((r) => r.kind === tab).length, [live, tab]);
   const queue = useMemo(() => queueSummary(Object.values(live).filter((r) => r.kind === tab)), [live, tab]);
   // The banner's error, and whether a read of what is saved gave it: a read that works puts
   // that one away, but not an action's (a failed *Get the list* stays until dismissed).
@@ -147,11 +175,13 @@ export function StudioView() {
   useEffect(() => followStudioDownloads(), []);
 
   // The cards read the tab's own gallery: a tab changed (by its tab, Reuse, Animate, a viewer's
-  // Again) reads its first page. The grid has its own filters.
+  // Again) reads its first page. The grid has its own filters; its date is not the cards', which
+  // have no control for it (Add to Remix leaves the grid without `setGrid`).
   useEffect(() => {
     if (!loaded || grid || remixView) return;
     const s = useStudio.getState();
-    if (s.filter.kind !== tab) s.setFilter({ kind: tab }).catch(fail);
+    if (s.filter.since != null) s.setFilter({ kind: tab, since: null }).catch(fail);
+    else if (s.filter.kind !== tab) s.setFilter({ kind: tab }).catch(fail);
   }, [loaded, grid, remixView, tab]);
 
   const fullPage = localView || remixView;
@@ -202,6 +232,23 @@ export function StudioView() {
 
   const tabValue = remixView ? "remix" : tab;
 
+  // What takes the page comes in from the side its tab is on; Get models and the grid lie over the
+  // stream and only fade. The composer stays where it is between Pictures and Video.
+  const place = localView ? "models" : remixView ? "remix" : grid ? "grid" : tab;
+  const wasPlace = useRef(place);
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const from = wasPlace.current;
+    wasPlace.current = place;
+    if (from === place) return;
+    const [a, b] = [SIDE.indexOf(from), SIDE.indexOf(place)];
+    const by = a < 0 || b < 0 ? 0 : b > a ? 14 : -14;
+    // A page of its own comes in whole, a stream or the grid above the composer.
+    const comes = place === "remix" || from === "remix" ? page.current : scroller.current;
+    for (const el of comes?.querySelectorAll<HTMLElement>(".enter, .enter-fade") ?? []) el.dataset.entered = "";
+    move(comes, [{ opacity: 0, transform: `translateX(${by}px)` }, { opacity: 1, transform: "none" }], { name: "arrive" });
+  }, [place]);
+
   return (
     <Tabs.Root
       value={tabValue}
@@ -213,7 +260,7 @@ export function StudioView() {
       data-studio-view
     >
       <TopBar onError={fail} />
-      <Tabs.Content value={tabValue} className="flex min-h-0 flex-1 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+      <Tabs.Content ref={page} value={tabValue} className="flex min-h-0 flex-1 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
         {remixView && !localView ? (
           <RemixView />
         ) : (
@@ -228,7 +275,7 @@ export function StudioView() {
             >
               <main
                 ref={scroller}
-                className="min-h-0 flex-1 overflow-y-auto [@media(max-height:28rem)]:flex-[1_0_auto] [@media(max-height:28rem)]:overflow-y-visible"
+                className="min-h-0 flex-1 overflow-y-auto fade-ends [@media(max-height:28rem)]:mask-none [@media(max-height:28rem)]:flex-[1_0_auto] [@media(max-height:28rem)]:overflow-y-visible"
               >
                 {localView ? (
                   <>
@@ -263,7 +310,8 @@ export function StudioView() {
                           <RunCard key={run.id} run={run} />
                         ))}
                         {queue && (
-                          <p data-queue-strip className="text-xs text-fg-muted" aria-live="polite">
+                          // One run says it itself, right above: the strip is then only for a screen reader.
+                          <p data-queue-strip className={atWork > 1 ? "text-xs text-fg-muted" : "sr-only"} aria-live="polite">
                             {queue}
                           </p>
                         )}
@@ -302,10 +350,14 @@ export function StudioView() {
  */
 function DockedPanel(props: { tab: StudioTab; focusIn: boolean; onClose(): void }) {
   const close = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const focusIn = useRef(props.focusIn);
   useEffect(() => {
     const opener = focusIn.current ? document.activeElement : null;
-    if (focusIn.current) close.current?.focus();
+    if (focusIn.current) {
+      close.current?.focus();
+      move(panel.current, [{ opacity: 0, transform: "translateX(14px)" }, { opacity: 1, transform: "none" }]);
+    }
     return () => {
       // Back where focus was, unless it has gone somewhere else meanwhile.
       const now = document.activeElement;
@@ -322,6 +374,7 @@ function DockedPanel(props: { tab: StudioTab; focusIn: boolean; onClose(): void 
   };
   return (
     <aside
+      ref={panel}
       aria-label={STUDIO_PANEL.title}
       data-studio-panel
       onKeyDown={onKeyDown}

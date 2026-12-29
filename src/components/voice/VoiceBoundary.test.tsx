@@ -100,3 +100,33 @@ it("Back to Voice closes the dialog that cannot be drawn, and any page or other 
     expect([now.makeVoiceOpen, now.voicesOpen, now.addFilesOpen, now.detail, now.detailError]).toEqual([false, false, false, null, null]);
   }
 });
+
+it.each(["transcribe", "books", "getModels"] as const)("Back to Voice leaves the full view that cannot be drawn: %s", (view) => {
+  function FullViewPage() {
+    if (useVoice((s) => s.fullView) !== null) throw new TypeError("Cannot read properties of undefined (reading 'segments')");
+    return <p>Voice's page</p>;
+  }
+  render(
+    <UiProviders>
+      <VoiceBoundary>
+        <FullViewPage />
+      </VoiceBoundary>
+    </UiProviders>,
+  );
+  const crash = () => {
+    act(() => useVoice.getState().showFullView(view));
+    expect(screen.getByRole("alert", { name: "Voice couldn't be shown." })).toBeTruthy();
+  };
+  const back = () => {
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Voice's page")).toBeTruthy();
+    expect(useVoice.getState()).toMatchObject({ fullView: null, getModelsOpen: false });
+  };
+  crash();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Voice" }));
+  back();
+  crash();
+  act(() => useStudio.getState().showChat());
+  act(() => useStudio.getState().showVoice());
+  back();
+});

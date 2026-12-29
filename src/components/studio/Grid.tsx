@@ -1,5 +1,5 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
-import { CheckSquare, Images, Trash2 } from "lucide-react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { CheckSquare, Trash2 } from "lucide-react";
 import type { ErrorInfo } from "../../lib/types";
 import { STUDIO_GRID, STUDIO_RESULTS, STUDIO_TABS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
@@ -10,6 +10,9 @@ import { SelectField } from "../ui/SelectField";
 import { FOCUS_RING } from "../ui/styles";
 import { ConfirmDelete, localDayStart, ResultTile, resultsOf, SavedTo, type Result } from "./results";
 import { CARD_BUTTON, GHOST_BUTTON, PANEL_BUTTON } from "./styles";
+import { Changing } from "../light/Changing";
+import { ListMotion } from "../light/ListMotion";
+import { EmptyPanel } from "../light/Scene";
 import type { MediaKind, Run, RunsFilter } from "./types";
 
 // Studio's gallery grid (0.1.0 Task B9; studio-design 5): every result of every kind as a tile
@@ -42,7 +45,7 @@ function whenOf(since: number | null | undefined): When {
 
 /** Whether a run reported since the gallery was read belongs in it: of the kind shown, made
  *  since the date chosen, its prompt holding the search. */
-function matches(run: Run, filter: RunsFilter): boolean {
+export function matches(run: Run, filter: RunsFilter): boolean {
   const text = filter.text?.trim().toLowerCase() ?? "";
   return (
     (!filter.kind || run.kind === filter.kind) &&
@@ -85,6 +88,7 @@ export function Grid(props: { onOpen(outputId: string): void }) {
   const next = useStudio((s) => s.next);
   const results = useMemo(() => galleryResults(runs, live, filter), [runs, live, filter]);
   const when = whenOf(filter.since);
+  const tiles = useRef<HTMLDivElement>(null);
   // Select mode, and the results ticked in it.
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
@@ -178,7 +182,7 @@ export function Grid(props: { onOpen(outputId: string): void }) {
           aria-label={STUDIO_RESULTS.selection}
           className="enter sticky top-2 z-10 [@media(max-height:28rem)]:static flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 shadow-float"
         >
-          <span className="mr-auto text-sm font-medium tabular-nums">{STUDIO_RESULTS.selected(chosen.length)}</span>
+          <Changing value={STUDIO_RESULTS.selected(chosen.length)} className="mr-auto text-sm font-medium tabular-nums" />
           {chosen.length > 0 && (
             <button type="button" className={GHOST_BUTTON} onClick={() => setSelected(new Set())}>
               {STUDIO_GRID.clear}
@@ -218,14 +222,11 @@ export function Grid(props: { onOpen(outputId: string): void }) {
         </p>
       )}
       {results.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 py-16 text-center text-fg-muted">
-          <span className="grid size-12 place-items-center rounded-2xl bg-bg-muted">
-            <Images size={22} aria-hidden />
-          </span>
-          <p className="text-sm">{filtered ? STUDIO_GRID.nothingMatches : STUDIO_GRID.empty}</p>
-        </div>
+        <EmptyPanel scene={filtered ? "search" : "pictures"} className="py-16">
+          <p>{filtered ? STUDIO_GRID.nothingMatches : STUDIO_GRID.empty}</p>
+        </EmptyPanel>
       ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3">
+        <div ref={tiles} className="relative grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3">
           {results.map((result) => {
             const { run, output } = result;
             return (
@@ -244,6 +245,7 @@ export function Grid(props: { onOpen(outputId: string): void }) {
           })}
         </div>
       )}
+      <ListMotion list={tiles} items={results.map((r) => r.output.id)} />
       {next !== null && (
         <button
           type="button"

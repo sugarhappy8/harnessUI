@@ -151,7 +151,7 @@ export function AddFiles() {
           }}
           className={DIALOG_PANEL}
         >
-          <div className="flex items-center justify-between gap-3 px-5 pt-3.5 pb-2">
+          <div className="dialog-bar mb-3 flex items-center justify-between gap-3 rounded-t-2xl px-5 py-2.5">
             <Dialog.Title className="text-title">{VOICE.add.title}</Dialog.Title>
             <Dialog.Close aria-label={UI.close} disabled={adding} className={DIALOG_CLOSE}>
               <X className="size-4" aria-hidden />

@@ -204,9 +204,13 @@ impl ScreenshotGeometry {
         let (ix, iy) = self.global_to_image(p)?;
         Some(match self.convention {
             Convention::Pixels => (ix.floor() as i64, iy.floor() as i64),
-            Convention::Grid1000 | Convention::Box1000 | Convention::Box1000Yx => (
+            Convention::Grid1000 | Convention::Box1000 => (
                 (ix / f64::from(self.image.0) * 1000.0).round() as i64,
                 (iy / f64::from(self.image.1) * 1000.0).round() as i64,
+            ),
+            Convention::Box1000Yx => (
+                (iy / f64::from(self.image.1) * 1000.0).round() as i64,
+                (ix / f64::from(self.image.0) * 1000.0).round() as i64,
             ),
         })
     }
@@ -551,6 +555,16 @@ mod tests {
         let p = g.to_global(&[123.0, 456.0]).unwrap();
         let (mx, my) = g.global_to_model(p).unwrap();
         assert!((mx - 123).abs() <= 1 && (my - 456).abs() <= 1);
+
+        // Box1000Yx uses [y, x] in both directions.
+        let gyx = geo(
+            monitor(0.0, 0.0, 1000.0, 500.0, 1.0),
+            (1000, 500),
+            Convention::Box1000Yx,
+        );
+        let pyx = gyx.to_global(&[200.0, 800.0]).unwrap();
+        let (myx, mxy) = gyx.global_to_model(pyx).unwrap();
+        assert!((myx - 200).abs() <= 1 && (mxy - 800).abs() <= 1);
     }
 
     #[test]

@@ -119,7 +119,7 @@ impl OpenRouterMedia {
                 self.url("images"),
                 OnceBody::Json(picture_body(req, items)),
                 self.limits.picture_timeout,
-                self.limits.response_cap,
+                self.limits.answer_cap(req),
                 scratch,
             )
             .await?;
@@ -364,8 +364,9 @@ pub fn place_extra(
 }
 
 /// What an OpenRouter error answer says: [`base_failure`], plus a moderation refusal (a 400
-/// or 403 whose message speaks of moderation or a flag, or whose metadata names one) as
-/// [`FailureKind::Blocked`], not charged, and a 502 ("failed, not charged") as not charged.
+/// or 403 whose message speaks of moderation or a flag, or whose metadata names one, but not
+/// one about the value of the `moderation` setting) as [`FailureKind::Blocked`], not
+/// charged, and a 502 ("failed, not charged") as not charged.
 pub(crate) fn openrouter_failure(
     status: u16,
     headers: &HeaderMap,
@@ -376,7 +377,8 @@ pub(crate) fn openrouter_failure(
     let metadata = serde_json::from_slice::<Value>(body)
         .ok()
         .and_then(|value| value.pointer("/error/metadata").cloned());
-    let moderation = speaks_of_moderation(&failure.message)
+    let moderation = (speaks_of_moderation(&failure.message)
+        && !refuses_a_setting(&failure.message))
         || metadata
             .as_ref()
             .is_some_and(|m| m.get("moderation").is_some() || m.get("flagged_input").is_some());
@@ -397,6 +399,30 @@ pub(crate) fn openrouter_failure(
 fn speaks_of_moderation(message: &str) -> bool {
     let lower = message.to_lowercase();
     lower.contains("moderation") || lower.contains("flagged")
+}
+
+/// Whether an error message is about the value or the name of a setting. Some models take a
+/// setting named `moderation`, so a refusal of its value names moderation too.
+fn refuses_a_setting(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    !lower.contains("flagged")
+        && [
+            "invalid value",
+            "invalid option",
+            "invalid parameter",
+            "invalid type",
+            "invalid enum",
+            "unknown parameter",
+            "unsupported",
+            "unrecognized",
+            "supported values",
+            "not supported",
+            "not permitted",
+            "must be one of",
+            "expected one of",
+        ]
+        .iter()
+        .any(|words| lower.contains(words))
 }
 
 /// The error for a create the company refused: its failure, except a server failure whose
@@ -1051,6 +1077,27 @@ mod tests {
         assert_eq!(f.kind, FailureKind::Blocked);
         assert_eq!(f.charged, Some(false));
         assert_eq!(f.stage, Some(Stage::Prompt));
+        // A refusal in words alone, and one about the setting called moderation.
+        for (message, kind) in [
+            ("Rejected by moderation", FailureKind::Blocked),
+            (
+                "The prompt was flagged by moderation: unsupported content",
+                FailureKind::Blocked,
+            ),
+            (
+                "provider.options.openai.moderation: Invalid value",
+                FailureKind::BadRequest,
+            ),
+            (
+                "Invalid value: 'none'. Supported values for moderation are 'low' and 'auto'.",
+                FailureKind::BadRequest,
+            ),
+        ] {
+            let body = json!({"error": {"code": 400, "message": message}}).to_string();
+            let f = openrouter_failure(400, &HeaderMap::new(), body.as_bytes(), None);
+            assert_eq!(f.kind, kind, "{message}");
+            assert_eq!(f.charged, Some(false), "{message}");
+        }
         // The same words on a 500 are a server failure.
         let f = openrouter_failure(
             500,

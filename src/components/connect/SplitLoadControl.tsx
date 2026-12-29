@@ -3,9 +3,11 @@ import { ArrowLeftRight, Settings2 } from "lucide-react";
 import type { DeviceDto, SplitStatus } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
 import { CONNECT } from "../../lib/words";
+import { useApp } from "../../store/app";
 import { useConnect } from "../../store/connect";
 import { SwitchField } from "../ui/SwitchField";
 import { SelectField } from "../ui/SelectField";
+import { FOCUS_RING } from "../ui/styles";
 
 const SPLIT_HEADROOM_BYTES = 1024 * 1024 * 1024;
 
@@ -54,7 +56,7 @@ export function SplitAllocationBar(props: {
   return (
     <div
       data-split-allocation-bar={props.estimated ? "estimated" : "active"}
-      className="space-y-1.5 rounded-lg border border-border/70 bg-surface p-2.5 text-xs"
+      className="slab space-y-1.5 rounded-xl p-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-fg">
         <span>
@@ -67,14 +69,11 @@ export function SplitAllocationBar(props: {
           {props.remoteFreeBytes ? ` (${formatBytes(props.remoteFreeBytes)} free)` : ""}
         </span>
       </div>
-      <div className="flex h-2 w-full overflow-hidden rounded-full bg-bg-muted" aria-hidden>
+      {/* The other computer's part lies under this one's, which grows and shrinks over it. */}
+      <div className="relative h-2 w-full overflow-hidden rounded-full bg-success/80" aria-hidden>
         <div
-          className="h-full bg-accent transition-[width] duration-300"
-          style={{ width: `${props.localPercent}%` }}
-        />
-        <div
-          className="h-full bg-success/80 transition-[width] duration-300"
-          style={{ width: `${props.remotePercent}%` }}
+          className="absolute inset-0 origin-left bg-accent transition-transform duration-300"
+          style={{ transform: `scaleX(${props.localPercent / 100})` }}
         />
       </div>
     </div>
@@ -178,7 +177,7 @@ export function SplitLoadPickerBar(props: {
   return (
     <div
       data-split-picker-bar
-      className="mx-1.5 my-1.5 space-y-1.5 rounded-lg border border-border/80 bg-bg-muted/40 px-2.5 py-2 text-xs"
+      className="niche mx-1.5 my-1.5 space-y-1.5 rounded-lg px-2.5 py-2 text-xs"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5 font-medium text-fg">
@@ -191,12 +190,7 @@ export function SplitLoadPickerBar(props: {
             disabled={busy}
             aria-pressed={on}
             onClick={() => void toggle()}
-            className={
-              "rounded-md border px-2 py-0.5 text-xs font-medium transition-colors disabled:opacity-50 " +
-              (on
-                ? "border-accent/50 bg-accent/15 text-accent"
-                : "border-border bg-surface text-fg-muted hover:text-fg")
-            }
+            className={`raised rounded-lg px-2.5 py-0.5 text-xs font-medium disabled:opacity-60 ${FOCUS_RING}`}
           >
             {on ? "On" : "Off"}
           </button>
@@ -247,13 +241,19 @@ export function SplitLoadSettingsCard(props: {
   const devices = connectStatus?.devices ?? [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [toggledSinceLoad, setToggledSinceLoad] = useState(false);
+  /** The computer whose memory the loaded model was started with (null: none), kept from the first
+   *  change made here; undefined while nothing was changed since the load. */
+  const [peerAtLoad, setPeerAtLoad] = useState<string | null | undefined>(undefined);
+  const runtimeState = useApp((s) => s.runtime?.state);
+  const running = props.loaded && (runtimeState === undefined || runtimeState === "ready");
+  // Any restart, from whichever control, starts the model with the choice made here.
+  if (peerAtLoad !== undefined && !running) setPeerAtLoad(undefined);
 
   if (devices.length === 0) {
     return (
       <div
         data-split-settings-empty
-        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-bg-muted/30 px-3 py-2.5 text-xs text-fg-muted"
+        className="niche flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-xs text-fg-muted"
       >
         <span className="flex items-center gap-1.5">
           <ArrowLeftRight size={13} className="shrink-0" aria-hidden />
@@ -272,6 +272,8 @@ export function SplitLoadSettingsCard(props: {
 
   const active = devices.find((d) => d.borrowMemory) ?? devices[0]!;
   const enabled = Boolean(active.borrowMemory);
+  const peerNow = enabled ? active.id : null;
+  const needsRestart = running && peerAtLoad !== undefined && peerAtLoad !== peerNow;
   const readiness = splitPeerReadiness(active);
   const split = props.split ?? null;
   const showActiveBar =
@@ -285,7 +287,7 @@ export function SplitLoadSettingsCard(props: {
     setError(null);
     try {
       await setActiveSplitPeer(devices, peerId, nextOn);
-      if (props.loaded) setToggledSinceLoad(true);
+      if (running) setPeerAtLoad((was) => (was === undefined ? peerNow : was));
     } catch (err) {
       setError(
         err && typeof err === "object" && "message" in err
@@ -301,7 +303,7 @@ export function SplitLoadSettingsCard(props: {
     <section
       data-split-settings-card
       aria-label={CONNECT.splitPickerTitle}
-      className="space-y-3 rounded-xl border border-border/80 bg-bg-muted/25 p-3.5"
+      className="slab space-y-3 rounded-xl p-3.5"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-0.5">
@@ -353,6 +355,8 @@ export function SplitLoadSettingsCard(props: {
           localFreeBytes={split.localFreeBytes}
           remoteFreeBytes={split.remoteFreeBytes}
         />
+      ) : props.loaded && split?.state === "active" ? (
+        <p className="text-xs text-fg-muted">{CONNECT.splitActiveFitted(split.peerName)}</p>
       ) : enabled ? (
         (() => {
           const localFree = connectStatus?.localFreeMemoryBytes;
@@ -381,13 +385,13 @@ export function SplitLoadSettingsCard(props: {
         </p>
       )}
 
-      {toggledSinceLoad && props.loaded && props.onRestart && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs">
+      {needsRestart && props.onRestart && (
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs">
           <span className="text-warning">{CONNECT.splitPickerReloadHint}</span>
           <button
             type="button"
             onClick={() => {
-              setToggledSinceLoad(false);
+              setPeerAtLoad(undefined);
               props.onRestart?.();
             }}
             className="font-medium text-fg underline hover:text-accent"

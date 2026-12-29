@@ -487,13 +487,19 @@ pub async fn export_scene(
     forbidden_all.push(studio.gallery().root().to_owned());
 
     for clip in &full.clips {
-        let output = studio
+        let mut output = studio
             .deps()
             .store
             .get_creation_output(&clip.output_id)
             .await?
             .ok_or_else(|| AppError::not_found("clip output"))?;
-        let source = PathBuf::from(&output.path);
+        let source = studio.gallery().recorded_file(&output.path);
+        output.path = source.display().to_string();
+        match tokio::fs::try_exists(&source).await {
+            Ok(true) => {}
+            Ok(false) => return Err(AppError::not_found("clip media file")),
+            Err(e) => return Err(super::errors::not_exported(e.to_string())),
+        }
         if let Some(kept_in) = source.parent().and_then(Path::parent) {
             forbidden_all.push(kept_in.to_owned());
         }
@@ -505,16 +511,60 @@ pub async fn export_scene(
     let folder_stem = format!("{}-scene", slugify(&full.project.name, "remix"));
     let mut export_dir = base_dir.join(&folder_stem);
     let mut suffix = 2u32;
-    while tokio::fs::try_exists(&export_dir).await.unwrap_or(true) {
-        export_dir = base_dir.join(format!("{folder_stem}-{suffix}"));
-        suffix = suffix.saturating_add(1);
+    loop {
+        match tokio::fs::try_exists(&export_dir).await {
+            Ok(false) => break,
+            Ok(true) => {
+                if suffix > 10_000 {
+                    return Err(super::errors::not_exported(
+                        "Too many exported scene folders already exist here.",
+                    ));
+                }
+                export_dir = base_dir.join(format!("{folder_stem}-{suffix}"));
+                suffix = suffix.saturating_add(1);
+            }
+            Err(e) => return Err(super::errors::not_exported(e.to_string())),
+        }
     }
     tokio::fs::create_dir(&export_dir)
         .await
         .map_err(|e| super::errors::not_exported(e.to_string()))?;
 
-    let mut manifest_clips = Vec::with_capacity(resolved.len());
-    for (idx, (clip, output, run)) in resolved.iter().enumerate() {
+    let manifest_path = match write_scene(&export_dir, &full, &resolved).await {
+        Ok(path) => path,
+        Err(e) => {
+            // The folder is this export's own (made just above): a scene that is not whole
+            // leaves none of its clips behind.
+            if let Err(left) = tokio::fs::remove_dir_all(&export_dir).await {
+                tracing::warn!("a scene's unfinished export was not removed: {left}");
+            }
+            return Err(e);
+        }
+    };
+
+    Ok(RemixExportResult {
+        dir: export_dir.display().to_string(),
+        clip_count: resolved.len(),
+        manifest_path: manifest_path.display().to_string(),
+    })
+}
+
+/// A clip of a scene, with its output (its file's whole path in `path`) and the output's run.
+type SceneClip = (
+    store::RemixClip,
+    store::CreationOutput,
+    Option<store::CreationRun>,
+);
+
+/// Writes `clips` and the storyboard of project `full` into the folder `dir`; gives where the
+/// storyboard is. What a failure leaves in `dir` is the caller's to remove.
+async fn write_scene(
+    dir: &Path,
+    full: &store::RemixProjectFull,
+    clips: &[SceneClip],
+) -> AppResult<PathBuf> {
+    let mut manifest_clips = Vec::with_capacity(clips.len());
+    for (idx, (clip, output, run)) in clips.iter().enumerate() {
         let src = PathBuf::from(&output.path);
         let ext = src
             .extension()
@@ -523,8 +573,8 @@ pub async fn export_scene(
             .unwrap_or("webm");
         let label_slug = slugify(&clip.label, &format!("shot-{}", idx + 1));
         let filename = format!("{:02}-{label_slug}.{ext}", idx + 1);
-        let dst = export_dir.join(&filename);
-        let partial = export_dir.join(format!(".{filename}.{}.part", uuid::Uuid::new_v4()));
+        let dst = dir.join(&filename);
+        let partial = dir.join(format!(".{filename}.{}.part", uuid::Uuid::new_v4()));
         let copied = async {
             tokio::fs::copy(&src, &partial).await?;
             tokio::fs::rename(&partial, &dst).await
@@ -568,8 +618,8 @@ pub async fn export_scene(
         "clips": manifest_clips,
     });
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(AppError::internal)?;
-    let manifest_path = export_dir.join("storyboard.json");
-    let manifest_part = export_dir.join(format!(".storyboard.{}.part", uuid::Uuid::new_v4()));
+    let manifest_path = dir.join("storyboard.json");
+    let manifest_part = dir.join(format!(".storyboard.{}.part", uuid::Uuid::new_v4()));
     let wrote = async {
         let mut f = tokio::fs::OpenOptions::new()
             .write(true)
@@ -586,11 +636,7 @@ pub async fn export_scene(
         return Err(super::errors::not_exported(e.to_string()));
     }
 
-    Ok(RemixExportResult {
-        dir: export_dir.display().to_string(),
-        clip_count: resolved.len(),
-        manifest_path: manifest_path.display().to_string(),
-    })
+    Ok(manifest_path)
 }
 
 #[cfg(test)]
@@ -667,5 +713,113 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&res.manifest_path).unwrap()).unwrap();
         assert_eq!(manifest["project"]["name"], "Cyber Alley");
         assert_eq!(manifest["clips"][0]["prompt"], "dolly in on neon rain");
+    }
+
+    #[tokio::test]
+    async fn export_scene_fails_without_creating_dir_when_clip_file_is_missing() {
+        let dest = Scratch::new();
+        let h = harness().await;
+        h.seed_run("v-missing", MediaKind::Video, "missing shot", now())
+            .await;
+        let bytes = png(4, 4);
+        let out_id = h
+            .seed_output("v-missing", "image/png", &bytes, bytes.len() as u64)
+            .await;
+        let row = h.store.get_creation_output(&out_id).await.unwrap().unwrap();
+        std::fs::remove_file(&row.path).unwrap();
+
+        let proj = h
+            .store
+            .create_remix_project(store::NewRemixProject {
+                id: "proj-missing".into(),
+                name: "Missing Media".into(),
+                visual_bible: String::new(),
+                aspect_ratio: "16:9".into(),
+                now_ms: now(),
+            })
+            .await
+            .unwrap();
+        h.store
+            .add_remix_clip(store::NewRemixClip {
+                id: "clip-missing".into(),
+                project_id: proj.project.id.clone(),
+                position: None,
+                run_id: Some("v-missing".into()),
+                output_id: out_id,
+                label: "Lost".into(),
+                trim_start_ms: 0,
+                trim_end_ms: None,
+                muted: false,
+                notes: String::new(),
+                now_ms: now(),
+            })
+            .await
+            .unwrap();
+
+        let err = export_scene(
+            &h.manager,
+            &proj.project.id,
+            &dest.path().display().to_string(),
+            &[],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "not_found");
+        assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 0);
+    }
+
+    /// A scene that cannot be exported whole leaves nothing: neither the clips already copied
+    /// nor its folder.
+    #[tokio::test]
+    async fn a_scene_export_that_fails_part_way_leaves_no_folder() {
+        let dest = Scratch::new();
+        let h = harness().await;
+        let bytes = png(4, 4);
+        let proj = h
+            .store
+            .create_remix_project(store::NewRemixProject {
+                id: "proj-half".into(),
+                name: "Half".into(),
+                visual_bible: String::new(),
+                aspect_ratio: "16:9".into(),
+                now_ms: now(),
+            })
+            .await
+            .unwrap();
+        for id in ["first", "second"] {
+            h.seed_run(id, MediaKind::Video, "a shot", now()).await;
+            let output_id = h
+                .seed_output(id, "image/png", &bytes, bytes.len() as u64)
+                .await;
+            if id == "second" {
+                // There, but no file to copy.
+                let row = h.store.get_creation_output(&output_id).await.unwrap();
+                let path = row.unwrap().path;
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(&path).unwrap();
+            }
+            h.store
+                .add_remix_clip(store::NewRemixClip {
+                    id: format!("clip-{id}"),
+                    project_id: proj.project.id.clone(),
+                    position: None,
+                    run_id: Some(id.into()),
+                    output_id,
+                    label: id.into(),
+                    trim_start_ms: 0,
+                    trim_end_ms: None,
+                    muted: false,
+                    notes: String::new(),
+                    now_ms: now(),
+                })
+                .await
+                .unwrap();
+        }
+        let to = dest.path().display().to_string();
+        let err = export_scene(&h.manager, &proj.project.id, &to, &[])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, super::super::errors::not_exported("").code);
+        assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 0);
     }
 }

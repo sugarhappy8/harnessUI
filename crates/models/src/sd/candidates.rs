@@ -91,6 +91,11 @@ static PACKED_WORD: LazyLock<Regex> = LazyLock::new(|| {
         .expect("the packed-word pattern compiles")
 });
 
+/// Whether `path` says its weights are packed for another program ([`PACKED_WORD`]).
+pub(crate) fn packed_by_name(path: &str) -> bool {
+    PACKED_WORD.is_match(path)
+}
+
 /// `path` lower-cased, without its quantisation label ([`crate::files::quant_label`]) or a
 /// picture model's precision word ([`PRECISION`]): the key the quantisations of one file
 /// share, except that a file whose name says it is packed for another program
@@ -99,7 +104,7 @@ static PACKED_WORD: LazyLock<Regex> = LazyLock::new(|| {
 /// `wan2.2_t2v_high_noise_14b_.safetensors`). Their tensor names are the same, so one read
 /// labels them all.
 pub fn group_key(path: &str) -> String {
-    if PACKED_WORD.is_match(path) {
+    if packed_by_name(path) {
         return path.to_lowercase();
     }
     let key = match quant_span(path) {
@@ -491,7 +496,7 @@ mod tests {
             label_for(&inspect(&fixture("lumina2")), "Comfy-Org/Lumina-Image-2/x"),
             FileLabel::CannotRun {
                 reason: CannotRunReason::Lumina2,
-                version: Some(SdVersion::ZImage)
+                version: Some(SdVersion::MingImage)
             }
         );
         assert!(matches!(

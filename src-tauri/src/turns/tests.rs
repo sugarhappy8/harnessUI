@@ -63,6 +63,73 @@ fn an_app_note_part_becomes_the_app_note_text() {
     assert!(!rendered.contains("<|im_end|>"));
 }
 
+/// A reply that cannot be stored is said, once, and its turn does not end as complete.
+#[tokio::test]
+async fn a_reply_that_cannot_be_saved_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store::Store::open_in_memory().unwrap();
+    let chat = store.create_chat(store::NewChat::default()).await.unwrap();
+    let asked = store
+        .insert_message(store::NewMessage {
+            chat_id: chat,
+            parent_id: None,
+            role: store::Role::User,
+            content: json!([{ "type": "text", "text": "Hi" }]),
+            reasoning: None,
+            status: store::MessageStatus::Complete,
+            model_ref: None,
+            search_text: "Hi".into(),
+        })
+        .await
+        .unwrap();
+    // An answer to a message that is not there cannot be stored.
+    for (parent, stored) in [(asked, true), (store::MessageId(999), false)] {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sent = events.clone();
+        let channel = Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(event) = body {
+                sent.lock().unwrap().push(event);
+            }
+            Ok(())
+        });
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        for text in ["One", "Two"] {
+            tx.send(Persist::Message(
+                HistoryMessage::assistant(text),
+                MessageUsage::default(),
+                None,
+            ))
+            .ok()
+            .unwrap();
+        }
+        drop(tx);
+        let lost = persist_loop(
+            store.clone(),
+            tools::Checkpoints::new(dir.path().join("cp")),
+            chat,
+            parent,
+            "local:/m.gguf".into(),
+            false,
+            channel,
+            rx,
+        )
+        .await;
+        assert_eq!(lost, !stored);
+        let events = events.lock().unwrap();
+        let said = |what: &str| events.iter().filter(|e| e.contains(what)).count();
+        assert_eq!(said("could not be saved"), usize::from(!stored));
+        assert_eq!(said("messageSaved"), if stored { 2 } else { 0 });
+    }
+
+    let done = agent::turn::TurnStatus::Completed;
+    assert_eq!(finished_as(&done, false), ("complete", None));
+    assert_eq!(finished_as(&done, true).0, "error");
+    assert!(finished_as(&done, true).1.is_some());
+    // How a turn that did not complete ended is still what is said.
+    let stopped = agent::turn::TurnStatus::Stopped;
+    assert_eq!(finished_as(&stopped, true), ("stopped", None));
+}
+
 /// 0.4.0 A6: the app's own tools, the finder's and the helper's among them, count as built
 /// in; a connected server's do not, and a name nothing offers is not built in.
 #[test]

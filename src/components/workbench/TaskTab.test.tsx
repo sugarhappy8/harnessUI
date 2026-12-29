@@ -328,6 +328,18 @@ describe("TaskTab", () => {
     expect(apiMock.editTask).toHaveBeenLastCalledWith(7, { constraints: ["No new dependencies", "Use tabs"] });
   });
 
+  it("keeps another part's edit open when a step's mark is clicked", async () => {
+    await show(task());
+    apiMock.editTask.mockResolvedValue(task());
+    fireEvent.click(screen.getByRole("button", { name: "Edit the goal" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), { target: { value: "Half a new goal" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Step 3 is to do. Change it." }));
+    });
+    expect(apiMock.editTask).toHaveBeenCalledTimes(1);
+    expect((screen.getByRole("textbox", { name: "Goal" }) as HTMLTextAreaElement).value).toBe("Half a new goal");
+  });
+
   it("offers to clear a task that cannot be read", async () => {
     apiMock.getTask.mockRejectedValue({
       code: "task_unreadable",

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 use tracing::warn;
 
-use crate::connection::Connection;
+use crate::connection::{Connection, describe_service_error};
 use crate::error::HostError;
 use crate::host::Host;
 
@@ -302,6 +302,13 @@ async fn list_server_resources(server: String, conn: Arc<Connection>) -> Vec<Mcp
     out
 }
 
+fn no_answer(server: &str) -> HostError {
+    HostError::Call(format!(
+        "Server \"{server}\" did not answer within {} seconds.",
+        PROMPT_CALL_TIMEOUT.as_secs()
+    ))
+}
+
 impl Host {
     /// Lists prompts from all ready external MCP servers that declared the `prompts`
     /// capability. Slow or failing servers are omitted after [`PROMPT_CALL_TIMEOUT`].
@@ -346,7 +353,7 @@ impl Host {
                 )));
             }
         }
-        let conn = self.external_connection(server).await?;
+        let (mut conn, mut start) = self.external_connection(server).await?;
         if !conn.has_prompts() {
             return Err(HostError::Call(format!(
                 "Server \"{server}\" does not offer prompts."
@@ -360,18 +367,29 @@ impl Host {
             }
             params = params.with_arguments(map);
         }
-        let response =
-            tokio::time::timeout(PROMPT_CALL_TIMEOUT, conn.service.get_prompt_once(params))
-                .await
-                .map_err(|_| {
-                    HostError::Call(format!(
-                        "Server \"{server}\" did not answer within {} seconds.",
-                        PROMPT_CALL_TIMEOUT.as_secs()
-                    ))
-                })?
-                .map_err(|e| {
-                    HostError::Call(format!("Could not read prompt from \"{server}\": {e}"))
-                })?;
+        let mut renewed = false;
+        let response = loop {
+            let answer = tokio::time::timeout(
+                PROMPT_CALL_TIMEOUT,
+                conn.service.get_prompt_once(params.clone()),
+            )
+            .await
+            .map_err(|_| no_answer(server))?;
+            match answer {
+                Ok(response) => break response,
+                Err(e) => {
+                    if self.reconnect_and_resend(server, &conn, start, &e, renewed) {
+                        renewed = true;
+                        (conn, start) = self.external_connection(server).await?;
+                        continue;
+                    }
+                    return Err(HostError::Call(format!(
+                        "Could not read prompt from \"{server}\": {}",
+                        describe_service_error(&e)
+                    )));
+                }
+            }
+        };
 
         let result = match response {
             GetPromptResponse::Complete(r) => r,
@@ -468,25 +486,36 @@ impl Host {
         server: &str,
         uri: &str,
     ) -> Result<McpResourceResult, HostError> {
-        let conn = self.external_connection(server).await?;
+        let (mut conn, mut start) = self.external_connection(server).await?;
         if !conn.has_resources() {
             return Err(HostError::Call(format!(
                 "Server \"{server}\" does not offer resources."
             )));
         }
-        let response = tokio::time::timeout(
-            PROMPT_CALL_TIMEOUT,
-            conn.service
-                .read_resource_once(ReadResourceRequestParams::new(uri)),
-        )
-        .await
-        .map_err(|_| {
-            HostError::Call(format!(
-                "Server \"{server}\" did not answer within {} seconds.",
-                PROMPT_CALL_TIMEOUT.as_secs()
-            ))
-        })?
-        .map_err(|e| HostError::Call(format!("Could not read resource from \"{server}\": {e}")))?;
+        let mut renewed = false;
+        let response = loop {
+            let answer = tokio::time::timeout(
+                PROMPT_CALL_TIMEOUT,
+                conn.service
+                    .read_resource_once(ReadResourceRequestParams::new(uri)),
+            )
+            .await
+            .map_err(|_| no_answer(server))?;
+            match answer {
+                Ok(response) => break response,
+                Err(e) => {
+                    if self.reconnect_and_resend(server, &conn, start, &e, renewed) {
+                        renewed = true;
+                        (conn, start) = self.external_connection(server).await?;
+                        continue;
+                    }
+                    return Err(HostError::Call(format!(
+                        "Could not read resource from \"{server}\": {}",
+                        describe_service_error(&e)
+                    )));
+                }
+            }
+        };
 
         let result = match response {
             ReadResourceResponse::Complete(r) => r,

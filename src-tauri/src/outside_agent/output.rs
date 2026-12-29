@@ -69,7 +69,7 @@ pub(super) struct Parsed {
     pub(super) answer_is_error: bool,
     /// The last text it wrote, for "what it had so far".
     pub(super) last_text: Option<String>,
-    /// Codex reported a failed turn or an error.
+    /// Codex reported a failed turn, or an error that no completed turn followed.
     pub(super) failure: Option<String>,
     pub(super) signed_out: bool,
 }
@@ -93,6 +93,28 @@ pub(super) fn looks_signed_out(text: &str) -> bool {
 
 fn one_line(text: &str) -> String {
     policy::sanitize::one_line(text.trim(), PROGRESS_CHARS)
+}
+
+/// The reason in a failed Claude Code `result` without a text of its own: its `errors`,
+/// else its `subtype` (`error_during_execution`).
+fn why_it_failed(event: &Value) -> String {
+    let errors: Vec<&str> = event
+        .get("errors")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .collect();
+    if errors.is_empty() {
+        return event
+            .get("subtype")
+            .and_then(Value::as_str)
+            .unwrap_or("an error without a message")
+            .to_owned();
+    }
+    errors.join("\n")
 }
 
 impl Parsed {
@@ -167,7 +189,7 @@ impl Parsed {
                     && event.get("error").and_then(Value::as_str) == Some("authentication_failed"),
             },
             "result" => {
-                let text = event
+                let mut text = event
                     .get("result")
                     .and_then(Value::as_str)
                     .unwrap_or("")
@@ -176,6 +198,9 @@ impl Parsed {
                     .get("is_error")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                if is_error && text.trim().is_empty() {
+                    text = why_it_failed(event);
+                }
                 let signed_out = is_error && looks_signed_out(&text);
                 self.answer = Some(text);
                 self.answer_is_error = is_error;
@@ -226,6 +251,12 @@ impl Parsed {
                 progress: Some("Changes files\n".into()),
                 signed_out: false,
             },
+            // An `error` event can be about a lost connection Codex then made again
+            // ("Reconnecting... 1/5"): a turn that completes after it did not fail.
+            ("turn.completed", _) => {
+                self.failure = None;
+                Said::default()
+            }
             ("turn.failed", _) | ("error", _) => {
                 let message = event
                     .pointer("/error/message")

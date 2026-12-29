@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { VOICE } from "../../lib/words";
 import { useStudio } from "../../store/studio";
 import { forgotten, useVoice } from "../../store/voice";
+import { ListMotion } from "../light/ListMotion";
 import { CARD_BUTTON } from "../studio/styles";
 import { ClipCard } from "./ClipCard";
 import { NothingMade } from "./EmptyStates";
@@ -49,19 +50,22 @@ export function Clips() {
       });
   };
   const none = clips.length === 0 && !more;
+  const list = useRef<HTMLElement>(null);
 
   return (
     <section
+      ref={list}
       aria-label={VOICE.clips.title}
       data-voice-clips
       // With no clip, the card sits in the middle of the page, narrower, as Studio's does.
-      className={none ? "mx-auto my-auto w-full max-w-2xl" : "flex flex-col gap-3"}
+      className={none ? "mx-auto my-auto w-full max-w-2xl" : "relative flex flex-col gap-3"}
     >
       {deletedSound !== null && (
         <p role="status" data-clip-deleted={deletedSound} className="text-xs text-fg-muted">
           {deletedSound === "notFound" ? VOICE.clip.soundNotFound : VOICE.clip.soundNotRemoved}
         </p>
       )}
+      <ListMotion list={list} items={clips.map((c) => c.id)} />
       {none ? <NothingMade /> : clips.map((clip) => <ClipCard key={clip.id} clip={clip} />)}
       {more && (
         <button type="button" className={`${CARD_BUTTON} self-center`} disabled={reading} onClick={showOlder}>

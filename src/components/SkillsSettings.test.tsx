@@ -5,6 +5,8 @@ import type { SkillList } from "../lib/types";
 const ipcMock = vi.hoisted(() => ({
   listSkills: vi.fn<() => Promise<SkillList>>(),
   deleteSkill: vi.fn<(name: string) => Promise<void>>(async () => undefined),
+  getSkillSource: vi.fn(async (folder: string) => `source of ${folder}`),
+  saveSkill: vi.fn<(folder: string, text: string, isNew: boolean) => Promise<string[]>>(async () => []),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 
@@ -122,5 +124,60 @@ describe("Settings → Skills: deleting a skill", () => {
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(ipcMock.deleteSkill).toHaveBeenCalledTimes(1);
     expect(ipcMock.deleteSkill).toHaveBeenCalledWith("tidy-notes");
+  });
+});
+
+describe("Settings → Skills: another skill chosen while the editor is open", () => {
+  const skill = (name: string) => ({
+    name,
+    description: "",
+    dir: `/home/u/skills/${name}`,
+    enabled: true,
+    shared: false,
+    license: null,
+    compatibility: null,
+    allowedTools: [],
+    warnings: [],
+  });
+  const press = (name: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+  const source = () => (screen.getByRole("textbox", { name: "SKILL.md" }) as HTMLTextAreaElement).value;
+  beforeEach(() => {
+    ipcMock.saveSkill.mockClear();
+    ipcMock.listSkills.mockResolvedValue({
+      skills: [skill("alpha"), skill("beta")],
+      problems: [],
+      sharedEnabled: false,
+      sharedPath: "/home/u/.agents/skills",
+      folder: "/home/u/skills",
+    });
+  });
+  afterEach(cleanup);
+
+  it("saves the skill the heading names, in its own folder", async () => {
+    await act(async () => {
+      render(<SkillsSettings />);
+    });
+    await press("Edit alpha");
+    expect(source()).toBe("source of alpha");
+    await press("Edit beta");
+    expect(source()).toBe("source of beta");
+    await press("Save");
+    expect(ipcMock.saveSkill).toHaveBeenCalledWith("beta", "source of beta", false);
+  });
+
+  it("starts a new skill from the template, not from the skill that was open", async () => {
+    await act(async () => {
+      render(<SkillsSettings />);
+    });
+    await press("Edit alpha");
+    await press("New skill");
+    expect(source()).toContain("name: my-skill");
+    expect((screen.getByRole("textbox", { name: /Folder name/ }) as HTMLInputElement).value).toBe("");
+    // And from an empty new skill, another one can be saved.
+    await press("Edit beta");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

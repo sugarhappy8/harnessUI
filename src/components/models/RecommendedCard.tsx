@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Check, Download } from "lucide-react";
+import { Download } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { CatalogListEntry, ErrorInfo } from "../../lib/types";
 import { goodAtSentence } from "../../lib/abilities";
@@ -7,7 +7,8 @@ import { formatBytes } from "../../lib/format";
 import { BROWSE, licencePlain } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
-import { FitBadge } from "../FitBadge";
+import { FitBadge, FitDot } from "../FitBadge";
+import { DoneMark, useJustHappened } from "../light/Marks";
 import { MODEL_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { Badge } from "./Badge";
 import { Outside } from "./Compare";
@@ -21,6 +22,7 @@ export function RecommendedCard(props: {
   onStarted: () => void;
 }) {
   const { entry } = props;
+  const justInstalled = useJustHappened(entry.installedPath !== null);
   const c = entry.catalog;
   const [starting, setStarting] = useState(false);
   const startingRef = useRef(false);
@@ -47,15 +49,15 @@ export function RecommendedCard(props: {
   return (
     <li
       data-recommended={c.id}
-      className={`${MODEL_CARD} enter justify-between text-sm transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-float`}
+      className={`${MODEL_CARD} justify-between text-sm`}
     >
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="font-semibold text-fg">
+          <p className="text-section">
             <Outside text={c.name} cap={80} />
           </p>
           {entry.topPick && (
-            <span className="inline-flex items-center rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
+            <span className="inline-flex items-center rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
               {BROWSE.topPick}
             </span>
           )}
@@ -71,7 +73,7 @@ export function RecommendedCard(props: {
           </p>
         )}
         {sentence && <p className="text-xs text-fg-muted">{sentence}</p>}
-        <p className="text-xs text-fg-muted">
+        <p className="text-xs tabular-nums">
           {formatBytes(entry.sizeBytes)} · {licencePlain(entry.licenceId)}
         </p>
         {abilities.length > 0 && (
@@ -84,25 +86,25 @@ export function RecommendedCard(props: {
         {entry.fit ? (
           <FitBadge fit={entry.fit} />
         ) : (
-          <p className="text-xs text-fg-muted">{BROWSE.fitsEstimate}</p>
+          <FitDot verdict="green" word={BROWSE.fitsEstimate} />
         )}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-        <button type="button" onClick={() => props.onOpen(entry.repo)} className={`${SECONDARY_BUTTON} py-1 text-xs`}>
+        <button type="button" onClick={() => props.onOpen(entry.repo)} className={`${SECONDARY_BUTTON} py-1`}>
           {BROWSE.details}
         </button>
         {entry.installedPath !== null ? (
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
-            <Check size={12} aria-hidden /> {BROWSE.installed}
+          <span className="inline-flex items-center gap-1.5 text-sm font-medium text-success">
+            <DoneMark size={15} draw={justInstalled} /> {BROWSE.installed}
           </span>
         ) : (
           <button
             type="button"
             disabled={starting}
             onClick={() => void download()}
-            className={`${PRIMARY_BUTTON} inline-flex items-center gap-1 text-xs disabled:opacity-40`}
+            className={`${entry.topPick ? PRIMARY_BUTTON : `${SECONDARY_BUTTON} py-1 font-medium`} inline-flex items-center gap-1.5`}
           >
-            <Download size={12} aria-hidden /> {BROWSE.download}
+            <Download size={14} aria-hidden /> {BROWSE.download}
           </button>
         )}
       </div>

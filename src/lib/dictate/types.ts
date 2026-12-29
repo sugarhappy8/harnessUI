@@ -68,4 +68,6 @@ export interface DictateFileResult {
   segments: TimedText[];
   text: string;
   seconds: number;
+  /** False when part of the recording could not be read, so the transcript is not all of it. */
+  whole?: boolean;
 }

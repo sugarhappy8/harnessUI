@@ -66,10 +66,15 @@ const CANNOT_RUN_WORDS: [(&[&str], CannotRunReason); 4] = [
     (&["svd", "stable-video"], CannotRunReason::Svd),
 ];
 
-const WAN_WORDS: &[&str] = &["wan2.1", "wan2.2", "wan"];
+const WAN_WORDS: &[&str] = &[
+    "wan2.1", "wan2.2", "wan", "wan21", "wan22", "wan2-1", "wan2-2",
+];
+
+const LTX25_WORDS: &[&str] = &["ltx-2.5"];
+const FLUX2_WORDS: &[&str] = &["flux.2", "flux2", "flux-2"];
 
 /// The version words: any of the first, with all of the second; the first match wins.
-const VERSION_WORDS: [(&[&str], &[&str], SdVersion); 19] = [
+const VERSION_WORDS: [(&[&str], &[&str], SdVersion); 25] = [
     (&["sdxl"], &[], SdVersion::Sdxl),
     (&["sd1.5", "v1-5", "sd15"], &[], SdVersion::Sd1),
     (&["sd2", "v2-1"], &[], SdVersion::Sd2),
@@ -79,10 +84,11 @@ const VERSION_WORDS: [(&[&str], &[&str], SdVersion); 19] = [
         &[],
         SdVersion::Flux,
     ),
-    (&["flux.2"], &["klein"], SdVersion::Flux2Klein),
-    (&["flux.2"], &[], SdVersion::Flux2),
-    (&["flux.3"], &[], SdVersion::Flux3),
+    (FLUX2_WORDS, &["klein"], SdVersion::Flux2Klein),
+    (FLUX2_WORDS, &[], SdVersion::Flux2),
+    (&["flux.3", "flux3", "flux-3"], &[], SdVersion::Flux3),
     (&["chroma"], &[], SdVersion::Chroma),
+    (&["qwen-image-2.1"], &[], SdVersion::QwenImage21),
     (&["qwen-image"], &[], SdVersion::QwenImage),
     (&["z-image"], &[], SdVersion::ZImage),
     (WAN_WORDS, &["ti2v"], SdVersion::Wan22Ti2v),
@@ -92,11 +98,16 @@ const VERSION_WORDS: [(&[&str], &[&str], SdVersion); 19] = [
         &[],
         SdVersion::HunyuanVideo,
     ),
-    (&["ltx-2.3", "ltx-2.5"], &[], SdVersion::Ltxav),
+    (&["ltx-2.3"], &[], SdVersion::Ltxav),
+    (LTX25_WORDS, &[], SdVersion::Ltxav),
     (&["ovis"], &[], SdVersion::OvisImage),
     (&["longcat"], &[], SdVersion::Longcat),
     (&["pixart"], &[], SdVersion::Pixart),
     (&["anima"], &[], SdVersion::Anima),
+    (&["minimax-h3-image"], &[], SdVersion::MinimaxH3Image),
+    (&["minimax-h3", "hyperflow-h3"], &[], SdVersion::MinimaxH3),
+    (&["krea-2", "krea2"], &[], SdVersion::Krea2),
+    (&["ideogram-4.6"], &[], SdVersion::Ideogram46),
 ];
 
 /// The pipeline tags of picture and video models, and the kind each says.
@@ -167,7 +178,7 @@ pub fn verdict_hint(repo_id: &str, pipeline_tag: Option<&str>) -> Verdict {
         Some(version) => Verdict::Works {
             version,
             kind: kind_hint(version, repo_id, pipeline_tag),
-            recipe: recipe_hint(version, &name),
+            recipe: recipe_hint(version, &name, repo_id),
         },
         None => Verdict::Unknown,
     }
@@ -178,16 +189,29 @@ const WAN22_WORDS: [&str; 4] = ["wan2.2", "wan22", "wan2-2", "wan-2.2"];
 
 /// The recipe a name says where its version alone would name the wrong type: a Wan 2.2 A14B
 /// repository (`wan2` with a Wan 2.2 word) is `wan22-i2v` with `i2v`, else `wan22-t2v`, so
-/// the search reads "Wan 2.2", never "Wan 2.1" (final review, area 3, I3). `None` otherwise.
-fn recipe_hint(version: SdVersion, name: &HintName) -> Option<String> {
-    (version == SdVersion::Wan2 && name.has_any(&WAN22_WORDS)).then(|| {
-        if name.has("i2v") {
-            "wan22-i2v"
-        } else {
-            "wan22-t2v"
+/// the search reads "Wan 2.2", never "Wan 2.1" (final review, area 3, I3). In the same way
+/// LTX-2.5 (LTX-2.3's version), FLUX.1 Kontext (FLUX.1's) and a Qwen-Image edit model
+/// (Qwen-Image's) have the recipe their name picks. `None` otherwise.
+fn recipe_hint(version: SdVersion, name: &HintName, repo_id: &str) -> Option<String> {
+    let id = match version {
+        SdVersion::Wan2 if name.has_any(&WAN22_WORDS) => {
+            if name.has("i2v") {
+                "wan22-i2v"
+            } else {
+                "wan22-t2v"
+            }
         }
-        .to_string()
-    })
+        SdVersion::Ltxav if name.has_any(LTX25_WORDS) => "ltx25-dev",
+        SdVersion::Flux if name.has("kontext") => "flux1-kontext",
+        SdVersion::QwenImage if name.has("edit") => {
+            match match_recipe(version, &MatchFacts::default(), &[], repo_id) {
+                Match::Recipe { id, .. } => id,
+                Match::Refused(_) => return None,
+            }
+        }
+        _ => return None,
+    };
+    Some(id.to_string())
 }
 
 /// The pipeline tags beside which a name's `xl` says SDXL (ruling S5-xl-3).
@@ -1220,6 +1244,77 @@ mod tests {
         }
     }
 
+    fn works_as(version: SdVersion, kind: RecipeKind, recipe: &str) -> Verdict {
+        Verdict::Works {
+            version,
+            kind,
+            recipe: Some(recipe.into()),
+        }
+    }
+
+    /// A name whose version alone would read as another type says its own: by its recipe, or
+    /// by its own version.
+    #[test]
+    fn a_hint_never_names_the_type_a_model_only_shares_a_version_with() {
+        use RecipeKind::{Picture, PictureEdit, Video};
+        assert_eq!(
+            verdict_hint("unsloth/LTX-2.5-GGUF", Some("text-to-video")),
+            works_as(SdVersion::Ltxav, Video, "ltx25-dev")
+        );
+        assert_eq!(
+            verdict_hint("unsloth/LTX-2.3-GGUF", Some("text-to-video")),
+            works(SdVersion::Ltxav, Video)
+        );
+        assert_eq!(
+            verdict_hint("unsloth/Qwen-Image-2.1-GGUF", Some("text-to-image")),
+            works(SdVersion::QwenImage21, Picture)
+        );
+        assert_eq!(
+            verdict_hint("Qwen/Qwen-Image-Edit-2511", None),
+            works_as(SdVersion::QwenImage, PictureEdit, "qwen-image-edit-2511")
+        );
+        assert_eq!(
+            verdict_hint("Qwen/Qwen-Image", Some("text-to-image")),
+            works(SdVersion::QwenImage, Picture)
+        );
+    }
+
+    /// The spellings repositories use beside the official ones, the shipped catalog's own
+    /// repositories among them.
+    #[test]
+    fn other_spellings_of_a_name_are_read_too() {
+        for (name, version) in [
+            ("unsloth/flux-3-image-klein-GGUF", SdVersion::Flux3),
+            ("someone/flux3-klein", SdVersion::Flux3),
+            ("Comfy-Org/flux2-dev", SdVersion::Flux2),
+            ("city96/FLUX2-dev-gguf", SdVersion::Flux2),
+            ("someone/flux-2-klein-4b", SdVersion::Flux2Klein),
+            ("someone/wan21-t2v-14b", SdVersion::Wan2),
+            ("someone/wan22-ti2v-5b", SdVersion::Wan22Ti2v),
+            ("unsloth/MiniMax-H3-GGUF", SdVersion::MinimaxH3),
+            ("VideoRebirthAI/hyperflow-h3-flash", SdVersion::MinimaxH3),
+            ("Abiray/MiniMax-H3-Image-GGUF", SdVersion::MinimaxH3Image),
+            ("vantagewithai/Krea-2-Turbo-GGUF", SdVersion::Krea2),
+            ("someone/krea2_raw", SdVersion::Krea2),
+            ("Abiray/Ideogram-4.6-dev-GGUF", SdVersion::Ideogram46),
+        ] {
+            let hint = verdict_hint(name, None);
+            assert!(
+                matches!(hint, Verdict::Works { version: v, .. } if v == version),
+                "{name}: {hint:?}"
+            );
+        }
+        for name in ["someone/wan22-t2v-a14b", "Kijai/Wan2_2-T2V-A14B"] {
+            assert_eq!(
+                verdict_hint(name, None),
+                works_as(SdVersion::Wan2, RecipeKind::Video, "wan22-t2v"),
+                "{name}"
+            );
+        }
+        // A chat model of a like name says nothing.
+        assert_eq!(verdict_hint("MiniMaxAI/MiniMax-M3", None), Verdict::Unknown);
+    }
+
     #[test]
     fn search_hints_from_names() {
         assert_eq!(
@@ -1387,15 +1482,19 @@ mod tests {
                 "black-forest-labs/FLUX.1-Kontext-dev",
                 Some("image-to-image")
             ),
-            works(SdVersion::Flux, RecipeKind::PictureEdit)
+            works_as(SdVersion::Flux, RecipeKind::PictureEdit, "flux1-kontext")
         );
         assert_eq!(
             verdict_hint("black-forest-labs/FLUX.1-Kontext-dev", None),
-            works(SdVersion::Flux, RecipeKind::PictureEdit)
+            works_as(SdVersion::Flux, RecipeKind::PictureEdit, "flux1-kontext")
         );
         assert_eq!(
             verdict_hint("Qwen/Qwen-Image-Edit-2509", None),
-            works(SdVersion::QwenImage, RecipeKind::PictureEdit)
+            works_as(
+                SdVersion::QwenImage,
+                RecipeKind::PictureEdit,
+                "qwen-image-edit-2509"
+            )
         );
         assert_eq!(
             verdict_hint("Wan-AI/Wan2.2-TI2V-5B", Some("image-to-video")),

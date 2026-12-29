@@ -100,4 +100,17 @@ describe("ToolGroup (0.6.5 B7)", () => {
     expect(screen.getByText(/1 failed/).className).toContain("text-danger");
     expect(screen.getByText(/1 waiting for you/).className).toContain("text-warning");
   });
+
+  it("draws its tick when the last tool ends well, and has none when one failed", () => {
+    const group = (last: Partial<View>, running: boolean) => (
+      <ToolGroup calls={[view("c1"), view("c2", last)]} running={running} waitingIds={new Set()} />
+    );
+    const tick = () => screen.getByRole("button", { name: /2 tools/ }).querySelector('[data-mark="done"]');
+    const { rerender } = render(group({ status: "running" }, true));
+    expect(tick()).toBeNull();
+    rerender(group({}, false));
+    expect(tick()!.classList.contains("mark-draw")).toBe(true);
+    rerender(group({ status: "error", text: "boom" }, false));
+    expect(tick()).toBeNull();
+  });
 });

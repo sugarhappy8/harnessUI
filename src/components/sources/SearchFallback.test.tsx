@@ -144,6 +144,30 @@ describe("the other search services offered under a refused search", () => {
     expect(screen.getByRole("button", { name: "Use Brave Search" })).toBeTruthy();
   });
 
+  it("offers a service made ready in Settings once Settings closes", async () => {
+    api.getSearchSettings.mockResolvedValue(settings());
+    show(call());
+    expect(await screen.findByText(/No other search service is set up/)).toBeTruthy();
+    api.getSearchSettings.mockResolvedValue(settings({ braveKeySet: true }));
+    fireEvent(window, new Event("app:settings-closed"));
+    expect(await screen.findByRole("button", { name: "Use Brave Search" })).toBeTruthy();
+  });
+
+  it("changes only the service, also after the others changed in Settings", async () => {
+    show(call());
+    const button = await screen.findByRole("button", { name: "Use Brave Search" });
+    api.getSearchSettings.mockResolvedValue(settings({ braveKeySet: true, pages: 6, searxngUrl: "https://s.example" }));
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(api.setSearchSettings).toHaveBeenCalledWith({
+        provider: "brave",
+        searxngUrl: "https://s.example",
+        pages: 6,
+        versionMatching: true,
+      }),
+    );
+  });
+
   it("shows nothing for a search that did not fail this way", () => {
     const { container } = show(call({ status: "ok", text: "Sources [1] for: x" }));
     expect(container.textContent).toBe("");

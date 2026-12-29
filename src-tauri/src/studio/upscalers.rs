@@ -1,6 +1,7 @@
 //! Studio ESRGAN upscalers (0.7.0 C9.4i, C9.4s, C9.4b): mirrors `studio::loras` for
 //! 2x and 4x ESRGAN upscalers stored in `gen_upscalers` and `<models>/@upscalers/`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,9 +16,9 @@ use super::errors;
 use super::import::{ProgressSink, Report, copy_to_partial, place_partial};
 use super::local_cmd::{LocalCmdDeps, app_deps_for_writing};
 use super::local_models::remove_unused_files;
-use super::loras::sanitize_lora_component;
+use super::loras::{free_name, rel_name_for_download, sanitize_lora_component};
 use super::manager::StudioManager;
-use super::setup_plan::{checked_disk_file_with, readable_file_name_with};
+use super::setup_plan::{checked_disk_file, readable_file_name_with};
 use crate::commands::only_main_window;
 use crate::downloads::{DownloadManager, GroupMeta, files_being_written};
 use crate::dto::{RunDto, UpscalerDto};
@@ -114,12 +115,15 @@ pub(crate) async fn read_upscaler_scale(path: &Path) -> AppResult<u8> {
 }
 
 /// Validates output dimensions against `MAX_UPSCALE_SIDE` (8192 px), checking both the target
-/// dimensions and (for 2x produced via a 4x network) the 4x intermediate.
+/// dimensions and (for 2x produced via a 4x network) the 4x intermediate. A 4x refused says to
+/// try 2x only when that would pass with the network it would use (`net_for_2x`; `None` when no
+/// upscaler makes 2x).
 pub fn validate_upscale_dimensions(
     in_w: u32,
     in_h: u32,
     target_scale: u8,
     net_scale: u8,
+    net_for_2x: Option<u8>,
 ) -> AppResult<(u32, u32)> {
     if target_scale != 2 && target_scale != 4 {
         return Err(AppError::new(
@@ -133,7 +137,10 @@ pub fn validate_upscale_dimensions(
     let max_in = in_w.max(in_h);
     let needed = u64::from(max_in) * u64::from(check_scale);
     if needed > u64::from(MAX_UPSCALE_SIDE) {
-        let can_try_2x = target_scale == 4 && u64::from(max_in) * 2 <= u64::from(MAX_UPSCALE_SIDE);
+        let can_try_2x = target_scale == 4
+            && net_for_2x.is_some_and(|net| {
+                u64::from(max_in) * u64::from(net.max(2)) <= u64::from(MAX_UPSCALE_SIDE)
+            });
         return Err(errors::too_big_to_upscale(can_try_2x));
     }
     Ok((
@@ -176,7 +183,8 @@ pub fn verify_and_finalize_upscale(
 }
 
 /// Imports a local ESRGAN upscaler file into `<models>/@upscalers/local/` and records it in
-/// `gen_upscalers`. Importing the same file again keeps one row (`local:<sha256>`).
+/// `gen_upscalers`. Importing the same file again keeps one row (`local:<sha256>`) and its file,
+/// put back when it is gone or damaged.
 pub async fn import_upscaler_file(
     deps: &LocalCmdDeps,
     path: &Path,
@@ -185,10 +193,10 @@ pub async fn import_upscaler_file(
     if !deps.notice_accepted {
         return Err(errors::notice_needed());
     }
-    let (src, size) = checked_disk_file_with(path, errors::not_a_lora_format)?;
+    let (src, size) = checked_disk_file(path)?;
     let scale = read_upscaler_scale(&src).await?;
     if deps.free_disk_bytes.is_some_and(|free| size > free) {
-        return Err(errors::lora_disk_too_small(size));
+        return Err(errors::upscaler_disk_too_small(size));
     }
     let stem = src
         .file_stem()
@@ -214,21 +222,20 @@ pub async fn import_upscaler_file(
     .map_err(|e| errors::import_failed(format!("copying the file stopped: {e}")))??;
     let id = format!("local:{sha256}");
 
-    let existing = deps.store.get_gen_upscaler(id.clone()).await?;
-    let rel_file = if let Some(row) = existing {
-        let _ = tokio::fs::remove_file(&partial).await;
-        row.file
-    } else {
-        let final_name = format!("{safe_stem}-{}.{ext}", &sha256[..8]);
-        let final_path = dest_dir.join(&final_name);
-        let p = partial.clone();
-        let d = final_path.clone();
-        let sha = sha256.clone();
-        tokio::task::spawn_blocking(move || place_partial(&p, &d, size, &sha, &mut report))
-            .await
-            .map_err(|e| errors::import_failed(format!("placing the file stopped: {e}")))??;
-        format!("{UPSCALER_FOLDER}/local/{final_name}")
-    };
+    let final_name = deps
+        .store
+        .get_gen_upscaler(id.clone())
+        .await?
+        .and_then(|row| imported_file_name(&row.file).map(str::to_owned))
+        .unwrap_or_else(|| format!("{safe_stem}-{}.{ext}", &sha256[..8]));
+    let final_path = dest_dir.join(&final_name);
+    let sha = sha256.clone();
+    tokio::task::spawn_blocking(move || {
+        place_partial(&partial, &final_path, size, &sha, &mut report)
+    })
+    .await
+    .map_err(|e| errors::import_failed(format!("placing the file stopped: {e}")))??;
+    let rel_file = format!("{UPSCALER_FOLDER}/local/{final_name}");
 
     let row = deps
         .store
@@ -248,8 +255,71 @@ pub async fn import_upscaler_file(
     Ok(upscaler_dto(&row, &deps.models_dir))
 }
 
-/// Removes an upscaler row and deletes its file from the models folder when unused.
-pub async fn delete_upscaler(store: &store::Store, models_dir: &Path, id: &str) -> AppResult<()> {
+/// The file's name when `file`, a row's, is one this computer's folder of upscalers holds
+/// (`@upscalers/local/<name>`).
+fn imported_file_name(file: &str) -> Option<&str> {
+    let name = file
+        .strip_prefix(UPSCALER_FOLDER)?
+        .strip_prefix("/local/")?;
+    (sanitize_lora_component(name) == name && !name.contains('/')).then_some(name)
+}
+
+/// Where the upscaler `path` of repository `repo` (row id `id`) is downloaded to:
+/// `<models>/@upscalers/<owner>/<repo>/<its folders and name in the repository>`, so two files
+/// of one name in different folders are two files. The same upscaler downloaded again keeps its
+/// file, unless another upscaler's row has that file too (0.7.0 left the folders out); a file
+/// another upscaler has, in any case (one file on Windows and macOS), is never taken.
+fn download_dest(
+    models_dir: &Path,
+    rows: &[store::GenUpscaler],
+    id: &str,
+    repo: &str,
+    path: &str,
+) -> PathBuf {
+    // Compared as text, `/` between the parts, in lowercase.
+    let key = |file: &Path| file.to_string_lossy().replace('\\', "/").to_lowercase();
+    let folder = upscaler_folder(models_dir);
+    let taken: BTreeSet<String> = rows
+        .iter()
+        .filter(|row| row.id != id)
+        .map(|row| key(&models_dir.join(&row.file)))
+        .collect();
+    let own = rows
+        .iter()
+        .find(|row| row.id == id)
+        .map(|row| models_dir.join(&row.file))
+        .filter(|file| {
+            file.strip_prefix(&folder).is_ok_and(|rest| {
+                rest.components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+            }) && !taken.contains(&key(file))
+        });
+    if let Some(own) = own {
+        return own;
+    }
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("safetensors")
+        .to_ascii_lowercase();
+    let name = free_name(&rel_name_for_download(repo, path), |name| {
+        taken.contains(&key(&folder.join(format!("{name}.{ext}"))))
+    });
+    folder.join(format!("{name}.{ext}"))
+}
+
+/// Removes an upscaler row and deletes its file from the models folder when unused. Refused
+/// with `studio_upscaler_in_use` while a run on this computer waits for it or uses it
+/// (`in_use`), its row and file left as they are.
+pub async fn delete_upscaler(
+    store: &store::Store,
+    models_dir: &Path,
+    id: &str,
+    in_use: &(dyn Fn(&str) -> bool + Sync),
+) -> AppResult<()> {
+    if in_use(id) {
+        return Err(errors::upscaler_in_use());
+    }
     let Some(row) = store.get_gen_upscaler(id.to_owned()).await? else {
         return Ok(());
     };
@@ -297,7 +367,7 @@ pub async fn prepare_upscaler_download(
     let detail = hf
         .repo(repo, Some(commit))
         .await
-        .map_err(errors::lora_hub_error)?;
+        .map_err(errors::upscaler_hub_error)?;
     if detail.commit != commit {
         return Err(wrong_revision());
     }
@@ -305,20 +375,20 @@ pub async fn prepare_upscaler_download(
         .files
         .iter()
         .find(|f| f.path == file)
-        .ok_or_else(|| errors::lora_hub_error(HfError::FileNotFound))?;
-    readable_file_name_with(&listed.path, errors::not_a_lora_format)?;
+        .ok_or_else(|| errors::upscaler_hub_error(HfError::FileNotFound))?;
+    readable_file_name_with(&listed.path, errors::not_a_model_format)?;
     if detail.gated != Gated::No && !hf.has_token() {
-        return Err(errors::lora_hub_error(HfError::NeedsToken));
+        return Err(errors::upscaler_hub_error(HfError::NeedsToken));
     }
     let Some(sha256) = listed.sha256.clone() else {
-        return Err(errors::lora_no_checksum());
+        return Err(errors::upscaler_no_checksum());
     };
     let facts =
         deps.detect
             .read_one(hf, &detail, listed)
             .await
             .map_err(|e: RemoteError| match e {
-                RemoteError::Hf(h) => errors::lora_hub_error(h),
+                RemoteError::Hf(h) => errors::upscaler_hub_error(h),
                 RemoteError::Index(i) => {
                     errors::not_supported_yet(format!("its header does not read: {i}"))
                 }
@@ -333,22 +403,9 @@ pub async fn prepare_upscaler_download(
         .and_then(|s| s.to_str())
         .unwrap_or("upscaler")
         .to_owned();
-    let ext = Path::new(&listed.path)
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("safetensors")
-        .to_ascii_lowercase();
-    let safe_repo = detail
-        .id
-        .split('/')
-        .map(sanitize_lora_component)
-        .collect::<Vec<_>>()
-        .join("/");
-    let safe_stem = sanitize_lora_component(&stem);
-    let dest = upscaler_folder(&deps.models_dir)
-        .join(&safe_repo)
-        .join(format!("{safe_stem}.{ext}"));
     let id = format!("hf:{}:{}", detail.id, listed.path);
+    let rows = deps.store.list_gen_upscalers().await?;
+    let dest = download_dest(&deps.models_dir, &rows, &id, &detail.id, &listed.path);
     let spec = FileSpec {
         repo: detail.id.clone(),
         commit: detail.commit.clone(),
@@ -365,7 +422,7 @@ pub async fn prepare_upscaler_download(
             .saturating_sub(models::download::resumable_bytes(&dest, &spec))
     };
     if deps.free_disk_bytes.is_some_and(|free| to_fetch > free) {
-        return Err(errors::lora_disk_too_small(to_fetch));
+        return Err(errors::upscaler_disk_too_small(to_fetch));
     }
     let meta = GroupMeta {
         repo: detail.id.clone(),
@@ -416,11 +473,13 @@ pub async fn studio_upscaler_delete(
     window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
+    studio: State<'_, Arc<StudioManager>>,
     id: String,
 ) -> AppResult<()> {
     only_main_window(window.label())?;
     let models_dir = crate::hub::models_dir(&app).await;
-    delete_upscaler(&state.store, &models_dir, &id).await
+    let in_use = |id: &str| studio.local_uses_upscaler(id);
+    delete_upscaler(&state.store, &models_dir, &id, &in_use).await
 }
 
 #[tauri::command]
@@ -458,7 +517,12 @@ pub async fn studio_upscale(
 
 #[cfg(test)]
 mod tests {
+    use models::sd::index::FileFormat;
+    use models::sd::testing::{file_of, index_of};
+
     use super::*;
+    use crate::studio::local_cmd::tests::{COMMIT, TestRepo, gpu, hub, repo_deps};
+    use crate::studio::test_support::Scratch;
 
     fn sample_upscaler(id: &str, scale: u8) -> store::GenUpscaler {
         store::GenUpscaler {
@@ -503,19 +567,25 @@ mod tests {
 
     #[test]
     fn a_result_past_8192_is_refused_before_the_run() {
-        // 4096 * 4 = 16384 > 8192, but 2x (8192) would fit -> "Try 2x."
-        let err = validate_upscale_dimensions(4096, 2048, 4, 4).unwrap_err();
+        // 4096 * 4 = 16384 > 8192, but 2x (8192) would fit with a 2x upscaler -> "Try 2x."
+        let err = validate_upscale_dimensions(4096, 2048, 4, 4, Some(2)).unwrap_err();
         assert_eq!(err.code, "studio_too_big_to_upscale");
         assert!(err.message.contains("Try 2x"));
+        // With only a 4x one, 2x is refused too: it is not advised.
+        assert!(validate_upscale_dimensions(4096, 2048, 2, 4, Some(4)).is_err());
+        for net_for_2x in [Some(4), None] {
+            let err = validate_upscale_dimensions(4096, 2048, 4, 4, net_for_2x).unwrap_err();
+            assert!(err.message.contains("already too big"), "{net_for_2x:?}");
+        }
         // 5000 * 2 = 10000 > 8192 -> "already too big"
-        let err2 = validate_upscale_dimensions(5000, 5000, 2, 2).unwrap_err();
+        let err2 = validate_upscale_dimensions(5000, 5000, 2, 2, Some(2)).unwrap_err();
         assert_eq!(err2.code, "studio_too_big_to_upscale");
         assert!(err2.message.contains("already too big"));
         // 2x via 4x network on 3000px fails because 4x intermediate is 12000 > 8192.
-        assert!(validate_upscale_dimensions(3000, 3000, 2, 4).is_err());
+        assert!(validate_upscale_dimensions(3000, 3000, 2, 4, Some(4)).is_err());
         // 1024 * 4 = 4096 <= 8192 passes.
         assert_eq!(
-            validate_upscale_dimensions(1024, 512, 2, 4).unwrap(),
+            validate_upscale_dimensions(1024, 512, 2, 4, Some(4)).unwrap(),
             (2048, 1024)
         );
     }
@@ -541,6 +611,161 @@ mod tests {
         assert!(!p2.exists());
     }
 
+    /// A file whose header is a `scale`x ESRGAN's.
+    fn esrgan(scale: u8) -> Vec<u8> {
+        let mut tensors: Vec<(&str, &[u64])> = vec![
+            ("conv_first.weight", &[64, 3, 3, 3]),
+            ("body.0.rdb1.conv1.weight", &[32, 64, 3, 3]),
+            ("conv_up1.weight", &[64, 64, 3, 3]),
+            ("conv_hr.weight", &[64, 64, 3, 3]),
+            ("conv_last.weight", &[3, 64, 3, 3]),
+        ];
+        if scale == 4 {
+            tensors.push(("conv_up2.weight", &[64, 64, 3, 3]));
+        }
+        file_of(&index_of(FileFormat::Safetensors, &tensors))
+    }
+
+    async fn deps_for(repos: Vec<TestRepo>, scratch: &Scratch) -> LocalCmdDeps {
+        let mut deps = repo_deps(&hub(repos).await, gpu(24, 64), scratch);
+        deps.notice_accepted = true;
+        deps
+    }
+
+    #[tokio::test]
+    async fn adding_an_upscaler_again_puts_its_missing_or_damaged_file_back() {
+        let scratch = Scratch::new();
+        let deps = deps_for(Vec::new(), &scratch).await;
+        let bytes = esrgan(4);
+        let src = scratch.write("My ESRGAN.safetensors", &bytes);
+        let quiet: ProgressSink = Arc::new(|_| {});
+        let added = import_upscaler_file(&deps, &src, &quiet).await.unwrap();
+        assert!(!added.missing && added.scale == 4);
+        let row = |id: String| {
+            let store = deps.store.clone();
+            async move { store.get_gen_upscaler(id).await.unwrap().unwrap() }
+        };
+        let file = row(added.id.clone()).await.file;
+        let path = deps.models_dir.join(&file);
+        // The same file under another name keeps its place: once deleted, once damaged, once
+        // whole.
+        let again = scratch.write("renamed.safetensors", &bytes);
+        for damage in [None, Some(b"damaged".to_vec()), Some(bytes.clone())] {
+            std::fs::remove_file(&path).unwrap();
+            if let Some(damaged) = damage {
+                std::fs::write(&path, damaged).unwrap();
+            }
+            let back = import_upscaler_file(&deps, &again, &quiet).await.unwrap();
+            assert_eq!((back.id.as_str(), back.missing), (added.id.as_str(), false));
+            assert_eq!(row(back.id).await.file, file);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        let here = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(here, 1, "no copy is left beside it");
+        assert_eq!(deps.store.list_gen_upscalers().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_upscaler_that_does_not_fit_is_not_called_a_lora() {
+        let scratch = Scratch::new();
+        let bytes = esrgan(4);
+        let repo = TestRepo::new("someone/up").serving("up.safetensors", 1_000, bytes.clone());
+        let mut deps = deps_for(vec![repo], &scratch).await;
+        deps.free_disk_bytes = Some(1);
+        let src = scratch.write("up.safetensors", &bytes);
+        let quiet: ProgressSink = Arc::new(|_| {});
+        let import = import_upscaler_file(&deps, &src, &quiet).await.unwrap_err();
+        let download = prepare_upscaler_download(&deps, "someone/up", COMMIT, "up.safetensors")
+            .await
+            .unwrap_err();
+        for e in [import, download] {
+            assert_eq!(e.code, "studio_disk_too_small");
+            assert_eq!(
+                e.message,
+                "There is not enough free space for this upscaler."
+            );
+        }
+        let wrong = import_upscaler_file(&deps, &scratch.write("up.txt", b"x"), &quiet).await;
+        assert!(!wrong.unwrap_err().message.contains("LoRA"));
+    }
+
+    /// Two files of one name in different folders of a repository are two files on this
+    /// computer; the same one downloaded again keeps its own.
+    #[tokio::test]
+    async fn upscalers_of_one_name_in_different_folders_do_not_share_a_file() {
+        const REPO: &str = "someone/up";
+        let scratch = Scratch::new();
+        let repo = TestRepo::new(REPO)
+            .serving("x2/model.safetensors", 1_000, esrgan(2))
+            .serving("x4/model.safetensors", 1_000, esrgan(4));
+        let deps = deps_for(vec![repo], &scratch).await;
+        let dest = async |file: &str| {
+            let (files, meta) = prepare_upscaler_download(&deps, REPO, COMMIT, file)
+                .await
+                .unwrap();
+            (files[0].1.clone(), meta.upscaler.unwrap())
+        };
+        let folder = upscaler_folder(&deps.models_dir).join("someone").join("up");
+        let (x2, group) = dest("x2/model.safetensors").await;
+        assert_eq!(x2, folder.join("x2").join("model.safetensors"));
+        assert_eq!(group.scale, 2);
+        let (x4, _) = dest("x4/model.safetensors").await;
+        assert_eq!(x4, folder.join("x4").join("model.safetensors"));
+
+        // As 0.7.0 saved it: beside no other it stays there; with a file another upscaler has
+        // too, it gets its own.
+        let save = async |name: &str| {
+            let shared = format!("{UPSCALER_FOLDER}/someone/up/model.safetensors");
+            let row = sample_upscaler(&format!("hf:{REPO}:{name}/model.safetensors"), 2);
+            deps.store
+                .insert_gen_upscaler(store::NewGenUpscaler {
+                    id: row.id,
+                    name: "model".into(),
+                    file: shared,
+                    scale: 2,
+                    repo: None,
+                    revision: None,
+                    path: None,
+                    size_bytes: row.size_bytes,
+                    sha256: row.sha256,
+                    source: store::UpscalerSource::Search,
+                })
+                .await
+                .unwrap();
+        };
+        save("x2").await;
+        assert_eq!(
+            dest("x2/model.safetensors").await.0,
+            folder.join("model.safetensors")
+        );
+        assert_eq!(dest("x4/model.safetensors").await.0, x4);
+        save("x4").await;
+        assert_eq!(dest("x2/model.safetensors").await.0, x2);
+    }
+
+    #[test]
+    fn a_file_another_upscaler_has_is_never_taken() {
+        let models = Path::new("models");
+        let mut other = sample_upscaler("hf:a/b:Model.safetensors", 4);
+        other.file = format!("{UPSCALER_FOLDER}/a/b/Model.safetensors");
+        let to = |rows: &[store::GenUpscaler]| {
+            download_dest(
+                models,
+                rows,
+                "hf:a/b:model?.safetensors",
+                "a/b",
+                "model?.safetensors",
+            )
+        };
+        let folder = upscaler_folder(models).join("a/b");
+        assert_eq!(to(&[]), folder.join("model.safetensors"));
+        assert_eq!(to(&[other]), folder.join("model (2).safetensors"));
+        // A row's path is followed only inside the upscalers' folder.
+        let mut own = sample_upscaler("hf:a/b:model?.safetensors", 4);
+        own.file = format!("{UPSCALER_FOLDER}/../x.safetensors");
+        assert_eq!(to(&[own]), folder.join("model.safetensors"));
+    }
+
     #[tokio::test]
     async fn removing_an_upscaler_removes_its_row_and_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -564,7 +789,14 @@ mod tests {
             })
             .await
             .unwrap();
-        delete_upscaler(&store, dir.path(), "local:abc")
+        // Never while a run on this computer needs it.
+        let e = delete_upscaler(&store, dir.path(), "local:abc", &|id| id == "local:abc")
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "studio_upscaler_in_use");
+        assert_eq!(store.list_gen_upscalers().await.unwrap().len(), 1);
+        assert!(abs.exists());
+        delete_upscaler(&store, dir.path(), "local:abc", &|_| false)
             .await
             .unwrap();
         assert!(store.list_gen_upscalers().await.unwrap().is_empty());

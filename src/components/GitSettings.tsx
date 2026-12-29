@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Trash2, TriangleAlert } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { ErrorInfo, GitInfo } from "../lib/types";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
+import { PageNotice } from "./settings/parts";
 import { SettingsCard } from "./settings/SettingsPage";
 
 /** Settings → Git: which git the tools use, tokens per host, and the commit identity. */
@@ -16,7 +17,7 @@ export function GitSettings() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
 
-  const refresh = useCallback(() => {
+  useEffect(() => {
     void ipc
       .gitInfo()
       .then((i) => {
@@ -26,7 +27,13 @@ export function GitSettings() {
       })
       .catch((e) => setError(toErrorInfo(e)));
   }, []);
-  useEffect(refresh, [refresh]);
+  // After a token change: the name and email being typed stay as they are.
+  const refresh = useCallback(() => {
+    void ipc
+      .gitInfo()
+      .then(setInfo)
+      .catch((e) => setError(toErrorInfo(e)));
+  }, []);
 
   async function addToken() {
     try {
@@ -53,16 +60,16 @@ export function GitSettings() {
   return (
     <div className="space-y-4 text-sm">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      <p
-        className={
-          info.notice
-            ? "rounded-xl border border-warning/40 bg-warning/10 px-4 py-2.5 text-warning"
-            : "text-xs text-fg-muted"
-        }
-      >
-        {info.notice ??
-          "The git tools use the Git installed on this computer, with hooks, external diff tools and the pager switched off. Push always asks and shows where it pushes."}
-      </p>
+      {info.notice ? (
+        <PageNotice icon={TriangleAlert} tone="warning">
+          <p className="pt-1 text-sm">{info.notice}</p>
+        </PageNotice>
+      ) : (
+        <p className="text-xs text-fg-muted">
+          The git tools use the Git installed on this computer, with hooks, external diff tools and the pager switched
+          off. Push always asks and shows where it pushes.
+        </p>
+      )}
       <SettingsCard
         title="Access tokens"
         description={
@@ -76,7 +83,7 @@ export function GitSettings() {
             {info.tokenHosts.map((h) => (
               <li
                 key={h}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-1.5"
+                className="niche flex items-center justify-between gap-2 rounded-lg px-3 py-1.5"
               >
                 <span className="font-mono text-xs">{h}</span>
                 <button
@@ -102,7 +109,7 @@ export function GitSettings() {
             placeholder="github.com"
             value={host}
             onChange={(e) => setHost(e.target.value)}
-            className="w-48 rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
+            className="w-48 niche rounded-lg px-2.5 py-1.5 font-mono text-xs"
           />
           <input
             aria-label="Token"
@@ -111,13 +118,13 @@ export function GitSettings() {
             autoComplete="off"
             value={token}
             onChange={(e) => setToken(e.target.value)}
-            className="w-64 rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
+            className="w-64 niche rounded-lg px-2.5 py-1.5 font-mono text-xs"
           />
           <button
             type="button"
             disabled={!host.trim() || !token.trim()}
             onClick={() => void addToken()}
-            className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-bg-muted disabled:opacity-40"
+            className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
           >
             Save token
           </button>
@@ -133,19 +140,19 @@ export function GitSettings() {
             placeholder="Your Name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="w-48 rounded-md border border-border bg-bg px-2.5 py-1.5"
+            className="w-48 niche rounded-lg px-2.5 py-1.5"
           />
           <input
             aria-label="Email"
             placeholder="you@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-64 rounded-md border border-border bg-bg px-2.5 py-1.5"
+            className="w-64 niche rounded-lg px-2.5 py-1.5"
           />
           <button
             type="button"
             onClick={() => void saveIdentity()}
-            className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-bg-muted"
+            className="raised rounded-lg px-3 py-1.5"
           >
             {saved ? "Saved" : "Save"}
           </button>

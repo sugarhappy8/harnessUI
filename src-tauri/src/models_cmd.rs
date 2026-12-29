@@ -284,7 +284,8 @@ pub async fn model_load_info(
         Some(draft) => {
             let plan = load::plan_draft(&state, &path, draft).await;
             let facts = plan_facts(&plan, &path)?;
-            load::validate_for(&plan.overrides, facts, &plan.machine)
+            let saved = saved_overrides(&state, facts).await;
+            load::validate_change(&plan.overrides, &saved, facts, &plan.machine)
                 .map_err(AppError::bad_request)?;
             Ok(info_from(&state, &path, &plan, facts).await)
         }
@@ -309,9 +310,16 @@ pub async fn offload_measure(
     existing_model(&path)?;
     let plan = load::plan_draft(&state, &path, overrides).await;
     let facts = plan_facts(&plan, &path)?;
-    load::validate_for(&plan.overrides, facts, &plan.machine).map_err(AppError::bad_request)?;
+    let saved = saved_overrides(&state, facts).await;
+    load::validate_change(&plan.overrides, &saved, facts, &plan.machine)
+        .map_err(AppError::bad_request)?;
     let found = state.runtime.backends(false).await;
     Ok(crate::offload::measured(&state.offload, &path, &plan, facts, &found).await)
+}
+
+/// The choices saved for the model file of `facts`, which a draft is compared with.
+async fn saved_overrides(state: &AppState, facts: &load::ModelFacts) -> ModelLoadSettings {
+    load::read_overrides(&state.store, &facts.file_name, facts.size_bytes).await
 }
 
 /// The model file's facts in `plan`, or "could not be found".
@@ -519,7 +527,8 @@ pub async fn set_model_load_settings(
         return Err(AppError::not_found("model file"));
     };
     // The device list is the backend's, which these overrides do not change.
-    load::validate_for(&overrides, facts, &plan.machine).map_err(AppError::bad_request)?;
+    load::validate_change(&overrides, &plan.overrides, facts, &plan.machine)
+        .map_err(AppError::bad_request)?;
     load::save_overrides(&state.store, &facts.file_name, facts.size_bytes, &overrides).await?;
     refresh_settings_changed(&state).await;
     info_for(&state, &path).await
@@ -782,8 +791,10 @@ pub(crate) async fn listed_model_refs(
     Ok(refs)
 }
 
-/// Verifies that `path` is an existing `.gguf` file registered in `store.list_models()`, and
-/// returns its canonicalized path so symlink/relative tricks cannot load arbitrary files.
+/// Verifies that `path` names an existing `.gguf` file registered in `store.list_models()`, and
+/// returns the path that row has, so symlink/relative tricks cannot load arbitrary files. The
+/// row's own spelling is what the chats, Installed and the model's own settings know the file
+/// by: the canonical one is another on Windows (`\\?\`) and for a link.
 pub(crate) async fn registered_model_path(store: &store::Store, path: &str) -> AppResult<PathBuf> {
     let model = existing_model(path)?;
     let target = std::fs::canonicalize(&model).map_err(|e| {
@@ -795,35 +806,44 @@ pub(crate) async fn registered_model_path(store: &store::Store, path: &str) -> A
         )
     })?;
     let rows = store.list_models().await?;
-    let registered = rows
-        .iter()
-        .any(|row| std::fs::canonicalize(&row.path).ok().as_ref() == Some(&target));
-    if !registered {
-        return Err(AppError::bad_request(
-            "That model is not in your installed models.",
-        ));
-    }
-    Ok(target)
+    rows.iter()
+        .find(|row| row.path == path)
+        .or_else(|| {
+            rows.iter()
+                .find(|row| std::fs::canonicalize(&row.path).ok().as_ref() == Some(&target))
+        })
+        .map(|row| PathBuf::from(&row.path))
+        .ok_or_else(|| AppError::bad_request("That model is not in your installed models."))
+}
+
+/// The rows of `rows` whose file cannot open as a chat, by path: judged as Models → Installed
+/// and the load judge them. For the models a paired computer may ask for.
+pub(crate) async fn models_that_cannot_open(
+    rows: &[store::ModelRecord],
+    newer_kinds: bool,
+) -> std::collections::HashSet<String> {
+    let paths = rows.iter().map(|m| m.path.clone()).collect();
+    let kinds = crate::hub::file_check::local_kinds(paths, crate::hub::file_check::LIST_WAIT).await;
+    rows.iter()
+        .filter(|m| {
+            let saved = m.gguf_summary.get("architecture").and_then(|a| a.as_str());
+            let (supported, why) =
+                crate::hub::installed_verdict(saved, kinds.get(&m.path), newer_kinds);
+            supported == Some(false) || why.is_some()
+        })
+        .map(|m| m.path.clone())
+        .collect()
 }
 
 /// [0.6.0 CN1.13] Loads an installed chat model requested by a paired computer (OD-11d) or
-/// Hands Free through the same path as `load_local_model` with `when_idle = true`.
+/// Hands Free through the same path as `load_local_model` with `when_idle = true`: a file that
+/// cannot open is refused before anything is stopped, and the model that is loaded with the
+/// same choices already is not loaded again.
 pub async fn load_local_model_for_connect(app: &tauri::AppHandle, path: String) -> AppResult<()> {
     let state = app.state::<AppState>();
     let model = registered_model_path(&state.store, &path).await?;
-    let canonical = model.to_string_lossy().into_owned();
-    let plan = load::plan(&state, &canonical, None).await;
-    let waited = after_backend_check(
-        state.runtime.check_backend(&plan.resolved),
-        state.runtime.before_change(&state.model_busy, true),
-    )
-    .await?;
-    let plan = if waited {
-        load::plan(&state, &canonical, None).await
-    } else {
-        plan
-    };
-    run_load(&state, model, &plan).await
+    let path = model.to_string_lossy().into_owned();
+    load_local_model_inner(&state, path, None, Some(true)).await
 }
 
 /// Returns true when the installed local model at `path` resolves a vision projector (`mmproj`).
@@ -1160,24 +1180,7 @@ pub async fn run_diagnostics(
             );
         }
         // Cancelled before its first test load, the check replaced nothing: it leaves it.
-        match after_check(&previous, stopped || cancelled) {
-            AfterCheck::LeaveIt => {}
-            // The model loaded before comes back as a load resolves it: with its projector,
-            // its own settings, whether it can think, and the speed check.
-            AfterCheck::Load(model) => {
-                state.runtime.stop_server().await;
-                let plan = load::plan(&state, &model, None).await;
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(600),
-                    run_load(&state, PathBuf::from(model), &plan),
-                )
-                .await;
-            }
-            AfterCheck::Unloaded(path) => {
-                state.runtime.stop_server().await;
-                state.runtime.set_unloaded_path(path);
-            }
-        }
+        put_back(&state, after_check(&previous, stopped || cancelled)).await;
         // A change that waited for the check goes ahead now.
         drop(check);
     }
@@ -1196,9 +1199,10 @@ pub async fn run_diagnostics(
     })
 }
 
-/// What the backend check puts back when it ends.
-#[derive(Debug, PartialEq, Eq)]
-enum AfterCheck {
+/// What the backend check, or the speed test of each engine (`engine_speed`), puts back when
+/// it ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AfterCheck {
     /// The model loaded before (or whose load had failed), loaded again as a load
     /// resolves it.
     Load(String),
@@ -1212,13 +1216,35 @@ enum AfterCheck {
 
 /// What the backend check puts back, from the status before it and whether a change
 /// stopped it.
-fn after_check(previous: &RuntimeStatusDto, stopped: bool) -> AfterCheck {
+pub(crate) fn after_check(previous: &RuntimeStatusDto, stopped: bool) -> AfterCheck {
     if stopped {
         return AfterCheck::LeaveIt;
     }
     match &previous.model_path {
         Some(model) => AfterCheck::Load(model.clone()),
         None => AfterCheck::Unloaded(previous.unloaded_path.clone()),
+    }
+}
+
+/// Puts back what was there before a check that replaced the loaded model ([`after_check`]).
+pub(crate) async fn put_back(state: &AppState, after: AfterCheck) {
+    match after {
+        AfterCheck::LeaveIt => {}
+        // The model loaded before comes back as a load resolves it: with its projector, its
+        // own settings, whether it can think, and the speed check.
+        AfterCheck::Load(model) => {
+            state.runtime.stop_server().await;
+            let plan = load::plan(state, &model, None).await;
+            let _ = tokio::time::timeout(
+                Duration::from_secs(600),
+                run_load(state, PathBuf::from(model), &plan),
+            )
+            .await;
+        }
+        AfterCheck::Unloaded(path) => {
+            state.runtime.stop_server().await;
+            state.runtime.set_unloaded_path(path);
+        }
     }
 }
 
@@ -1896,7 +1922,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, "bad_request");
 
-        let canonical_reg = std::fs::canonicalize(&registered).unwrap();
         store
             .upsert_model(store::ModelInput {
                 path: registered.to_string_lossy().into_owned(),
@@ -1914,7 +1939,7 @@ mod tests {
             .await
             .unwrap();
 
-        // Also check non-canonical path (e.g. parent/./file.gguf) resolves to canonical path.
+        // Another spelling (e.g. parent/./file.gguf) resolves to the path of the row.
         let dot_path = registered
             .parent()
             .unwrap()
@@ -1923,9 +1948,104 @@ mod tests {
         let ok = super::registered_model_path(&store, &dot_path.to_string_lossy())
             .await
             .unwrap();
-        assert_eq!(ok, canonical_reg);
+        assert_eq!(ok, registered);
 
         let _ = std::fs::remove_file(&unregistered);
         let _ = std::fs::remove_file(&registered);
+    }
+
+    fn row(path: &std::path::Path, summary: serde_json::Value) -> store::ModelInput {
+        store::ModelInput {
+            path: path.to_string_lossy().into_owned(),
+            repo: None,
+            file_name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            size_bytes: 128,
+            sha256: None,
+            gguf_summary: summary,
+            source: store::ModelSource::Import,
+        }
+    }
+
+    /// A model installed through a link (a Hugging Face cache entry points at `blobs/<sha>`,
+    /// which is no `.gguf` name) is loaded by the path its row has, the one the chats use.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_linked_model_is_loaded_by_the_path_it_is_installed_under() {
+        let store = store::Store::open_in_memory().unwrap();
+        let file = model_of(Some("qwen3"));
+        let blob = file.with_extension("");
+        std::fs::rename(&file, &blob).unwrap();
+        std::os::unix::fs::symlink(&blob, &file).unwrap();
+        store
+            .upsert_model(row(&file, serde_json::json!({})))
+            .await
+            .unwrap();
+        let ok = super::registered_model_path(&store, &file.to_string_lossy())
+            .await
+            .unwrap();
+        assert_eq!(ok, file);
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_file(&blob);
+    }
+
+    /// What a paired computer is not offered: a file whose own first bytes, or whose saved
+    /// kind, the runner cannot open as a chat.
+    #[tokio::test]
+    async fn models_that_cannot_open_are_not_offered_to_paired_computers() {
+        let store = store::Store::open_in_memory().unwrap();
+        let speech = model_of(Some("kokoro"));
+        let later = model_of(Some("futurearch"));
+        let chat = model_of(Some("qwen3"));
+        let gone = std::env::temp_dir().join(format!("gone-{}.gguf", uuid::Uuid::new_v4()));
+        for (path, summary) in [
+            (&speech, serde_json::json!({})),
+            (&later, serde_json::json!({})),
+            (&chat, serde_json::json!({})),
+            (&gone, serde_json::json!({"architecture": "kokoro"})),
+        ] {
+            store.upsert_model(row(path, summary)).await.unwrap();
+        }
+        let rows = store.list_models().await.unwrap();
+        let name = |p: &PathBuf| p.to_string_lossy().into_owned();
+        let found = super::models_that_cannot_open(&rows, false).await;
+        assert_eq!(
+            found,
+            [name(&speech), name(&later), name(&gone)]
+                .into_iter()
+                .collect()
+        );
+        // An engine that may know more kinds still opens no speech model.
+        let newer = super::models_that_cannot_open(&rows, true).await;
+        assert_eq!(newer, [name(&speech), name(&gone)].into_iter().collect());
+        for p in [&speech, &later, &chat] {
+            let _ = std::fs::remove_file(p);
+        }
+        assert!(include_str!("connect/mod.rs").contains("models_that_cannot_open("));
+    }
+
+    /// A load asked for by a paired computer or Hands Free goes through the same checks as the
+    /// app's own: refused before anything is stopped, and nothing done for the loaded model.
+    #[test]
+    fn a_load_for_connect_keeps_the_rules_of_a_load() {
+        let source = include_str!("models_cmd.rs").replace("\r\n", "\n");
+        let part = |start: &str| {
+            let body = &source[source.find(start).expect(start)..];
+            &body[..body.find("\n}\n").expect("its end")]
+        };
+        let connect = part("pub async fn load_local_model_for_connect(");
+        assert!(connect.contains("registered_model_path(&state.store, &path).await?"));
+        assert!(connect.contains("load_local_model_inner(&state, path, None, Some(true)).await"));
+        assert!(!connect.contains("run_load("));
+        let checked = part("pub(crate) async fn load_local_model_inner(");
+        let mut from = 0;
+        for step in [
+            "unknown_kind_refusal(&model, None, true)",
+            "loaded.same_launch(&plan.resolved)",
+            "join_load(&model, &plan.resolved)",
+            ".before_change(&state.model_busy",
+            "run_load(state, model, &plan).await",
+        ] {
+            from += checked[from..].find(step).expect(step) + step.len();
+        }
     }
 }

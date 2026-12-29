@@ -27,6 +27,8 @@ mod tests;
 pub const MAX_SYMBOLS_PER_FILE: usize = 2_000;
 /// Lines a definition's header may span before its body or its end is found.
 const HEADER_LINES: usize = 30;
+/// Lines a value may span inside `( )` or `[ ]`: a `memo(function () { … })`, a long table.
+const BRACKET_LINES: usize = 10_000;
 /// Lines given to a definition whose block has no end.
 const FALLBACK_LINES: usize = 40;
 /// Comment and attribute lines counted above a definition at most.
@@ -717,8 +719,10 @@ impl<'a> Scan<'a> {
         };
         let mut depth = 0i32;
         let mut seen_colon = false;
+        // Lines read that ended outside every bracket, and inside one.
+        let (mut plain, mut bracketed) = (0usize, 0usize);
         let (mut l, mut c) = (line, col);
-        while l < lines.len() && l - line <= HEADER_LINES {
+        while l < lines.len() && plain <= HEADER_LINES && bracketed <= BRACKET_LINES {
             let bytes = lines[l].as_bytes();
             while c < bytes.len() {
                 match bytes[c] {
@@ -745,10 +749,16 @@ impl<'a> Scan<'a> {
             if depth == 0 && self.lang.newline_ends() && !self.continues(l) {
                 return Extent { end: l, body: None };
             }
+            if depth == 0 {
+                plain += 1;
+            } else {
+                bracketed += 1;
+            }
             l += 1;
             c = 0;
         }
-        if l >= lines.len() {
+        // (A bracket that is never closed says nothing about the end.)
+        if l >= lines.len() && depth == 0 {
             return Extent {
                 end: lines.len().saturating_sub(1).max(line),
                 body: None,

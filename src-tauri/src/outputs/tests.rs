@@ -257,6 +257,51 @@ async fn a_range_of_lines_is_read_with_its_numbers_and_the_next_range() {
     );
 }
 
+/// Lines of minified text: with the lines around it a match can be more than a result has
+/// room for, and is still shown, within the budget.
+#[tokio::test]
+async fn grep_shows_the_match_among_long_lines() {
+    let store = Store::open_in_memory().expect("open");
+    let c = chat(&store).await;
+    let filler = "\"x\":1,".repeat(500);
+    let long = format!("{filler}\"Price\":42,{filler}");
+    let text = format!("{filler}\nshort\n{long}\n{filler}\n{filler}\n");
+    let id = stored(&store, c, &text).await;
+    for budget in [1000, 6000] {
+        let out = read(
+            &store,
+            ChatId(c),
+            &args(json!({"id": id, "grep": "price"})),
+            budget,
+        )
+        .await;
+        assert!(!out.is_error);
+        let out = out.joined_text();
+        assert!(out.len() <= budget, "{budget}: {}", out.len());
+        assert!(out.contains("\"Price\":42,"), "{budget}: {out}");
+        assert!(out.contains("- short\n"), "{budget}: {out}");
+    }
+}
+
+#[test]
+fn a_long_line_is_cut_around_the_match() {
+    // "İ" takes one byte more in lower case, so places in the two texts differ.
+    let filler = "İé,".repeat(1000);
+    let line = format!("Start{filler}Price{filler}End");
+    let part = part_of_line(&line, "price", 100);
+    assert!(part.len() <= 100 + 2 * "…".len(), "{part}");
+    assert!(part.starts_with('…') && part.ends_with('…'), "{part}");
+    assert!(part.contains("İé,Priceİé,"), "{part}");
+    let start = part_of_line(&line, "start", 100);
+    assert!(start.starts_with("Startİé,") && start.ends_with('…'));
+    let end = part_of_line(&line, "end", 100);
+    assert!(end.starts_with('…') && end.ends_with("İé,End"));
+    // A line around a match has none of its own: its start.
+    assert_eq!(part_of_line(&line, "missing", 100), start);
+    // More text than there is room for: its start.
+    assert!(part_of_line(&line, &filler.to_lowercase(), 50).starts_with("…İé,"));
+}
+
 #[tokio::test]
 async fn grep_returns_the_matching_lines_with_context_and_numbers() {
     let store = Store::open_in_memory().expect("open");

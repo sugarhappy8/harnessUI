@@ -644,6 +644,18 @@ export async function onDroppedPaths(handler: (paths: string[]) => void): Promis
   });
 }
 
+/** Where files held over the window are (CSS pixels), and null once they are let go or taken away.
+ *  Only the place: whoever takes them listens for the drop itself. */
+export async function onFilesOver(handler: (at: { x: number; y: number } | null) => void): Promise<UnlistenFn> {
+  const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+  return getCurrentWebview().onDragDropEvent((e) => {
+    if (e.payload.type === "leave" || e.payload.type === "drop") return handler(null);
+    // Windows gives screen pixels, the others the page's own.
+    const scale = /Windows/.test(navigator.userAgent) ? window.devicePixelRatio || 1 : 1;
+    handler({ x: e.payload.position.x / scale, y: e.payload.position.y / scale });
+  });
+}
+
 // 0.0.6 item 6 (WP10e; commands are WP10d's): llama.cpp's own measurement of where the
 // model would go with the unsaved choices `overrides` (nothing is saved, nothing loads;
 // values outside the lists are refused), and this computer's usage now (read on this
@@ -690,7 +702,11 @@ export const setConnectRelay = (args: import("./types").ConnectRelayArgs) =>
     ...(args.url !== undefined ? { url: args.url } : {}),
   });
 export const connectPairOpen = () => invoke<import("./types").PairWindowDto>("connect_pair_open");
-export const connectPairCancel = () => invoke<void>("connect_pair_cancel");
+/** `windowOnly`: close the code this computer shows, and leave its own try to pair alone. */
+export const connectPairCancel = (windowOnly = false) =>
+  windowOnly
+    ? invoke<void>("connect_pair_cancel", { windowOnly })
+    : invoke<void>("connect_pair_cancel");
 export const connectPairAnswer = (accept: boolean) => invoke<void>("connect_pair_answer", { accept });
 export const connectPairListNearby = () =>
   invoke<import("./types").NearbyPairComputerDto[]>("connect_pair_list_nearby");
@@ -771,7 +787,9 @@ export const deleteSavedPrompt = (id: string) => invoke<void>("delete_saved_prom
 export const restoreStarterPrompts = () =>
   invoke<import("./types").SavedPrompt[]>("restore_starter_prompts");
 export const listPromptTools = () => invoke<ToolDto[]>("list_prompt_tools");
-export const startChatWithPrompt = (id: string) => invoke<Chat>("start_chat_with_prompt", { id });
+/** `fallbackModelRef`: the model of the new chat when the prompt names none. */
+export const startChatWithPrompt = (id: string, fallbackModelRef: string | null = null) =>
+  invoke<Chat>("start_chat_with_prompt", { id, fallbackModelRef });
 
 // 0.6.5 (C5.4b): MCP prompts and resources.
 export const listMcpPrompts = () => invoke<import("./types").McpPromptInfo[]>("list_mcp_prompts");
@@ -803,8 +821,12 @@ export function onProjectsChanged(handler: () => void): Promise<UnlistenFn> {
 }
 
 // 0.6.5 (C1): Ask my folder / Library.
-export const libraryStatus = (libraryId?: number) =>
-  invoke<import("./types").LibraryStatus>("library_status", libraryId === undefined ? {} : { libraryId });
+/** `rescan` false: without having the folders looked through again when the last look is old. */
+export const libraryStatus = (libraryId?: number, rescan?: boolean) =>
+  invoke<import("./types").LibraryStatus>("library_status", {
+    ...(libraryId === undefined ? {} : { libraryId }),
+    ...(rescan === undefined ? {} : { rescan }),
+  });
 export const libraryRescan = () => invoke<import("./types").LibraryStatus>("library_rescan");
 export const librarySetPaused = (paused: boolean) =>
   invoke<import("./types").LibraryStatus>("library_set_paused", { paused });
@@ -903,7 +925,7 @@ export const scheduleDelete = (id: number) => invoke<boolean>("schedule_delete",
 export const scheduleSetPaused = (id: number, paused: boolean) =>
   invoke<void>("schedule_set_paused", { id, paused });
 export const scheduleRuns = (scheduleId: number, limit?: number) =>
-  invoke<import("./types").ScheduleRun[]>("schedule_runs", { scheduleId, limit: limit ?? 20 });
+  invoke<import("./types").ScheduleRun[]>("schedule_runs", { id: scheduleId, limit: limit ?? 20 });
 export const scheduleRunNow = (id: number) => invoke<{ chatId: number }>("schedule_run_now", { id });
 export function onSchedulesChanged(handler: () => void): Promise<UnlistenFn> {
   return listen<void>("schedules-changed", () => handler());

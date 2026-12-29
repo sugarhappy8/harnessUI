@@ -8,6 +8,8 @@
 //! - Duplicate wall-clock slots are prevented by the `schedule_runs_once` unique index.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Zoned;
@@ -18,9 +20,10 @@ use store::{
     ChatId, NewSchedule, RecordRunOutcome, Schedule, SchedulePatch, ScheduleRule, ScheduleRuleKind,
     ScheduleRun, ScheduleRunKind, ScheduleRunState,
 };
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::dto::{RuntimeStateDto, RuntimeStatusDto};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -32,6 +35,81 @@ const TICK_EVERY: Duration = Duration::from_secs(30);
 
 /// A due slot older than this is marked missed rather than started automatically.
 pub const MISSED_AFTER_SECS: i64 = 10 * 60;
+
+/// Held from before a run is recorded until it has ended: only one runs at a time, and a
+/// reply slot is taken only once its model has loaded, which can take minutes.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Holds a [`RUNNING`] flag until dropped.
+struct RunGate(&'static AtomicBool);
+
+impl RunGate {
+    fn take(flag: &'static AtomicBool) -> Option<Self> {
+        // Not `then_some`: a gate made for a refused run would free the flag as it is dropped.
+        (!flag.swap(true, Ordering::AcqRel)).then(|| Self(flag))
+    }
+}
+
+impl Drop for RunGate {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Whether a task on the local model at `path` has to load it first: a model that failed or is
+/// still starting keeps its path in `status` too.
+fn needs_load(status: &RuntimeStatusDto, path: &str) -> bool {
+    status.state != RuntimeStateDto::Ready || status.model_path.as_deref() != Some(path)
+}
+
+/// Whether loading `path` takes another model out of memory.
+fn unloads_other(status: &RuntimeStatusDto, path: &str) -> bool {
+    matches!(
+        status.state,
+        RuntimeStateDto::Ready | RuntimeStateDto::Starting
+    ) && status.model_path.as_deref().is_some_and(|p| p != path)
+}
+
+/// Whether `sched` has to wait: a reply or another task is running, or its model has to be
+/// loaded while something (a voice reply, a check, Hands Free) uses the one that is.
+fn must_wait(state: &AppState, sched: &Schedule) -> bool {
+    state.generation.running_chat().is_some()
+        || RUNNING.load(Ordering::Acquire)
+        || (state.model_busy.is_busy()
+            && sched
+                .model_ref
+                .strip_prefix("local:")
+                .is_some_and(|path| needs_load(&state.runtime.status(), path)))
+}
+
+/// Why a turn that ended with `status` (`TurnStreamEvent::Finished`) did not do the task.
+fn unfinished_reason(status: Option<&str>) -> Option<String> {
+    status.filter(|s| *s != "complete").map(str::to_string)
+}
+
+/// The status in a stream event, when it is the turn's `finished` event.
+fn finished_status(event: &InvokeResponseBody) -> Option<String> {
+    let InvokeResponseBody::Json(event) = event else {
+        return None;
+    };
+    // The deltas are many: only the last event is parsed.
+    if !event.contains("\"finished\"") {
+        return None;
+    }
+    let event: serde_json::Value = serde_json::from_str(event).ok()?;
+    (event["type"] == "finished")
+        .then(|| event["status"].as_str().map(str::to_string))
+        .flatten()
+}
+
+fn busy_error() -> AppError {
+    AppError::new(
+        "busy",
+        "A reply is already being generated.",
+        "Wait for it to finish or press Stop.",
+        String::new(),
+    )
+}
 
 /// DTO returned by `schedules_list`.
 #[derive(Debug, Clone, Serialize)]
@@ -218,7 +296,7 @@ async fn tick_once(app: &AppHandle) {
         }
         let age_secs = (now_ms - slot.timestamp_ms) / 1000;
         if age_secs > MISSED_AFTER_SECS {
-            let reason = if state.generation.running_chat().is_some() {
+            let reason = if must_wait(&state, &sched) {
                 "busy"
             } else {
                 "closed"
@@ -238,8 +316,8 @@ async fn tick_once(app: &AppHandle) {
             }
             continue;
         }
-        // Within the 10-minute window: if a reply is already running, wait for the next tick.
-        if state.generation.running_chat().is_some() {
+        // Within the 10-minute window: if it cannot start yet, wait for the next tick.
+        if must_wait(&state, &sched) {
             continue;
         }
         let app_clone = app.clone();
@@ -268,13 +346,11 @@ async fn execute_run(
 ) -> AppResult<ChatId> {
     let state = app.state::<AppState>();
     if state.generation.running_chat().is_some() {
-        return Err(AppError::new(
-            "busy",
-            "A reply is already being generated.",
-            "Wait for it to finish or press Stop.",
-            String::new(),
-        ));
+        return Err(busy_error());
     }
+    let Some(_gate) = RunGate::take(&RUNNING) else {
+        return Err(busy_error());
+    };
 
     let run_id = match state
         .store
@@ -306,14 +382,18 @@ async fn execute_run(
                 "The model file for this scheduled task is missing.",
             ));
         }
-        let current_loaded = state.runtime.status().model_path;
-        if current_loaded.as_deref() != Some(path) {
-            if current_loaded.is_some() {
-                unloaded_other = true;
-            }
-            if let Err(err) =
-                crate::models_cmd::load_local_model_inner(&state, path.to_string(), None, None)
-                    .await
+        let status = state.runtime.status();
+        if needs_load(&status, path) {
+            unloaded_other = unloads_other(&status, path);
+            // Nobody asked for this load just now: it waits for whatever uses the model
+            // instead of stopping it.
+            if let Err(err) = crate::models_cmd::load_local_model_inner(
+                &state,
+                path.to_string(),
+                None,
+                Some(true),
+            )
+            .await
             {
                 let _ = state
                     .store
@@ -348,14 +428,31 @@ async fn execute_run(
     };
 
     // Create the new chat with snapshotted settings and `startedBy: "schedule"`.
-    let chat_id = state
+    let chat_id = match state
         .store
         .create_chat(store::NewChat {
             title: sched.name.clone(),
             model_ref: Some(sched.model_ref.clone()),
             system_prompt: sched.system_prompt.clone(),
         })
-        .await?;
+        .await
+    {
+        Ok(id) => id,
+        Err(err) => {
+            let app_err = AppError::from(err);
+            let _ = state
+                .store
+                .finish_schedule_run(
+                    run_id,
+                    ScheduleRunState::Skipped,
+                    Some(app_err.code.clone()),
+                    unloaded_other,
+                )
+                .await;
+            emit_changed(app);
+            return Err(app_err);
+        }
+    };
 
     let mut prefs: crate::turns::ChatTools =
         serde_json::from_value(sched.tool_prefs.clone()).unwrap_or_default();
@@ -374,19 +471,20 @@ async fn execute_run(
         )
         .await;
 
-    // Copy per-chat approved folders and project membership from source chat if it still exists.
+    // Copy per-chat approved folders BEFORE setting project membership so `set_chat_project`
+    // sees the working folder as approved and does not clear it to NULL.
     if let Some(src_id) = sched.source_chat_id {
-        if let Ok(Some(src_chat)) = state.store.get_chat(src_id).await
-            && let Some(pid) = src_chat.project_id
-        {
-            let _ = state.store.set_chat_project(chat_id, Some(pid)).await;
-        }
         if let Ok(folders) = state.store.approved_folders_for_chat(src_id).await {
             for f in folders {
                 if f.chat_id == Some(src_id) {
                     let _ = state.store.add_approved_folder(f.path, Some(chat_id)).await;
                 }
             }
+        }
+        if let Ok(Some(src_chat)) = state.store.get_chat(src_id).await
+            && let Some(pid) = src_chat.project_id
+        {
+            let _ = state.store.set_chat_project(chat_id, Some(pid)).await;
         }
     }
 
@@ -412,7 +510,7 @@ async fn execute_run(
         }
     };
 
-    let user_msg_id = state
+    let user_msg_id = match state
         .store
         .insert_message(store::NewMessage {
             chat_id,
@@ -424,16 +522,73 @@ async fn execute_run(
             model_ref: None,
             search_text: sched.prompt.clone(),
         })
-        .await?;
+        .await
+    {
+        Ok(id) => id,
+        Err(err) => {
+            let app_err = AppError::from(err);
+            drop(slot);
+            let _ = state.store.delete_chat(chat_id).await;
+            let _ = state
+                .store
+                .finish_schedule_run(
+                    run_id,
+                    ScheduleRunState::Skipped,
+                    Some(app_err.code.clone()),
+                    unloaded_other,
+                )
+                .await;
+            emit_changed(app);
+            return Err(app_err);
+        }
+    };
     let _ = state.store.set_schedule_run_chat(run_id, chat_id).await;
     emit_changed(app);
 
-    let chat = state
-        .store
-        .get_chat(chat_id)
-        .await?
-        .ok_or_else(|| AppError::not_found("chat"))?;
-    let drop_channel: Channel<crate::turns::TurnStreamEvent> = Channel::new(|_| Ok(()));
+    let chat = match state.store.get_chat(chat_id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            let app_err = AppError::not_found("chat");
+            drop(slot);
+            let _ = state.store.delete_chat(chat_id).await;
+            let _ = state
+                .store
+                .finish_schedule_run(
+                    run_id,
+                    ScheduleRunState::Skipped,
+                    Some(app_err.code.clone()),
+                    unloaded_other,
+                )
+                .await;
+            emit_changed(app);
+            return Err(app_err);
+        }
+        Err(err) => {
+            let app_err = AppError::from(err);
+            drop(slot);
+            let _ = state.store.delete_chat(chat_id).await;
+            let _ = state
+                .store
+                .finish_schedule_run(
+                    run_id,
+                    ScheduleRunState::Skipped,
+                    Some(app_err.code.clone()),
+                    unloaded_other,
+                )
+                .await;
+            emit_changed(app);
+            return Err(app_err);
+        }
+    };
+    // A turn that failed or stopped at a limit is `Ok` too: only its last event says so.
+    let ended: Arc<Mutex<Option<String>>> = Arc::default();
+    let ended_in = ended.clone();
+    let events: Channel<crate::turns::TurnStreamEvent> = Channel::new(move |event| {
+        if let Some(status) = finished_status(&event) {
+            *ended_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(status);
+        }
+        Ok(())
+    });
     let cancel = slot.cancel.clone();
     let res = crate::chat::generate_with_options(
         app,
@@ -447,14 +602,14 @@ async fn execute_run(
             keep_leaf: false,
             scheduled: true,
         },
-        drop_channel,
+        events,
         slot,
     )
     .await;
 
     let reason = match &res {
         Ok(()) if cancel.is_cancelled() => Some("stopped".into()),
-        Ok(()) => None,
+        Ok(()) => unfinished_reason(ended.lock().unwrap_or_else(|e| e.into_inner()).as_deref()),
         Err(e) => Some(e.code.clone()),
     };
     let _ = state
@@ -611,9 +766,13 @@ pub async fn schedule_runs(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     id: i64,
+    limit: Option<u32>,
 ) -> AppResult<Vec<ScheduleRunDto>> {
     crate::commands::only_main_window(window.label())?;
-    let runs = state.store.list_schedule_runs(id, 20).await?;
+    let lim = limit
+        .unwrap_or(20)
+        .clamp(1, store::MAX_RUNS_PER_SCHEDULE as u32);
+    let runs = state.store.list_schedule_runs(id, lim).await?;
     Ok(runs.into_iter().map(ScheduleRunDto::from).collect())
 }
 
@@ -694,5 +853,139 @@ mod tests {
         let wednesday = zoned("UTC", 2026, 12, 16, 10, 0);
         let slot = latest_due_before(&rule, created, &wednesday).expect("monday slot");
         assert_eq!(slot.key, "2026-12-14T07:30");
+    }
+
+    fn status(state: RuntimeStateDto, path: Option<&str>) -> RuntimeStatusDto {
+        RuntimeStatusDto {
+            state,
+            model_path: path.map(str::to_string),
+            ..RuntimeStatusDto::default()
+        }
+    }
+
+    /// A model that failed or is still starting is loaded, not used as it is.
+    #[test]
+    fn only_a_model_that_is_ready_is_used_without_a_load() {
+        use RuntimeStateDto::{Failed, Ready, Starting, Stopped, Stopping};
+        assert!(!needs_load(&status(Ready, Some("/a.gguf")), "/a.gguf"));
+        assert!(needs_load(&status(Ready, Some("/b.gguf")), "/a.gguf"));
+        for state in [Failed, Starting, Stopped, Stopping] {
+            assert!(needs_load(&status(state, Some("/a.gguf")), "/a.gguf"));
+        }
+        assert!(unloads_other(&status(Ready, Some("/b.gguf")), "/a.gguf"));
+        // A model that failed is not in memory any more.
+        assert!(!unloads_other(&status(Failed, Some("/b.gguf")), "/a.gguf"));
+        assert!(!unloads_other(
+            &status(Starting, Some("/a.gguf")),
+            "/a.gguf"
+        ));
+        assert!(!unloads_other(&status(Stopped, None), "/a.gguf"));
+    }
+
+    #[test]
+    fn one_task_runs_at_a_time() {
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        let first = RunGate::take(&FLAG).expect("free");
+        assert!(RunGate::take(&FLAG).is_none());
+        // The refused one did not free it.
+        assert!(RunGate::take(&FLAG).is_none());
+        drop(first);
+        assert!(RunGate::take(&FLAG).is_some());
+    }
+
+    /// The scheduler waits for the model instead of stopping what uses it.
+    #[test]
+    fn a_scheduled_load_stops_nothing() {
+        let source = include_str!("schedule.rs");
+        let call = source
+            .split("load_local_model_inner(")
+            .nth(1)
+            .and_then(|s| s.split(".await").next())
+            .expect("the scheduler's load");
+        assert!(call.contains("Some(true)"), "{call}");
+    }
+
+    #[test]
+    fn a_turn_that_did_not_complete_is_not_done() {
+        let sent = |status: &str| {
+            let event = crate::turns::TurnStreamEvent::Finished {
+                status: status.into(),
+                message: None,
+            };
+            finished_status(&InvokeResponseBody::Json(
+                serde_json::to_string(&event).unwrap(),
+            ))
+        };
+        assert_eq!(unfinished_reason(sent("complete").as_deref()), None);
+        for status in ["error", "stepCap", "mistakes", "loop", "stopped"] {
+            assert_eq!(
+                unfinished_reason(sent(status).as_deref()).as_deref(),
+                Some(status)
+            );
+        }
+        // A reply that only quotes the event is not the event.
+        let text = crate::turns::TurnStreamEvent::Content {
+            text: r#"{"type":"finished","status":"error"} "finished""#.into(),
+        };
+        assert_eq!(
+            finished_status(&InvokeResponseBody::Json(
+                serde_json::to_string(&text).unwrap()
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn schedule_save_input_deserializes_frontend_camel_case_payload() {
+        let raw = json!({
+            "id": null,
+            "sourceChatId": 1,
+            "name": "Check",
+            "prompt": "Hi",
+            "rule": { "kind": "weekly", "weekday": 2, "time": "09:30" }
+        });
+        let input: ScheduleSaveInput = serde_json::from_value(raw).expect("deserialize");
+        assert_eq!(input.id, None);
+        assert_eq!(input.source_chat_id, Some(1));
+        assert_eq!(input.name, "Check");
+        assert_eq!(input.prompt, "Hi");
+        assert_eq!(input.rule.kind, ScheduleRuleKind::Weekly);
+        assert_eq!(input.rule.weekday, Some(2));
+        assert_eq!(input.rule.time, "09:30");
+    }
+
+    #[tokio::test]
+    async fn copying_approved_folders_before_set_chat_project_preserves_working_folder() {
+        let s = store::Store::open_in_memory().expect("open");
+        let project = s.create_project("Work".into()).await.expect("project");
+        let folder = std::env::temp_dir()
+            .canonicalize()
+            .expect("canonical temp")
+            .display()
+            .to_string();
+        let chat_id = s
+            .create_chat(store::NewChat {
+                title: "Scheduled".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat");
+        s.update_chat(
+            chat_id,
+            store::ChatPatch {
+                working_folder: Some(Some(folder.clone())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("set working_folder");
+        s.add_approved_folder(folder.clone(), Some(chat_id))
+            .await
+            .expect("approve");
+        s.set_chat_project(chat_id, Some(project.id))
+            .await
+            .expect("assign project");
+        let chat = s.get_chat(chat_id).await.expect("get").expect("chat");
+        assert_eq!(chat.working_folder.as_deref(), Some(folder.as_str()));
     }
 }

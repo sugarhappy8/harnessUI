@@ -273,6 +273,28 @@ fn a_method_is_found_by_its_qualified_name_and_the_nearest_line() {
 }
 
 #[test]
+fn a_namespace_is_found_by_its_whole_path() {
+    let s = setup();
+    let c = chat(&s);
+    std::fs::write(
+        s.root.join("a.cs"),
+        "namespace Foo.Bar {\n    class Bar {\n    }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(s.root.join("a.cpp"), "namespace a::b {\nint x;\n}\n").unwrap();
+    for (path, name, lines) in [("a.cs", "Foo.Bar", "1-4"), ("a.cpp", "a::b", "1-3")] {
+        let req = MentionRequest {
+            symbol: Some(name.into()),
+            kind: Some("module".into()),
+            line: Some(1),
+            ..file(path)
+        };
+        let r = resolve(&req, &c, 10_000).unwrap();
+        assert!(r.text.contains(lines), "{name}: {}", r.text);
+    }
+}
+
+#[test]
 fn names_are_relative_to_the_working_folder_or_start_with_the_folder_name() {
     let roots = vec!["/w/app".to_string(), "/w/lib".to_string()];
     assert_eq!(

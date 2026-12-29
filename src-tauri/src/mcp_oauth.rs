@@ -9,6 +9,7 @@
 //! - Deleting an MCP server signs it out first.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -44,38 +45,66 @@ pub struct McpSignInEventDto {
 /// Tracks active sign-in flows by `server_id` so Cancel or a second Sign in stops the earlier one.
 #[derive(Default)]
 pub struct McpOAuthFlows {
-    active: Mutex<HashMap<i64, CancellationToken>>,
+    active: Mutex<HashMap<i64, Flow>>,
+    /// The id of the newest flow.
+    last_id: AtomicU64,
+}
+
+/// One running sign-in. Tokens cannot be told apart, so each flow has a number.
+struct Flow {
+    id: u64,
+    cancel: CancellationToken,
 }
 
 impl McpOAuthFlows {
-    fn begin(&self, server_id: i64) -> CancellationToken {
-        let token = CancellationToken::new();
+    /// Registers a sign-in and returns its number and what cancels it.
+    fn begin(&self, server_id: i64) -> (u64, CancellationToken) {
+        let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let cancel = CancellationToken::new();
+        let flow = Flow {
+            id,
+            cancel: cancel.clone(),
+        };
         if let Ok(mut map) = self.active.lock()
-            && let Some(prev) = map.insert(server_id, token.clone())
+            && let Some(prev) = map.insert(server_id, flow)
         {
-            prev.cancel();
+            prev.cancel.cancel();
         }
-        token
+        (id, cancel)
     }
 
-    fn cancel(&self, server_id: i64) -> bool {
+    pub(crate) fn cancel(&self, server_id: i64) -> bool {
         if let Ok(mut map) = self.active.lock()
             && let Some(prev) = map.remove(&server_id)
         {
-            prev.cancel();
+            prev.cancel.cancel();
             return true;
         }
         false
     }
 
-    fn finish(&self, server_id: i64, token: &CancellationToken) {
+    /// Flow `id` ended. `false` when it was no longer registered: it was cancelled, or a
+    /// newer sign-in took its place (which stays registered).
+    fn finish(&self, server_id: i64, id: u64) -> bool {
         if let Ok(mut map) = self.active.lock()
-            && map
-                .get(&server_id)
-                .is_some_and(|cur| std::ptr::eq(cur, token) || cur.is_cancelled())
+            && map.get(&server_id).is_some_and(|cur| cur.id == id)
         {
             map.remove(&server_id);
+            return true;
         }
+        false
+    }
+}
+
+/// What `work` gives, or `None` as soon as `cancel` is cancelled.
+async fn unless_cancelled<T>(
+    cancel: &CancellationToken,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => None,
+        done = work => Some(done),
     }
 }
 
@@ -123,6 +152,28 @@ fn save_record(
     secrets
         .set(&secret_key(server_id), &raw)
         .map_err(|e| AppError::internal(format!("Could not save sign-in to the keychain: {e}")))
+}
+
+/// Saves what a sign-in brought, unless it was cancelled or its server removed meanwhile: then
+/// nothing is kept and `false` comes back. The server is looked for after the save: one
+/// removed from there on deletes the entry itself ([`sign_out_server`]).
+async fn save_signed_in(
+    store: &store::Store,
+    secrets: &dyn store::secrets::SecretStore,
+    server_id: i64,
+    record: &OAuthTokenRecord,
+    cancel: &CancellationToken,
+) -> AppResult<bool> {
+    if cancel.is_cancelled() {
+        return Ok(false);
+    }
+    save_record(secrets, server_id, record)?;
+    let row = store.get_mcp_server(store::McpServerId(server_id)).await;
+    if matches!(row, Ok(None)) {
+        let _ = secrets.delete(&secret_key(server_id));
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 #[async_trait]
@@ -195,6 +246,23 @@ fn app_user_agent(app: &AppHandle) -> String {
     format!("{}/{}", app.package_info().name, app.package_info().version)
 }
 
+/// The address a sign-in is for. One with a `${secret:…}` in it is refused: the token would
+/// belong to an address that is never connected to, and with the secret filled in it would be
+/// sent to the authorization server and shown in the browser.
+fn sign_in_url(cfg: &mcp_host::ServerConfig) -> AppResult<Url> {
+    let mcp_host::ServerConfig::Http { url, .. } = cfg else {
+        return Err(AppError::bad_request(
+            "Sign-in is only for hosted HTTP MCP servers.",
+        ));
+    };
+    if mcp_host::secrets::has_placeholder(url) {
+        return Err(AppError::bad_request(
+            "Sign-in is not available for a server whose address contains a saved secret. Move the secret to a header, or remove it from the address.",
+        ));
+    }
+    Url::parse(url).map_err(|_| AppError::bad_request("This server's address is not a valid URL."))
+}
+
 #[tauri::command]
 pub async fn mcp_sign_in(
     window: tauri::WebviewWindow,
@@ -213,16 +281,7 @@ pub async fn mcp_sign_in(
         .ok_or_else(|| AppError::not_found("MCP server"))?;
     let cfg: mcp_host::ServerConfig =
         serde_json::from_value(row.config.clone()).map_err(AppError::internal)?;
-    let raw_url = match &cfg {
-        mcp_host::ServerConfig::Http { url, .. } => url.clone(),
-        _ => {
-            return Err(AppError::bad_request(
-                "Sign-in is only for hosted HTTP MCP servers.",
-            ));
-        }
-    };
-    let mcp_url = Url::parse(&raw_url)
-        .map_err(|_| AppError::bad_request("This server's address is not a valid URL."))?;
+    let mcp_url = sign_in_url(&cfg)?;
     let http = NetOAuthHttp::new(app_user_agent(&app));
     let discovered = discover(&http, &mcp_url)
         .await
@@ -241,11 +300,11 @@ pub async fn mcp_sign_in(
         .map_err(|e| AppError::bad_request(e.to_string()))?;
     validate_browser_url(&auth_url, &host).map_err(|e| AppError::bad_request(e.to_string()))?;
 
-    let cancel = flows.begin(server_id);
+    let (flow, cancel) = flows.begin(server_id);
     emit_sign_in(&app, server_id, "waiting", Some(host.clone()), None);
 
     if let Err(err) = app.opener().open_url(auth_url.as_str(), None::<&str>) {
-        flows.finish(server_id, &cancel);
+        flows.finish(server_id, flow);
         let msg = format!("Could not open your browser for sign-in: {err}");
         emit_sign_in(
             &app,
@@ -259,20 +318,18 @@ pub async fn mcp_sign_in(
 
     let app_bg = app.clone();
     let secrets = state.secrets.clone();
+    let store = state.store.clone();
     let host_ref = state.host.clone();
     let server_name = row.name.clone();
     let host_bg = host.clone();
     tauri::async_runtime::spawn(async move {
-        let res = listener
+        let waited = listener
             .wait_for_code(&pkce.state, CALLBACK_TIMEOUT, cancel.clone())
             .await;
-        if let Some(f) = app_bg.try_state::<McpOAuthFlows>() {
-            f.finish(server_id, &cancel);
-        }
-        match res {
+        let (mut ended, error) = match waited {
             Ok(code) => {
                 let now_ms = jiff::Timestamp::now().as_millisecond();
-                match exchange_code(
+                let exchange = exchange_code(
                     &http,
                     &discovered,
                     &client_id,
@@ -281,56 +338,41 @@ pub async fn mcp_sign_in(
                     &code,
                     &pkce.verifier,
                     now_ms,
-                )
-                .await
-                {
-                    Ok(record) => {
-                        if let Err(err) = save_record(secrets.as_ref(), server_id, &record) {
-                            emit_sign_in(
-                                &app_bg,
-                                server_id,
-                                "failed",
-                                Some(host_bg),
-                                Some(err.message),
-                            );
-                            return;
+                );
+                match unless_cancelled(&cancel, exchange).await {
+                    None => ("cancelled", None),
+                    Some(Ok(record)) => {
+                        let saved =
+                            save_signed_in(&store, secrets.as_ref(), server_id, &record, &cancel);
+                        match saved.await {
+                            Ok(true) => ("signedIn", None),
+                            Ok(false) => ("cancelled", None),
+                            Err(err) => ("failed", Some(err.message)),
                         }
-                        let _ = host_ref.restart(&server_name).await;
-                        emit_sign_in(&app_bg, server_id, "signedIn", Some(host_bg), None);
-                        let _ = app_bg.emit_to(crate::MAIN_WINDOW, "mcp-changed", server_name);
                     }
-                    Err(err) => {
-                        emit_sign_in(
-                            &app_bg,
-                            server_id,
-                            "failed",
-                            Some(host_bg),
-                            Some(err.to_string()),
-                        );
-                    }
+                    Some(Err(err)) => ("failed", Some(err.to_string())),
                 }
             }
-            Err(OAuthError::Cancelled) => {
-                emit_sign_in(&app_bg, server_id, "cancelled", Some(host_bg), None);
-            }
-            Err(OAuthError::TimedOut) => {
-                emit_sign_in(
-                    &app_bg,
-                    server_id,
-                    "timedOut",
-                    Some(host_bg),
-                    Some(OAuthError::TimedOut.to_string()),
-                );
-            }
-            Err(err) => {
-                emit_sign_in(
-                    &app_bg,
-                    server_id,
-                    "failed",
-                    Some(host_bg),
-                    Some(err.to_string()),
-                );
-            }
+            Err(OAuthError::Cancelled) => ("cancelled", None),
+            Err(OAuthError::TimedOut) => ("timedOut", Some(OAuthError::TimedOut.to_string())),
+            Err(err) => ("failed", Some(err.to_string())),
+        };
+        // Only now is the flow over: until its token is saved, Cancel stops it.
+        let still_wanted = app_bg
+            .try_state::<McpOAuthFlows>()
+            .is_none_or(|flows| flows.finish(server_id, flow));
+        if ended == "signedIn" && !still_wanted {
+            // Cancelled between the save and here.
+            let _ = secrets.delete(&secret_key(server_id));
+            ended = "cancelled";
+        }
+        let signed_in = ended == "signedIn";
+        if signed_in {
+            let _ = host_ref.restart(&server_name).await;
+        }
+        emit_sign_in(&app_bg, server_id, ended, Some(host_bg), error);
+        if signed_in {
+            let _ = app_bg.emit_to(crate::MAIN_WINDOW, "mcp-changed", server_name);
         }
     });
 
@@ -393,6 +435,96 @@ mod tests {
         assert!(obj.contains_key("error"));
         assert!(!json.contains("token"));
         assert!(!json.contains("code"));
+    }
+
+    #[test]
+    fn a_server_with_a_secret_in_its_address_has_no_sign_in() {
+        let url_of = |config: serde_json::Value| {
+            sign_in_url(&serde_json::from_value(config).unwrap()).map_err(|e| e.message)
+        };
+        let plain = url_of(serde_json::json!({"type": "http", "url": "https://mcp.example.com"}));
+        assert_eq!(plain.unwrap().as_str(), "https://mcp.example.com/");
+        for url in [
+            "https://mcp.example.com/${secret:key}/mcp",
+            "https://mcp.example.com/mcp?key=${secret:key}",
+        ] {
+            let refused = url_of(serde_json::json!({ "type": "http", "url": url })).unwrap_err();
+            assert!(refused.contains("contains a saved secret"), "{refused}");
+        }
+        assert!(url_of(serde_json::json!({"type": "stdio", "command": "npx"})).is_err());
+    }
+
+    /// A sign-in finished after its server was removed, or after Cancel, keeps no token.
+    #[tokio::test]
+    async fn a_sign_in_of_a_removed_server_keeps_nothing() {
+        let store = store::Store::open_in_memory().unwrap();
+        let secrets = store::secrets::MemorySecretStore::default();
+        let id = store
+            .upsert_mcp_server(store::McpServerInput {
+                name: "hosted".into(),
+                config: serde_json::json!({}),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let record = OAuthTokenRecord {
+            client_id: "c".into(),
+            client_secret: None,
+            access_token: "a".into(),
+            refresh_token: None,
+            expires_at_ms: None,
+            token_endpoint: "https://auth.example.com/token".into(),
+            revocation_endpoint: None,
+            resource: "https://mcp.example.com/".into(),
+            auth_host: "auth.example.com".into(),
+        };
+        let save = |id: i64, cancel: CancellationToken| {
+            let (store, secrets, record) = (&store, &secrets, &record);
+            async move {
+                save_signed_in(store, secrets, id, record, &cancel)
+                    .await
+                    .unwrap()
+            }
+        };
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        assert!(!save(id.0, cancelled).await);
+        assert!(load_record(&secrets, id.0).is_none());
+        assert!(save(id.0, CancellationToken::new()).await);
+        assert!(load_record(&secrets, id.0).is_some());
+        assert!(!save(id.0 + 1, CancellationToken::new()).await);
+        assert!(load_record(&secrets, id.0 + 1).is_none());
+    }
+
+    /// An ended sign-in is no longer registered, so a later Cancel has nothing to cancel; one
+    /// that still runs can be cancelled, and an older one ending leaves the newer registered.
+    #[test]
+    fn a_flow_is_registered_until_it_ends() {
+        let flows = McpOAuthFlows::default();
+        let (first, first_cancel) = flows.begin(4);
+        assert!(flows.finish(4, first));
+        assert!(!flows.cancel(4), "an ended sign-in stayed registered");
+        assert!(!first_cancel.is_cancelled());
+
+        let (second, second_cancel) = flows.begin(4);
+        let (third, third_cancel) = flows.begin(4);
+        assert!(second_cancel.is_cancelled());
+        assert!(!flows.finish(4, second));
+        assert!(!third_cancel.is_cancelled());
+        assert!(flows.cancel(4));
+        assert!(third_cancel.is_cancelled());
+        assert!(!flows.finish(4, third), "a cancelled sign-in is not wanted");
+    }
+
+    /// Cancel ends the exchange of the code for a token, however long the server takes.
+    #[tokio::test]
+    async fn cancel_stops_the_token_exchange() {
+        let cancel = CancellationToken::new();
+        assert_eq!(unless_cancelled(&cancel, async { 7 }).await, Some(7));
+        let waiting = unless_cancelled(&cancel, std::future::pending::<()>());
+        let (ended, ()) = tokio::join!(waiting, async { cancel.cancel() });
+        assert_eq!(ended, None);
+        assert_eq!(unless_cancelled(&cancel, async { 7 }).await, None);
     }
 
     #[tokio::test]

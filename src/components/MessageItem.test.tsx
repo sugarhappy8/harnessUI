@@ -1168,9 +1168,8 @@ describe("the error of a chat that is too long (0.5.0 B3)", () => {
       const notice = screen.getByRole("status");
       expect(notice.textContent, code).toContain(tooLong.message);
       expect(screen.queryByRole("alert"), code).toBeNull();
-      const tile = notice.querySelector("span.grid") as HTMLElement;
-      expect(tile.className, code).toContain("bg-warning/10");
-      expect(tile.className, code).not.toContain("bg-danger/10");
+      const tile = notice.querySelector("span.icon-tile") as HTMLElement;
+      expect(tile.dataset.tone, code).toBe("warning");
       cleanup();
     }
     // Any other error stays the alert.

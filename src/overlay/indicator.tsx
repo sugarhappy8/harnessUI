@@ -33,14 +33,14 @@ function Indicator() {
     };
   }, []);
   return (
-    <div className="flex h-screen items-center justify-between gap-3 rounded-full border-2 border-danger bg-bg/95 px-4 text-sm shadow-lg">
+    <div className="flex h-screen items-center justify-between gap-3 rounded-full border-2 border-danger bg-surface px-4 text-sm text-fg">
       <span>
         {INDICATOR.prefix} <span className="font-mono">{hotkey}</span> {INDICATOR.suffix}
       </span>
       <button
         type="button"
         onClick={() => void invoke("overlay_stop").catch(() => undefined)}
-        className="rounded-full bg-danger px-3 py-1 font-medium text-danger-fg hover:bg-danger-hover"
+        className="shrink-0 rounded-full bg-danger px-3 py-1 font-medium text-danger-fg hover:bg-danger-hover"
       >
         {INDICATOR.stop}
       </button>

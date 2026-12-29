@@ -1,7 +1,8 @@
 //! A summary of a whole chat, for a new chat to start from ([`super::super::summarise_chat`]).
 //!
 //! It is the loop's own stage 2 ([`Turn::summarise`]): the same request, fit checks, folding of
-//! an earlier summary and cut to the cap, run until every earlier message is covered. What
+//! an earlier summary and cut to the cap, run until every earlier message is covered, with
+//! tool results shortened (stage 1) only when a turn is too long with them whole. What
 //! differs is only what is summarised: the loop keeps recent turns verbatim, this summarises
 //! all of them. No tool runs and nothing is asked or recorded.
 
@@ -49,14 +50,20 @@ impl Turn<'_> {
             ));
         }
         self.measure().await?;
-        for _ in 0..MAX_SUMMARY_ROUNDS {
+        // As many rounds as the chat needs, however long it is: nothing is kept of a summary
+        // that does not cover all of it. Each round covers at least one more message.
+        while self.earlier_skip < self.earlier.len() {
             if self.cancel.is_cancelled() {
                 return Err(TurnStatus::Stopped);
             }
-            if !self.summarise().await? {
-                break;
+            // Tool results are shortened when a turn is too long with them whole (stage 1 of
+            // the loop, which always runs before stage 2 there).
+            if self.can_shorten_earlier()
+                && matches!(self.plan_summary().await?, SummaryPlan::DoesNotFit)
+            {
+                self.stub_earlier = true;
             }
-            if self.earlier_skip >= self.earlier.len() {
+            if !self.summarise().await? {
                 break;
             }
         }

@@ -473,15 +473,7 @@ pub async fn hub_repo(
             estimate,
         )
         .await;
-        let installed = match models::download::destination(&dir, &detail.id, &v.first_file().path)
-        {
-            Ok(dest) => state
-                .store
-                .model_by_path(&dest.display().to_string())
-                .await?
-                .is_some(),
-            Err(_) => false,
-        };
+        let installed = variant_installed(&on_computer, &dir, &detail.id, v);
         variants.push(VariantView {
             label: v.label.clone(),
             files: v.files.clone(),
@@ -518,6 +510,42 @@ pub async fn hub_repo(
         incomplete: classified.incomplete,
         card,
         fit_context,
+    })
+}
+
+/// Whether a file of a repository's page is installed: by Compare's rule, wherever it is (in
+/// the folder used before "Change folder", in a place of its own) while its file is there, or
+/// at its place in the models folder now. A row stays when its file goes (an old folder
+/// deleted, a drive unplugged): the file can then be downloaded again.
+fn variant_installed(
+    on_computer: &[compare::Installed],
+    models_dir: &Path,
+    repo: &str,
+    v: &models::Variant,
+) -> bool {
+    let first = &v.first_file().path;
+    let shas: Vec<Option<&str>> = v.files.iter().map(|f| f.sha256.as_deref()).collect();
+    on_computer
+        .iter()
+        .any(|m| compare::installed_is(m, repo, first, &shas) && file_is_there(m))
+        || at_its_place(on_computer, models_dir, repo, first)
+}
+
+/// Whether an installed model's file is still where its row says.
+fn file_is_there(m: &compare::Installed) -> bool {
+    Path::new(&m.path).is_file()
+}
+
+/// Whether an installed model is where a download of `repo`'s file `file` goes.
+fn at_its_place(
+    on_computer: &[compare::Installed],
+    models_dir: &Path,
+    repo: &str,
+    file: &str,
+) -> bool {
+    models::download::destination(models_dir, repo, file).is_ok_and(|dest| {
+        let dest = dest.display().to_string();
+        on_computer.iter().any(|m| m.path == dest)
     })
 }
 
@@ -641,8 +669,20 @@ pub async fn set_hf_endpoint(
 
 #[tauri::command]
 pub async fn hub_clear_token(state: State<'_, AppState>) -> AppResult<()> {
-    let _ = state.secrets.delete(HF_TOKEN_KEY);
-    Ok(())
+    clear_token(state.secrets.as_ref())
+}
+
+/// Removes the token from the keychain. A token that is not there is removed already; an error
+/// is a keychain that refused, and then the token is still there and still used.
+fn clear_token(secrets: &dyn store::secrets::SecretStore) -> AppResult<()> {
+    secrets.delete(HF_TOKEN_KEY).map_err(|e| {
+        AppError::new(
+            "keychain",
+            "The token could not be removed from the system keychain, so it is still saved.",
+            "Unlock the keychain and try again.",
+            e.to_string(),
+        )
+    })
 }
 
 // ---- Downloads ----------------------------------------------------------------
@@ -911,6 +951,11 @@ pub(super) struct StoredSummary {
     /// found next to the model, in rows saved before, and for imports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     downloaded_projector: Option<String>,
+    /// The other image files the app downloaded for this model: an earlier one (another was
+    /// downloaded after it), or one taken over from a model that was deleted while this one
+    /// used it. Delete removes them too. Absent when there are none, and in rows saved before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    other_downloaded_projectors: Vec<String>,
     /// 0.0.7 (P2 review m4): the model's embedding length from its header, which an image
     /// file next to it must match to be its own (`image_file::candidates`). Absent in rows
     /// saved before; filled in when a load asks which image file to use.
@@ -953,6 +998,25 @@ pub(super) struct StoredSummary {
     /// 0.6.0 (D1.4b): the SHA-256 published for the downloaded speed-up file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) speedup_sha256: Option<String>,
+}
+
+impl StoredSummary {
+    /// Every image file the app downloaded for this model, the newest first.
+    fn downloaded_images(&self) -> impl Iterator<Item = &String> {
+        self.downloaded_projector
+            .iter()
+            .chain(&self.other_downloaded_projectors)
+    }
+
+    /// Records that the app downloaded `image` for this model, and keeps the ones before it.
+    fn add_downloaded_image(&mut self, image: String) {
+        self.other_downloaded_projectors.retain(|i| *i != image);
+        if let Some(before) = self.downloaded_projector.replace(image.clone())
+            && before != image
+        {
+            self.other_downloaded_projectors.insert(0, before);
+        }
+    }
 }
 
 /// Reads the saved image files of a repository leniently (see [`lenient_hub`]).
@@ -1060,7 +1124,7 @@ fn not_gguf(detail: impl std::fmt::Display) -> AppError {
 
 /// [`register_installed`] on a store. Registering a file again without saved facts (an
 /// import of a downloaded file) keeps the facts saved before, as long as the file still
-/// has the same size.
+/// has the same size: it stays the download it was, with its repository and SHA-256.
 #[allow(clippy::too_many_arguments)]
 async fn register_installed_in(
     store: &store::Store,
@@ -1083,16 +1147,39 @@ async fn register_installed_in(
     // Registered again without saved facts (an import of a downloaded file) and the same
     // size: what was saved with it stays, and so do the image files that could not be read
     // with it (0.0.7). A download (which brings its own facts and image file) starts anew.
-    let before: Option<StoredSummary> = if saved.is_empty() {
-        match store.model_by_path(&path_text).await? {
-            Some(old) if old.size_bytes == size => {
-                Some(serde_json::from_value(old.gguf_summary).unwrap_or_default())
-            }
-            _ => None,
-        }
-    } else {
-        None
+    let old = store.model_by_path(&path_text).await?;
+    let same_file = old
+        .as_ref()
+        .filter(|old| saved.is_empty() && old.size_bytes == size);
+    let (repo, sha256, source) = match same_file {
+        Some(old) if source == ModelSource::Import => (
+            repo.or_else(|| old.repo.clone()),
+            sha256.or_else(|| old.sha256.clone()),
+            old.source,
+        ),
+        _ => (repo, sha256, source),
     };
+    let was: StoredSummary = old
+        .as_ref()
+        .and_then(|old| serde_json::from_value(old.gguf_summary.clone()).ok())
+        .unwrap_or_default();
+    // The image files the app downloaded for this model stay its own while they are there,
+    // however it is registered again, so Delete still removes them.
+    let mut downloaded_images = was
+        .downloaded_images()
+        .filter(|image| Path::new(image).is_file())
+        .cloned();
+    let (downloaded_projector, other_downloaded_projectors) =
+        (downloaded_images.next(), downloaded_images.collect());
+    // And so does the speed-up file it downloaded, unless another file was put in the model's
+    // place and imported: a load would use it with a model it is not for.
+    let downloaded_speedup = was.downloaded_speedup.clone().filter(|file| {
+        same_file.is_some() || (source == ModelSource::Download && Path::new(file).is_file())
+    });
+    let speedup_sha256 = downloaded_speedup
+        .as_ref()
+        .and_then(|_| was.speedup_sha256.clone());
+    let before = same_file.is_some().then_some(was);
     let unreadable = before
         .as_ref()
         .map(|b| b.unreadable_projectors.clone())
@@ -1101,8 +1188,6 @@ async fn register_installed_in(
         .as_ref()
         .map(|b| b.unreadable_speedups.clone())
         .unwrap_or_default();
-    let downloaded_speedup = before.as_ref().and_then(|b| b.downloaded_speedup.clone());
-    let speedup_sha256 = before.as_ref().and_then(|b| b.speedup_sha256.clone());
     let before_projector = before.as_ref().and_then(|b| b.projector.clone());
     let saved = match before {
         Some(before) => SavedFacts {
@@ -1151,8 +1236,9 @@ async fn register_installed_in(
         repo_file: saved.repo_file,
         hub: saved.hub,
         unreadable_projectors: unreadable,
-        // Set by the download that brought the image file (`note_downloaded_image`).
-        downloaded_projector: None,
+        // A download that brings an image file adds it (`note_downloaded_image`).
+        downloaded_projector,
+        other_downloaded_projectors,
         embedding_length,
         repo_image_files: saved.image_files,
         projector_sha256,
@@ -1291,10 +1377,11 @@ pub async fn list_installed_models(
         let cat_speedup =
             speedup_file::catalog_entry_for(&catalog, &m, &stored).and_then(|e| e.speedup.as_ref());
         let speedup = speedup_file::choice_of_row(&m.path, &m.file_name, &stored, cat_speedup);
+        let (speed_name, speed_size) = speed_key(&m);
         let measured_speed = crate::model_speed::read_for_model(
             &state.store,
-            &m.file_name,
-            m.size_bytes,
+            &speed_name,
+            speed_size,
             &defaults,
             probed.as_deref(),
             speedup.path.is_some(),
@@ -1333,6 +1420,14 @@ pub async fn list_installed_models(
         });
     }
     Ok(out)
+}
+
+/// The file name and size the measured speeds and own settings of `m` are saved under
+/// ([`crate::load_settings::file_identity`]): those of the file that is loaded, which for a split
+/// model is its first part, never the total its row keeps. The row's own when it is not there.
+fn speed_key(m: &store::ModelRecord) -> (String, u64) {
+    crate::load_settings::file_identity(Path::new(&m.path))
+        .unwrap_or_else(|| (m.file_name.clone(), m.size_bytes))
 }
 
 /// Whether a development runtime directory is in use (`APP_DEV_LLAMA_DIR`): its engine may know
@@ -1450,6 +1545,45 @@ fn refuse_picture_model(path: &Path) -> AppResult<()> {
     }
 }
 
+/// The model file an import of `picked` adds, and the size of the whole model: for any part of
+/// a split model its first part, which is the one that loads and names the model, and the size
+/// of all its parts. A split model with parts missing is refused: it could never load.
+fn import_target(picked: &Path) -> AppResult<(PathBuf, u64)> {
+    let size_of = |file: &Path| {
+        std::fs::metadata(file).map(|m| m.len()).map_err(|e| {
+            AppError::new(
+                "model_missing",
+                "The file could not be read.",
+                "Pick it again.",
+                e.to_string(),
+            )
+        })
+    };
+    let own = size_of(picked)?;
+    let parts = shard_siblings(picked);
+    if parts.len() < 2 || !parts.iter().any(|p| p == picked) {
+        return Ok((picked.to_path_buf(), own));
+    }
+    let missing = parts.iter().filter(|p| !p.is_file()).count();
+    if missing > 0 {
+        return Err(AppError::new(
+            "model_missing",
+            format!(
+                "This model is split into {} files, and {missing} of them {} not in this folder.",
+                parts.len(),
+                if missing == 1 { "is" } else { "are" }
+            ),
+            "Put all its files in one folder, then pick the first one.",
+            picked.display().to_string(),
+        ));
+    }
+    let mut size = 0;
+    for part in &parts {
+        size += size_of(part)?;
+    }
+    Ok((parts[0].clone(), size))
+}
+
 #[tauri::command]
 pub async fn import_model(
     app: AppHandle,
@@ -1465,14 +1599,8 @@ pub async fn import_model(
     {
         return Err(AppError::bad_request("Pick a .gguf model file."));
     }
-    let size = std::fs::metadata(&p).map(|m| m.len()).map_err(|e| {
-        AppError::new(
-            "model_missing",
-            "The file could not be read.",
-            "Pick it again.",
-            e.to_string(),
-        )
-    })?;
+    let (p, size) = import_target(&p)?;
+    let path = p.display().to_string();
     refuse_picture_model(&p)?;
     register_installed(
         &state,
@@ -1576,7 +1704,9 @@ async fn delete_installed<F: std::future::Future<Output = ()>>(
 /// ([`removal_plan_with`], for a download with `delete_files`: never a file another chat model
 /// or an installed picture or video model uses, [`used_elsewhere`]), then unloads the model
 /// (`unload`, when it is the one loaded), deletes those files and forgets the row. It never
-/// refuses.
+/// refuses: the note names a file that could not be deleted. An image file the app downloaded
+/// for it that stays because another downloaded model uses it is that model's from now on, so
+/// the last of them takes it along.
 async fn remove_installed(
     store: &store::Store,
     rec: &store::ModelRecord,
@@ -1584,8 +1714,9 @@ async fn remove_installed(
     models_dir: &Path,
     unload: Option<impl std::future::Future<Output = ()>>,
 ) -> AppResult<Option<String>> {
+    let mut others: Vec<store::ModelRecord> = Vec::new();
     let removal = if delete_files && rec.source == ModelSource::Download {
-        let others: Vec<store::ModelRecord> = store
+        others = store
             .list_models()
             .await?
             .into_iter()
@@ -1599,12 +1730,53 @@ async fn remove_installed(
     if let Some(unload) = unload {
         unload.await;
     }
-    for f in &removal.delete {
-        let _ = std::fs::remove_file(f);
+    let stayed = remove_files(&removal.delete, |f| std::fs::remove_file(f)).await;
+    for image in removal
+        .images
+        .iter()
+        .filter(|i| removal.in_use.contains(*i))
+    {
+        let heir = others.iter().find(|m| {
+            m.source == ModelSource::Download && used_by_installed(std::slice::from_ref(m), image)
+        });
+        if let Some(heir) = heir {
+            note_downloaded_image(store, &heir.path, image).await?;
+        }
     }
     store.delete_model(rec.id).await?;
     crate::model_options::forget(store, &rec.path).await; // [0.0.6 item 8, WP8]
-    Ok(kept_note(&removal))
+    Ok(delete_note(&removal, &stayed))
+}
+
+/// How often Delete tries a file: on Windows a virus scanner or the indexer may hold it open
+/// for a moment.
+const REMOVE_TRIES: u32 = if cfg!(windows) { 5 } else { 1 };
+
+/// Deletes `files` with `remove` and returns the ones that are still there because it failed.
+async fn remove_files(
+    files: &[PathBuf],
+    remove: impl Fn(&Path) -> std::io::Result<()>,
+) -> Vec<PathBuf> {
+    let mut stayed = Vec::new();
+    for file in files {
+        let mut tried = 0;
+        loop {
+            tried += 1;
+            match remove(file) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(_) if tried < REMOVE_TRIES => {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                Err(e) => {
+                    tracing::warn!("a deleted model's file could not be removed: {e}");
+                    stayed.push(file.clone());
+                    break;
+                }
+            }
+        }
+    }
+    stayed
 }
 
 /// What Delete removes from disk for a downloaded model (0.0.7, P6).
@@ -1614,8 +1786,8 @@ struct Removal {
     delete: Vec<PathBuf>,
     /// Files left in place because they are outside the models folder.
     outside: Vec<PathBuf>,
-    /// The image file the plan looked at, if any.
-    image: Option<PathBuf>,
+    /// The image files the plan looked at.
+    images: Vec<PathBuf>,
     /// 0.0.7 (P6b round 2): files left in place because another installed model uses them.
     in_use: Vec<PathBuf>,
 }
@@ -1658,7 +1830,7 @@ fn delete_preview(
 
 /// Whether the one file Delete leaves outside the models folder is the image file.
 fn only_image_outside(removal: &Removal) -> bool {
-    removal.outside.len() == 1 && removal.outside.first() == removal.image.as_ref()
+    removal.outside.len() == 1 && removal.images.contains(&removal.outside[0])
 }
 
 /// 0.0.7 (P6b review): the files the installed models use, as [`used_by_installed`] finds
@@ -1708,7 +1880,7 @@ pub(crate) async fn note_downloaded_image(
     };
     let mut stored: StoredSummary =
         serde_json::from_value(rec.gguf_summary.clone()).unwrap_or_default();
-    stored.downloaded_projector = Some(image.display().to_string());
+    stored.add_downloaded_image(image.display().to_string());
     store
         .upsert_model(ModelInput {
             path: rec.path,
@@ -1751,10 +1923,10 @@ fn removal_plan_with(
     let dir = dunce::canonicalize(models_dir).ok();
     let mut files = shard_siblings(Path::new(&rec.path));
     let mut out = Removal {
-        image: stored.downloaded_projector.map(PathBuf::from),
+        images: stored.downloaded_images().map(PathBuf::from).collect(),
         ..Removal::default()
     };
-    files.extend(out.image.clone());
+    files.extend(out.images.iter().cloned());
     files.extend(stored.downloaded_speedup.map(PathBuf::from));
     for file in files {
         let Ok(real) = dunce::canonicalize(&file) else {
@@ -1777,6 +1949,32 @@ fn removal_plan_with(
         }
     }
     out
+}
+
+/// What Delete says when files stayed on disk: the ones it could not delete (`stayed`), and the
+/// ones it left where they are ([`kept_note`]).
+fn delete_note(removal: &Removal, stayed: &[PathBuf]) -> Option<String> {
+    let kept = kept_note(removal);
+    if stayed.is_empty() {
+        return kept;
+    }
+    let paths: Vec<String> = stayed.iter().map(|f| f.display().to_string()).collect();
+    let (what, them) = if stayed.len() == 1 {
+        ("this file", "it")
+    } else {
+        ("these files", "them")
+    };
+    let mut note = format!(
+        "Removed from the list, but {what} could not be deleted: {}. Another app may be using {them}. Close it, then delete {them} yourself.",
+        paths.join(", ")
+    );
+    if let Some(rest) = kept
+        .as_deref()
+        .and_then(|k| k.strip_prefix("Removed from the list."))
+    {
+        note.push_str(rest);
+    }
+    Some(note)
 }
 
 /// What Delete says when it left files in place because they are outside the models folder:
@@ -1940,7 +2138,7 @@ pub(crate) fn used_by_installed(models: &[store::ModelRecord], file: &Path) -> b
 
 /// The files the installed model `m` uses ([`used_by_installed`]): every shard, the image
 /// file recorded on its row and the ones next to it.
-fn files_used(m: &store::ModelRecord) -> Vec<PathBuf> {
+pub(crate) fn files_used(m: &store::ModelRecord) -> Vec<PathBuf> {
     let model = Path::new(&m.path);
     let stored: StoredSummary = serde_json::from_value(m.gguf_summary.clone()).unwrap_or_default();
     let mut files = shard_siblings(model);
@@ -2136,7 +2334,14 @@ pub async fn first_run_info(app: AppHandle, state: State<'_, AppState>) -> AppRe
         .await?
         .unwrap_or(false);
     // Someone who already has chats or models has effectively finished first run.
-    let has_models = !state.store.list_models().await?.is_empty();
+    let on_computer: Vec<compare::Installed> = state
+        .store
+        .list_models()
+        .await?
+        .iter()
+        .map(compare::Installed::from_record)
+        .collect();
+    let has_models = !on_computer.is_empty();
     let catalog = current_catalog(&app).await;
     let (_, hardware) = detect(&state).await;
     let picked = first_run(&catalog, hardware.usable_bytes);
@@ -2146,14 +2351,10 @@ pub async fn first_run_info(app: AppHandle, state: State<'_, AppState>) -> AppRe
         let Some(e) = catalog.models.get(&s.id) else {
             continue;
         };
-        let installed = match models::download::destination(&dir, &e.repo, &e.files[0].path) {
-            Ok(dest) => state
-                .store
-                .model_by_path(&dest.display().to_string())
-                .await?
-                .is_some(),
-            Err(_) => false,
-        };
+        let installed = on_computer
+            .iter()
+            .any(|m| compare::installed_is_entry(m, &s.id, e) && file_is_there(m))
+            || at_its_place(&on_computer, &dir, &e.repo, &e.files[0].path);
         suggestions.push(suggestion_dto(&s, e, installed));
     }
     Ok(FirstRunDto {
@@ -3704,6 +3905,220 @@ mod tests {
             .await
             .unwrap();
         assert!(!shared.exists());
+    }
+
+    /// Two quants of one repository share the image file the first one's download brought:
+    /// deleted one after the other, the last takes the image file along. Before, it stayed on
+    /// disk for good, with nothing listing it.
+    #[tokio::test]
+    async fn the_last_model_that_uses_a_downloaded_image_file_takes_it_along() {
+        let root = scratch();
+        let models = root.0.join("models");
+        let repo = models.join("example-quants/Sample-7B-GGUF");
+        std::fs::create_dir_all(&repo).unwrap();
+        let (q4, q8) = (repo.join("S-Q4_K_M.gguf"), repo.join("S-Q8_0.gguf"));
+        let image = repo.join("mmproj-S-F16.gguf");
+        for f in [&q4, &q8, &image] {
+            std::fs::write(f, b"gguf").unwrap();
+        }
+        let store = store::Store::open_in_memory().unwrap();
+        let none = || None::<std::future::Ready<()>>;
+        let first = on_the_list(&store, &downloaded(0, &q4, Some(image.as_path()))).await;
+        let second = on_the_list(&store, &found_image(0, &q8, &image)).await;
+        remove_installed(&store, &first, true, &models, none())
+            .await
+            .unwrap();
+        assert!(image.exists() && !q4.exists());
+        let second = store.get_model(second.id).await.unwrap().unwrap();
+        remove_installed(&store, &second, true, &models, none())
+            .await
+            .unwrap();
+        assert!(!image.exists() && !q8.exists());
+
+        // A second image file downloaded for one model: Delete removes both.
+        let other = repo.join("mmproj-S-BF16.gguf");
+        for f in [&q4, &image, &other] {
+            std::fs::write(f, b"gguf").unwrap();
+        }
+        let rec = on_the_list(&store, &downloaded(0, &q4, Some(image.as_path()))).await;
+        note_downloaded_image(&store, &rec.path, &other)
+            .await
+            .unwrap();
+        note_downloaded_image(&store, &rec.path, &other)
+            .await
+            .unwrap();
+        let rec = store.get_model(rec.id).await.unwrap().unwrap();
+        assert_eq!(
+            removal_plan(&rec, &models, &[]).delete,
+            vec![q4, other, image]
+        );
+    }
+
+    /// A file that could not be deleted is named, instead of leaving it on disk without a word.
+    /// One that is gone already is no failure.
+    #[tokio::test]
+    async fn delete_names_a_file_it_could_not_remove() {
+        let held = PathBuf::from("/m/a/Held.gguf");
+        let files = [held.clone(), "/m/a/Gone.gguf".into(), "/m/a/Ok.gguf".into()];
+        let stayed = remove_files(&files, |f| {
+            if f.ends_with("Held.gguf") {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            } else if f.ends_with("Gone.gguf") {
+                Err(std::io::ErrorKind::NotFound.into())
+            } else {
+                Ok(())
+            }
+        })
+        .await;
+        assert_eq!(stayed, vec![held.clone()]);
+        assert_eq!(
+            delete_note(&Removal::default(), &stayed).as_deref(),
+            Some(
+                "Removed from the list, but this file could not be deleted: /m/a/Held.gguf. Another app may be using it. Close it, then delete it yourself."
+            )
+        );
+        let outside = Removal {
+            outside: vec!["/old/B.gguf".into()],
+            ..Removal::default()
+        };
+        assert!(delete_note(&outside, &stayed).unwrap().ends_with(
+            "delete it yourself. Its file is outside the models folder, so it was left where it is."
+        ));
+        assert_eq!(delete_note(&outside, &[]), kept_note(&outside));
+        assert_eq!(delete_note(&Removal::default(), &[]), None);
+    }
+
+    /// Any part of a split model imports the model: its first part, with the size of all of
+    /// them. One with parts missing could never load, so it is refused.
+    #[test]
+    fn any_part_of_a_split_model_imports_the_whole_model() {
+        let root = scratch();
+        let part = |n: u32| root.0.join(format!("Big-Q4-0000{n}-of-00003.gguf"));
+        for n in 1..=3u32 {
+            std::fs::write(part(n), vec![0u8; 10 * n as usize]).unwrap();
+        }
+        assert_eq!(import_target(&part(1)).unwrap(), (part(1), 60));
+        assert_eq!(import_target(&part(2)).unwrap(), (part(1), 60));
+        std::fs::remove_file(part(1)).unwrap();
+        let e = import_target(&part(2)).unwrap_err();
+        assert_eq!(e.code, "model_missing");
+        assert_eq!(
+            e.message,
+            "This model is split into 3 files, and 1 of them is not in this folder."
+        );
+        let whole = root.0.join("Whole.gguf");
+        std::fs::write(&whole, vec![0u8; 7]).unwrap();
+        assert_eq!(import_target(&whole).unwrap(), (whole, 7));
+        assert_eq!(
+            import_target(&root.0.join("No.gguf")).unwrap_err().code,
+            "model_missing"
+        );
+    }
+
+    /// The measured speed of a split model is saved under its first part's size, not under the
+    /// total its row keeps: Installed looks it up the same way.
+    #[test]
+    fn a_split_models_speed_is_looked_up_by_its_first_part() {
+        let root = scratch();
+        let first = root.0.join("Big-Q4-00001-of-00002.gguf");
+        std::fs::write(&first, vec![0u8; 12]).unwrap();
+        let mut rec = downloaded(1, &first, None);
+        rec.size_bytes = 40;
+        assert_eq!(
+            Some(speed_key(&rec)),
+            crate::load_settings::file_identity(&first)
+        );
+        assert_eq!(speed_key(&rec).1, 12);
+        std::fs::remove_file(&first).unwrap();
+        assert_eq!(speed_key(&rec), (rec.file_name.clone(), 40));
+    }
+
+    /// A repository's page knows its file is installed after "Change folder", and in a place of
+    /// its own (`@<commit>`), as Compare does.
+    #[test]
+    fn the_page_knows_an_installed_file_wherever_it_is() {
+        let repo = "example-quants/Sample-7B-GGUF";
+        let v = models::Variant {
+            label: "Q4_K_M".into(),
+            files: vec![models::RepoFile {
+                path: "S-Q4_K_M.gguf".into(),
+                size: 1,
+                sha256: Some("ab".repeat(32)),
+            }],
+            total_size: 1,
+            bits: None,
+        };
+        let root = scratch();
+        let now = &root.0.join("new");
+        let put = |path: PathBuf| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            path
+        };
+        let at = |path: &Path, sha: Option<String>, file: Option<&str>| {
+            let mut rec = with_summary(
+                1,
+                path,
+                StoredSummary {
+                    repo_file: file.map(str::to_owned),
+                    ..Default::default()
+                },
+            );
+            rec.sha256 = sha;
+            [compare::Installed::from_record(&rec)]
+        };
+        let folder = root.0.join("old").join("example-quants/Sample-7B-GGUF");
+        let old = &put(folder.join("S-Q4_K_M.gguf"));
+        let same = Some("ab".repeat(32));
+        assert!(variant_installed(
+            &at(old, same.clone(), None),
+            now,
+            repo,
+            &v
+        ));
+        let own = &put(now.join("example-quants/Sample-7B-GGUF/@0123/S-Q4_K_M.gguf"));
+        let known = at(own, None, Some("S-Q4_K_M.gguf"));
+        assert!(variant_installed(&known, now, repo, &v));
+        // Another revision of the file elsewhere is another file.
+        let another = at(old, Some("cd".repeat(32)), Some("S-Q4_K_M.gguf"));
+        assert!(!variant_installed(&another, now, repo, &v));
+        // At its place in the folder used now, as before.
+        let dest = models::download::destination(now, repo, "S-Q4_K_M.gguf").unwrap();
+        let here = at(&dest, Some("cd".repeat(32)), None);
+        assert!(variant_installed(&here, now, repo, &v));
+        assert!(!variant_installed(&[], now, repo, &v));
+        // Its file gone from the old folder, it can be downloaded again; another row's file
+        // for it still counts.
+        std::fs::remove_file(old).unwrap();
+        let [gone] = at(old, same, None);
+        assert!(!variant_installed(
+            std::slice::from_ref(&gone),
+            now,
+            repo,
+            &v
+        ));
+        let [kept] = known;
+        assert!(variant_installed(&[gone, kept], now, repo, &v));
+    }
+
+    /// A keychain that refuses to remove the token says so: it is still saved and still sent.
+    #[test]
+    fn a_token_the_keychain_keeps_is_not_reported_as_removed() {
+        use store::secrets::{SecretError, SecretStore};
+        struct Locked;
+        impl SecretStore for Locked {
+            fn get(&self, _: &str) -> Result<Option<String>, SecretError> {
+                Ok(Some("hf_x".into()))
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), SecretError> {
+                Ok(())
+            }
+            fn delete(&self, _: &str) -> Result<(), SecretError> {
+                Err(SecretError::TooLong("locked".into()))
+            }
+        }
+        assert_eq!(clear_token(&Locked).unwrap_err().code, "keychain");
+        assert!(clear_token(&store::MemorySecretStore::new()).is_ok());
     }
 
     async fn on_the_list(store: &store::Store, rec: &store::ModelRecord) -> store::ModelRecord {

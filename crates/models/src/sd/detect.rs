@@ -484,6 +484,25 @@ const INPUTS: [&str; 4] = [
 /// which a header read cannot tell apart and no published file uses.
 fn signatures(c: &Catalog) -> Option<SdVersion> {
     use SdVersion::*;
+    // HiDream-O1, before every row, bare or under any wrapper: the engine strips them from
+    // its names itself (`name_conversion.cpp:1901-1915`).
+    for prefix in [
+        "",
+        "model.diffusion_model.",
+        "diffusion_model.",
+        "transformer.",
+        "unet.",
+        "diffusion.",
+        "wan.",
+    ] {
+        if c.key(&format!("{prefix}model.x_embedder.proj1.weight"))
+            && c.key(&format!(
+                "{prefix}model.language_model.layers.0.self_attn.q_proj.weight"
+            ))
+        {
+            return Some(HidreamO1);
+        }
+    }
     // Row 1 (446-448).
     if c.key("model.diffusion_model.perceiver.latent_queries") {
         return Some(Fibo2);
@@ -580,12 +599,7 @@ fn signatures(c: &Catalog) -> Option<SdVersion> {
         if has("model.diffusion_model.joint_blocks.") {
             return Some(Sd3);
         }
-        // Row 11 (502-505).
-        if has("model.x_embedder.proj1.weight")
-            && c.key("model.language_model.layers.0.self_attn.q_proj.weight")
-        {
-            return Some(HidreamO1);
-        }
+        // Row 11 is the HiDream-O1 loop above.
         // Row 12 (506-509).
         if has("model.diffusion_model.transformer_blocks.0.attn.norm_added_q.weight")
             && c.key("model.diffusion_model.transformer_blocks.0.img_mlp.w1.weight")
@@ -648,11 +662,18 @@ fn signatures(c: &Catalog) -> Option<SdVersion> {
         }
         // Row 24 (550-558).
         if has("model.diffusion_model.cap_embedder.0.weight") {
-            if c.key("text_encoders.llm.connector.layers.0.self_attn.q_proj.weight") {
+            if c.key("text_encoders.llm.connector.layers.0.self_attn.q_proj.weight")
+                || c.key("text_encoders.connector.layers.0.self_attn.q_proj.weight")
+            {
                 return Some(MingImage);
             }
             if c.key("model.diffusion_model.local_decoder.out_conv.weight") {
                 return Some(ZImageL2p);
+            }
+            // Every Z-Image file has the pad tokens; Ming-Image shares Lumina 2's names
+            // without them.
+            if !c.key("model.diffusion_model.x_pad_token") {
+                return Some(MingImage);
             }
             return Some(ZImage);
         }
@@ -804,6 +825,21 @@ fn signatures(c: &Catalog) -> Option<SdVersion> {
         }
         return Some(Wan2);
     }
+    // Wan 2.2 TI2V-5B under its diffusers names.
+    for prefix in [
+        "",
+        "model.diffusion_model.",
+        "diffusion_model.",
+        "transformer.",
+        "unet.",
+    ] {
+        if c.ne(&format!("{prefix}patch_embedding.weight"))
+            .is_some_and(|patch| patch[3] == 147_456)
+            && c.key(&format!("{prefix}blocks.0.attn1.norm_k.weight"))
+        {
+            return Some(Wan22Ti2v);
+        }
+    }
     // Row 47 (691-695).
     let inpaint = input[2] == 9;
     let ip2p = input[2] == 8;
@@ -885,8 +921,11 @@ fn signatures(c: &Catalog) -> Option<SdVersion> {
 /// Detects an ESRGAN RRDB upscaler network and returns its scale factor (`Some(4)` or `Some(2)`),
 /// mirroring `stable-diffusion.cpp`'s `src/model/upscaler/esrgan.hpp` and `src/name_conversion.cpp`
 /// (`conv_first.*` / `body.<n>.rdb*` / `conv_up1.*` / `conv_up2.*` / `conv_hr.*` / `conv_last.*`,
-/// as well as original ESRGAN `model.0.*` / `model.1.sub.<n>.RDB*` / `model.3.*` / `model.6.*` /
-/// `model.8.*` / `model.10.*`). Scale 1 and non-ESRGAN files return `None`.
+/// as well as original ESRGAN `model.0.*` / `model.1.sub.<n>.RDB*` / `model.3.*`, then `model.5.*` /
+/// `model.7.*` at 2x or `model.6.*` / `model.8.*` / `model.10.*` at 4x). Scale 1 and non-ESRGAN
+/// files return `None`, and so does a network whose first layer is not the one the engine builds
+/// (3 channels in, 64 features: `ESRGANConfig` reads neither from the file), which it cannot
+/// load: Real-ESRGAN's x2plus takes 12 channels.
 pub fn esrgan_scale(index: &TensorIndex) -> Option<u8> {
     let mut has_conv_first = false;
     let mut has_rdb = false;
@@ -899,12 +938,19 @@ pub fn esrgan_scale(index: &TensorIndex) -> Option<u8> {
     let mut has_orig_rdb = false;
     let mut has_orig_up1 = false;
     let mut has_orig_up2 = false;
-    let mut has_orig_hr = false;
+    let mut has_orig_hr_2x = false;
     let mut has_orig_last_2x = false;
+    let mut has_orig_hr_4x = false;
     let mut has_orig_last_4x = false;
 
     for t in &index.tensors {
         let name = t.name.as_str();
+        if name == "conv_first.weight" || name == "model.0.weight" {
+            let [_, _, channels, features] = engine_ne(t, index.format);
+            if (channels, features) != (3, 64) {
+                return None;
+            }
+        }
         // Converted / Real-ESRGAN naming.
         if name.starts_with("conv_first.") {
             has_conv_first = true;
@@ -919,20 +965,23 @@ pub fn esrgan_scale(index: &TensorIndex) -> Option<u8> {
         } else if name.starts_with("conv_last.") {
             has_conv_last = true;
         }
-        // Original ESRGAN `model.N.*` naming (converted by `name_conversion.cpp:1556-1580`).
+        // Original ESRGAN `model.N.*` naming (converted by `name_conversion.cpp:1608-1641`).
         if name.starts_with("model.0.") {
             has_orig_first = true;
         } else if name.starts_with("model.1.sub.") && name.contains(".RDB") {
             has_orig_rdb = true;
         } else if name.starts_with("model.3.") {
             has_orig_up1 = true;
-        } else if name.starts_with("model.6.") {
-            // In 4x ESRGAN, model.6 is conv_up2 and model.8 is conv_hr and model.10 is conv_last.
-            // In 2x ESRGAN, model.6 is conv_hr and model.8 is conv_last.
-            has_orig_up2 = true;
-            has_orig_hr = true;
-        } else if name.starts_with("model.8.") {
+        } else if name.starts_with("model.5.") {
+            // In 2x ESRGAN, model.5 is conv_hr and model.7 is conv_last.
+            has_orig_hr_2x = true;
+        } else if name.starts_with("model.7.") {
             has_orig_last_2x = true;
+        } else if name.starts_with("model.6.") {
+            // In 4x ESRGAN, model.6 is conv_up2, model.8 is conv_hr and model.10 is conv_last.
+            has_orig_up2 = true;
+        } else if name.starts_with("model.8.") {
+            has_orig_hr_4x = true;
         } else if name.starts_with("model.10.") {
             has_orig_last_4x = true;
         }
@@ -947,10 +996,10 @@ pub fn esrgan_scale(index: &TensorIndex) -> Option<u8> {
         }
     }
     if has_orig_first && has_orig_rdb && has_orig_up1 {
-        if has_orig_up2 && has_orig_last_4x {
+        if has_orig_up2 && has_orig_hr_4x && has_orig_last_4x {
             return Some(4);
         }
-        if has_orig_hr && has_orig_last_2x && !has_orig_last_4x {
+        if has_orig_hr_2x && has_orig_last_2x && !has_orig_up2 {
             return Some(2);
         }
     }
@@ -999,6 +1048,29 @@ mod tests {
         let x2 =
             parse_tensor_list_fixture(include_str!("../../tests/fixtures/esrgan_x2_tensors.txt"));
         assert_eq!(esrgan_scale(&x2), Some(2));
+    }
+
+    /// Real-ESRGAN's x2plus has 4x's layer names, but its first layer reads 12 channels, which
+    /// the engine (fixed at 3 in, 64 features) cannot load.
+    #[test]
+    fn a_network_the_engine_cannot_build_is_not_an_upscaler() {
+        for (fixture, first) in [
+            (
+                include_str!("../../tests/fixtures/esrgan_x4_tensors.txt"),
+                "conv_first.weight",
+            ),
+            (
+                include_str!("../../tests/fixtures/esrgan_x2_tensors.txt"),
+                "model.0.weight",
+            ),
+        ] {
+            for shape in [[64, 12, 3, 3], [32, 3, 3, 3]] {
+                let mut ix = parse_tensor_list_fixture(fixture);
+                let t = ix.tensors.iter_mut().find(|t| t.name == first).unwrap();
+                t.shape = shape.to_vec();
+                assert_eq!(esrgan_scale(&ix), None, "{first} {shape:?}");
+            }
+        }
     }
 
     #[test]
@@ -1082,8 +1154,8 @@ mod tests {
             ("wan22-t2v-a14b-low", Wan2),
             ("hunyuan-video-15", HunyuanVideo),
             ("ltx23", Ltxav),
-            // Lumina 2 is Z-Image to the engine (Task R6 refuses it).
-            ("lumina2", ZImage),
+            // Lumina 2 is Ming-Image to the engine (Task R6 refuses it).
+            ("lumina2", MingImage),
         ] {
             assert_eq!(as_diffusion(name), Some(v), "{name}");
         }
@@ -1176,6 +1248,42 @@ mod tests {
             )]),
             Some(SdVersion::Sd3)
         );
+    }
+
+    /// Ming-Image has Z-Image's names without the pad tokens, and its text encoder's
+    /// connector is a file of its own (Comfy-Org/Ming-Image).
+    #[test]
+    fn a_ming_image_file_is_not_z_image() {
+        let cap = ("D.cap_embedder.0.weight", [2560, 1, 1, 1]);
+        let pad = ("D.x_pad_token", [3840, 1, 1, 1]);
+        assert_eq!(detect_names(&[cap]), Some(SdVersion::MingImage));
+        assert_eq!(detect_names(&[cap, pad]), Some(SdVersion::ZImage));
+        assert_eq!(
+            detect_names(&[cap, ("D.local_decoder.out_conv.weight", [1, 1, 1, 1])]),
+            Some(SdVersion::ZImageL2p)
+        );
+        for connector in ["text_encoders.llm.connector", "text_encoders.connector"] {
+            let q = format!("{connector}.layers.0.self_attn.q_proj.weight");
+            assert_eq!(
+                detect_names_as_model(&[cap, pad, (&q, [1, 1, 1, 1])]),
+                Some(SdVersion::MingImage),
+                "{q}"
+            );
+        }
+    }
+
+    /// Wan 2.2 TI2V-5B as diffusers names it: `attn1` and `attn2`, no `cross_attn`.
+    #[test]
+    fn a_diffusers_named_wan22_ti2v_file_is_detected() {
+        let names = |channels| {
+            [
+                ("patch_embedding.weight", [2, 2, 1, channels]),
+                ("blocks.0.attn1.norm_k.weight", [3072, 1, 1, 1]),
+                ("blocks.0.attn2.norm_k.weight", [3072, 1, 1, 1]),
+            ]
+        };
+        assert_eq!(detect_names(&names(147_456)), Some(SdVersion::Wan22Ti2v));
+        assert_eq!(detect_names(&names(81_920)), None);
     }
 
     #[test]

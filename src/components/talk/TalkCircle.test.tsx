@@ -249,4 +249,15 @@ describe("TalkCircle", () => {
     expect(circle.className).toContain("size-24");
     expect(circle.className).toContain("[@media(max-height:599px)]:size-16");
   });
+
+  it("shows bars as high as the sound while a voice is heard, and an icon while it only listens", () => {
+    motion(false);
+    setPhase("listening", { line: TALK.listening, level: 0 });
+    const { container } = render(<TalkCircle />);
+    expect(container.querySelector(".voice-bars")).toBeNull();
+    act(() => useTalk.setState({ phase: "hearing", level: 0.9 }));
+    step(16, 40);
+    const bars = container.querySelector<HTMLElement>(".voice-bars-level")!;
+    expect(Number(bars.style.getPropertyValue("--level"))).toBeGreaterThan(0.9);
+  });
 });

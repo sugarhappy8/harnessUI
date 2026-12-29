@@ -65,11 +65,22 @@ fn id_arg(args: &Map<String, Value>) -> Result<ArtifactId, String> {
     }
 }
 
-/// A title as it is stored: one line, nothing invisible, within the limit.
+/// Characters nobody sees that a title needs to be written right: the emoji variation
+/// selector, and the joiner and non-joiner of emoji and of Persian and Indic text.
+const TITLE_JOINERS: [char; 3] = ['\u{FE0F}', '\u{200C}', '\u{200D}'];
+
+/// A title as it is stored: one line, within the limit, and nothing invisible but
+/// [`TITLE_JOINERS`]. Everything else unseen (direction overrides, zero-width spaces,
+/// controls) is a visible escape. Approval cards escape the joiners too.
 pub fn clean_title(raw: &str) -> Result<String, String> {
     let squeezed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let title = policy::sanitize::visible(&squeezed);
-    if title.is_empty() {
+    let mut title = String::with_capacity(squeezed.len());
+    for part in squeezed.split_inclusive(TITLE_JOINERS) {
+        let text = part.trim_end_matches(TITLE_JOINERS);
+        title.push_str(&policy::sanitize::visible(text));
+        title.push_str(&part[text.len()..]);
+    }
+    if title.trim_matches(TITLE_JOINERS).is_empty() {
         return Err("The title is empty. Give the artifact a short title.".into());
     }
     let chars = title.chars().count();
@@ -230,7 +241,8 @@ pub fn describe(tool: &str, args: &Map<String, Value>) -> Described {
                     policy::sanitize::one_line(&quoted_title(&title), 140)
                 ),
                 format!(
-                    "Title: {title}\nKind: {kind}\nSize: {} bytes\n\n{}",
+                    "Title: {}\nKind: {kind}\nSize: {} bytes\n\n{}",
+                    policy::sanitize::visible(&title),
                     content.len(),
                     preview_of(content)
                 ),
@@ -555,9 +567,11 @@ impl Core {
         if !shown.ends_with('\n') {
             shown.push('\n');
         }
-        shown.push_str(&format!(
-            "[Showing the first {lines} of {total_lines} lines of this version.]"
-        ));
+        shown.push_str(&if lines == 0 {
+            format!("[Showing the start of line 1 of {total_lines}: the line is cut.]")
+        } else {
+            format!("[Showing the first {lines} of {total_lines} lines of this version.]")
+        });
         ToolOutput {
             full_text: Some(full),
             ..ToolOutput::text(shown)
@@ -1225,6 +1239,58 @@ mod tests {
         assert!(before.ends_with("of the document"), "{before}");
         let full = out.full_text.expect("the whole text for the stored output");
         assert!(full.ends_with("line 4000 of the document\n"));
+    }
+
+    /// A first line longer than the result may be is cut, and the note says that.
+    #[tokio::test]
+    async fn a_long_first_line_is_cut_and_the_note_says_so() {
+        let f = fixture().await;
+        let long = format!("{}\nsecond", "x".repeat(20_000));
+        run(
+            &f,
+            f.chat,
+            CREATE,
+            json!({"title": "Min", "kind": "markdown", "content": long}),
+        )
+        .await;
+        let mut c = ctx(f.chat);
+        c.chat.result_cap_tokens = 500;
+        let out = f.core.call(READ, &args(json!({"id": 1})), &c).await;
+        let shown = text(&out);
+        assert!(shown.contains(&"x".repeat(1_000)));
+        assert_eq!(
+            shown.lines().last().unwrap(),
+            "[Showing the start of line 1 of 2: the line is cut.]"
+        );
+    }
+
+    /// A title keeps the unseen characters its emoji and letters are written with; the ones
+    /// that only mislead are still shown as escapes, and a title of joiners alone is empty.
+    #[test]
+    fn a_title_keeps_emoji_and_joined_letters() {
+        for title in [
+            "\u{2699}\u{FE0F} Settings",
+            "\u{1F469}\u{200D}\u{1F4BB} Work",
+            "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+        ] {
+            assert_eq!(clean_title(title).unwrap(), title);
+        }
+        let full = "\u{2708}\u{FE0F}".repeat(60);
+        assert_eq!(clean_title(&full).unwrap(), full, "120 characters fit");
+        assert_eq!(
+            clean_title("a\u{200B}b\u{FE0F}\u{202E}c\u{FEFF}").unwrap(),
+            "a\\u{200B}b\u{FE0F}\\u{202E}c\\u{FEFF}"
+        );
+        assert!(clean_title("\u{200D}\u{FE0F}").is_err());
+        // The card of the call shows the joiner.
+        let made = args(json!({"title": "\u{2699}\u{FE0F} S", "kind": "html", "content": "x"}));
+        match describe(CREATE, &made) {
+            Described::Action(a) => {
+                assert!(a.summary.contains("\\u{FE0F}"), "{}", a.summary);
+                assert!(a.preview.contains("\\u{FE0F}"), "{}", a.preview);
+            }
+            Described::Invalid(why) => panic!("{why}"),
+        }
     }
 
     #[test]

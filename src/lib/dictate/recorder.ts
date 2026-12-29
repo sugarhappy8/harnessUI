@@ -184,7 +184,8 @@ export async function openMicrophone(
   opts: OpenMicrophoneOptions = {},
 ): Promise<Microphone> {
   const { signal, onLost, autoGainControl, avoidLoopback = false, onDeviceResolved } = opts;
-  const explicitDeviceId = opts.deviceId?.trim() || null;
+  /** The microphone asked for; `null` for the system's own choice, or once it is not there. */
+  let explicitDeviceId = opts.deviceId?.trim() || null;
   const aborted = () => signal?.aborted === true;
   const abortReason = (): unknown => signal?.reason ?? new DOMException("The microphone was let go.", "AbortError");
   if (aborted()) throw abortReason();
@@ -222,6 +223,8 @@ export async function openMicrophone(
     if (requestedId && isDeviceNotFoundError(err)) {
       try {
         requestedId = null;
+        // The system's default from here on, checked below like any automatic choice.
+        explicitDeviceId = null;
         skippedLoopbackLabel = undefined;
         stream = await media.getUserMedia(micConstraints(autoGainControl, null));
         if (aborted()) {

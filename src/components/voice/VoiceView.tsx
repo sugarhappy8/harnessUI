@@ -124,7 +124,7 @@ export function VoiceView() {
       <TopBar />
       <ProcessorNote />
       <div className="flex min-h-0 flex-1 flex-col">
-        <main ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+        <main ref={scroller} className="min-h-0 flex-1 overflow-y-auto fade-ends">
           {getModelsOpen ? (
             <>
               <div className="mx-auto max-w-5xl px-6 pt-4 empty:hidden max-sm:px-4">

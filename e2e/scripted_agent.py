@@ -13,6 +13,7 @@ Each check records PASS or FAIL and the run goes on; the exit code is 1 if any f
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import sqlite3
@@ -4401,8 +4402,9 @@ def _chat_memory(c, notes):
 def p_model_settings(c, notes):
     """0.0.5 WP2: the model settings panel opened from the picker's gear and from an
     Installed row (change, Save), Installed's Use with the model's own settings, the ready
-    line in plain words, the D3 question while the local model writes a reply (Cancel,
-    Restart when it ends), Unload and Load from the header. Uses the real small model
+    line in plain words (in its tooltip and its menu, and in the header where there is room),
+    the D3 question while the local model writes a reply (Cancel, Restart when it ends), Unload
+    and Load from the header. Uses the real small model
     (TEST_GGUF); D3 needs a local model, since only turns on the local model keep it busy.
     Steps that need WP1b's real commands (settings read back, Apply and restart with them,
     the busy counter, the waiting reload, `unloadedPath`) run when those commands answer
@@ -4525,75 +4527,94 @@ def p_model_settings(c, notes):
     assert "vulkan" not in line and " context" not in line and "Vulkan0" not in line, line
 
     def header_geometry():
-        """Where the header puts the picker and the ready line: which form of the ready line
-        shows (`remembers`: "Remembers about N words" with the reason, `about`: "About N
-        words", `words`: "N words", by the room the header leaves it), whether its number is
-        whole, whether anything runs past the header's right edge or the picker runs into
-        the ready line, how wide the model's name is, the tooltip, and "· Change"."""
+        """Where the header puts the picker and the ready line, on its one row: the ready line's
+        button (three dots, or "Remembers about N words" from a header of 78rem) with what it
+        shows, whether that is whole, whether anything runs past the header's right edge or the
+        picker runs into the button, how much of the model's name shows (and 12 characters of it),
+        the tooltip, and "· Change" (from 104rem)."""
         return s.execute(
             """
             const h = document.querySelector('main header');
             const b = h && h.querySelector('button[aria-label="Model menu"]');
             if (!b) return null;
-            // [0.0.6 header-layout] The form shown is the one with a box (the others, or the
-            // wrapper of "Remembers about …" and its reason, are display: none); the reason
-            // shows whole or sits on the row's hidden second line.
-            const tier = [...b.querySelectorAll('[data-ready]')].find(e => e.dataset.ready !== 'reason' && e.getClientRects().length > 0);
-            const num = tier;
+            const st = getComputedStyle(h), hr = h.getBoundingClientRect();
             const box = b.getBoundingClientRect();
-            const numWhole = num.scrollWidth <= num.clientWidth + 0.5 && num.getBoundingClientRect().right <= box.right + 0.5;
-            const reason = b.querySelector('[data-ready="reason"]');
+            const words = [...b.querySelectorAll('span')].find(e => e.getClientRects().length > 0);
+            const dots = [...b.querySelectorAll('svg')].some(e => e.getClientRects().length > 0);
             const picker = h.querySelector('button[aria-label="Model for this chat"]');
+            const name = picker.querySelector('[data-model-name]');
+            const p = document.createElement('span');
+            p.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:' + getComputedStyle(name).font;
+            p.textContent = name.querySelector('[data-cut-sizer]').dataset.full.slice(0, 12);
+            document.body.appendChild(p);
+            const twelve = p.getBoundingClientRect().width; p.remove();
             const indicator = b.closest('[data-header-state]');
             const last = h.lastElementChild.getBoundingClientRect();
             const row = b.closest('[data-ready-line]');
             const ch = [...row.querySelectorAll('button')].find(x => x.innerText.trim() === 'Change');
+            const middle = e => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
             return {
               inner: window.innerWidth,
-              tier: tier.dataset.ready,
-              text: tier.textContent,
-              numWhole,
-              reasonShown: !!reason && reason.getClientRects().length > 0
-                && reason.getBoundingClientRect().top < reason.parentElement.getBoundingClientRect().bottom - 1
-                && reason.getBoundingClientRect().right <= box.right + 0.5,
-              over: h.scrollWidth > h.clientWidth + 0.5 || last.right > h.getBoundingClientRect().right + 0.5,
+              content: h.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight),
+              height: Math.round(hr.height),
+              oneRow: Math.abs(middle(b) - middle(picker)) <= 2,
+              text: words ? words.textContent : '',
+              dots,
+              whole: b.scrollWidth <= b.clientWidth + 0.5 && box.width >= 24 && box.height >= 24
+                && box.right <= indicator.getBoundingClientRect().right + 0.5
+                && (!words || words.getBoundingClientRect().right <= box.right + 0.5),
+              over: h.scrollWidth > h.clientWidth + 0.5 || last.right > hr.right + 0.5,
               overlap: picker.getBoundingClientRect().right > indicator.getBoundingClientRect().left + 0.5,
-              name: Math.round(picker.querySelector('[data-model-name]').getBoundingClientRect().width),
-              clipped: getComputedStyle(b).overflowX === 'hidden',
+              name: Math.round(name.getBoundingClientRect().width),
+              twelve: Math.round(twelve),
               title: b.getAttribute('data-tip') || b.title || '',
-              change: !!ch && ch.getBoundingClientRect().top < row.getBoundingClientRect().bottom - 1,
+              change: !!ch && ch.getClientRects().length > 0 && ch.getBoundingClientRect().top < row.getBoundingClientRect().bottom - 1,
             };
             """)
 
+    def check_ready_line(geo, where):
+        """The one row of the header at this width: the ready line is its menu's button, with
+        "Remembers about N words" whole beside it where there is room, else three dots."""
+        assert geo and geo["height"] <= 52 and geo["oneRow"], (where, geo)
+        assert not geo["over"] and not geo["overlap"] and geo["whole"], (where, geo)
+        assert geo["name"] + 1 >= geo["twelve"], (where, geo)
+        full = geo["title"].split("\n")[0]
+        assert full.startswith("Remembers about ") and full.endswith(")"), (where, geo)
+        if geo["content"] >= 1248:
+            assert geo["text"] == full.split(" (")[0] and not geo["dots"], (where, geo)
+        else:
+            assert geo["text"] == "" and geo["dots"], (where, geo)
+        notes.append(f"{where}: at {geo['inner']} px (header {geo['content']:.0f}) the ready line shows "
+                     f"{geo['text'] or 'its three dots'!r}; '· Change' shown: {geo['change']}; model name {geo['name']} px")
+        return full
+
     def ready_line_geometry():
-        """In this window (an empty chat), the ready line shows whole phrases (with Thinking:
-        Model's setting beside it at 1200 px, `remembers` or `about` fits whole), nothing runs
-        over, and the whole text, reason included, is in the tooltip."""
-        geo = header_geometry()
-        assert geo and geo["clipped"] and not geo["over"] and not geo["overlap"], geo
-        assert geo["tier"] in ("remembers", "about") and geo["numWhole"], f"the ready line is cut short: {geo!r}"
-        notes.append(f"shown whole: {geo['text']!r}; reason shown: {geo['reasonShown']}; '· Change' shown: {geo['change']}; "
-                     f"model name {geo['name']} px")
-        return geo["title"].split("\n")[0]
+        """In this window (an empty chat), the ready line's button is whole on the header's one
+        row, and the whole line, its reason included, is in its tooltip and in the menu it opens."""
+        full = check_ready_line(header_geometry(), "empty chat")
+        s.click_button("Model menu")
+        menu = s.wait_for(lambda: s.execute("const m = document.querySelector('[role=menu]'); return m ? m.innerText : false;"), 10, "the Model menu")
+        for words in (full, name, "Reload", "Model settings…", "Unload to free memory"):
+            assert words in menu, (words, menu)
+        escape()
+        return full
 
     def header_with_messages():
-        """With messages the context meter takes room in the header: at the default width
-        nothing runs over and the ready line shows what fits; from 1366 px the number is
-        whole beside part of the model's name, and from 1440 px "Remembers about N words"."""
+        """With messages the context meter stands in the row too: at every width nothing runs over
+        or is cut, the name keeps 12 characters, and from a header of 78rem (here 1,680 px) the
+        ready line is in words."""
         rect = s._req("GET", s._s("/window/rect"))
+        shown = set()
         try:
-            for width in (1200, 1280, 1366, 1440):
+            for width in (1200, 1280, 1366, 1440, 1680):
                 s._req("POST", s._s("/window/rect"), {"width": width, "height": rect["height"]})
                 time.sleep(1.0)
                 geo = header_geometry()
-                notes.append(f"with messages at {geo['inner']} px: {geo['tier']} {geo['text']!r}, number whole "
-                             f"{geo['numWhole']}, model name {geo['name']} px, runs over {geo['over']}")
-                assert not geo["over"] and not geo["overlap"], geo
-                if width >= 1366:
-                    assert geo["numWhole"] and geo["name"] >= 40, geo
-                if width >= 1440:
-                    assert geo["tier"] == "remembers", geo
+                check_ready_line(geo, "with messages")
+                assert meter_shown(), f"no context meter at {width} px"
+                shown.add(bool(geo["text"]))
                 s.screenshot(str(OUT / f"model-settings-messages-{width}.png"))
+            assert shown == {True, False}, f"both forms of the ready line were to be seen: {shown}"
         finally:
             s._req("POST", s._s("/window/rect"), {"width": rect["width"], "height": rect["height"]})
             time.sleep(1.0)
@@ -4662,8 +4683,7 @@ def p_model_settings(c, notes):
 
     # Apply and restart with the saved size (needs WP1b's resolver and reload).
     if real:
-        # "· Change" when the header has room for it (else it wraps onto the line's clipped
-        # second row), else the menu's Model settings….
+        # "· Change" when the header has room for it (from 104rem), else the menu's Model settings….
         if header_geometry()["change"]:
             click_in_header("Change")
         else:
@@ -4690,7 +4710,7 @@ def p_model_settings(c, notes):
     send(s, "Say hi in one word.")
 
     # [0.0.6 header-layout] The meter shows its numbers by the header's width (only the share
-    # below a window of about 1,430 pixels); it is found by its tooltip, which has them all.
+    # in a header under 92rem); its tooltip has them all.
     def meter_shown():
         return s.execute("return !!document.querySelector('main header [data-context-meter]');")
 
@@ -5770,8 +5790,9 @@ def p_folder_chip(c, notes):
         # Full access: the whole computer, said plainly, with the working folder.
         s.invoke("set_chat_approval_mode", {"chatId": chat, "mode": "fullAccess"})
         s.wait_for(lambda: folder_chip(s) == label + "Whole computer", 10, "the chip in Full access")
-        # [0.0.6 header-layout] In words at every width, also in the narrowest window, beside the
-        # mode button's Full access.
+        # [0.0.6 header-layout] In words also in the narrowest window, where the chat list folds
+        # itself, beside the mode button's Full access (header-layout checks it with the list shown,
+        # where the header has room for one of the two in words).
         check_shown("Whole computer", "Whole computer")
         w, mode_shown = at_width(720, lambda: s.execute(
             "const b = document.querySelector('button[aria-label=\"Full access\"]'); return b ? b.innerText.trim() : null;"))
@@ -6668,10 +6689,10 @@ PROBES.append(p_reverse_tools)  # [0.0.6 item 5, WP9h]
 
 @probe("fine-control")
 def p_fine_control(c, notes):
-    """0.0.6 item 6 (WP10e): the usage line under the model name (its form by the header's
-    width, its menu), "Where the model goes" and Fine control in Settings for this model
-    opened from the picker's gear (Processor threads 2 and Fast attention Off, " · changed"
-    on the closed section, Reset fine control), and the usage line for a chat on an endpoint,
+    """0.0.6 item 6 (WP10e): this computer's usage beside the model's name, on the header's one row
+    (its form by the room there, its menu; in More in the compact header), "Where the model goes"
+    and Fine control in Settings for this model opened from the picker's gear (Processor threads 2
+    and Fast attention Off, " · changed" on the closed section, Reset fine control), and the usage line for a chat on an endpoint,
     whose menu has no "Where the model went". Uses the real small model's file (TEST_GGUF)
     without loading it; this computer has no graphics card, so the layer settings do not
     appear (vitest covers them). Steps that need WP10d's commands (`usage_now`, the picture
@@ -6703,8 +6724,8 @@ def p_fine_control(c, notes):
         time.sleep(0.5)
 
     def usage_line():
-        """The usage line: which form shows, its text, where it sits against the picker, and
-        whether the header runs over."""
+        """The usage line: which form shows, its figures (each whole or not there), where it sits
+        against the picker, and whether the header runs over or is more than one row."""
         return s.execute(
             """
             const h = document.querySelector('main header');
@@ -6718,17 +6739,25 @@ def p_fine_control(c, notes):
               // The container's own width (its content box), which the container queries read.
               header: h.clientWidth - parseFloat(getComputedStyle(h).paddingLeft) - parseFloat(getComputedStyle(h).paddingRight),
               form: form ? form.dataset.usage : null,
-              text: form ? form.innerText : '',
-              labels: [...b.querySelectorAll('[role=img]')].map(e => e.getAttribute('aria-label')),
-              under: br.top >= pr.bottom - 1 && Math.abs(br.left - pr.left) < 2,
+              text: form ? form.innerText.replace(/\\s+/g, ' ').trim() : '',
+              // The figures in sight. One that has no room is on the form's hidden second row.
+              parts: form ? [...form.querySelectorAll('[data-usage-part], [data-usage-icon]')]
+                .filter(e => e.getBoundingClientRect().top < form.getBoundingClientRect().bottom - 1)
+                .map(e => ({ text: e.innerText.replace(/\\s+/g, ' ').replace(/^ ?· /, '').trim(),
+                             whole: e.getBoundingClientRect().right <= form.getBoundingClientRect().right + 0.5
+                               && e.getBoundingClientRect().right <= br.right + 0.5 })) : [],
+              labels: form ? [...form.querySelectorAll('[role=img]')].map(e => e.getAttribute('aria-label')) : [],
+              // Beside the name: after the picker, its middle on the picker's.
+              beside: br.left >= pr.right - 0.5 && Math.abs((br.top + br.bottom) / 2 - (pr.top + pr.bottom) / 2) <= 2,
+              height: Math.round(h.getBoundingClientRect().height),
               fontSize: getComputedStyle(b).fontSize,
               over: h.scrollWidth > h.clientWidth + 0.5,
-              // Every icon and its number shown whole in the narrow form.
-              whole: form ? form.getBoundingClientRect().right <= br.right + 0.5 : false,
-              formWidth: form ? Math.round(form.getBoundingClientRect().width) : 0,
+              cut: b.scrollWidth > b.clientWidth + 0.5,
+              // The room the header leaves it.
+              room: h.querySelector('[data-model-usage]').getBoundingClientRect().width,
               width: Math.round(br.width),
-              // The header indicator beside it ("Not loaded · Load"): its words show whole or
-              // not at all (only "Load" in the narrowest header), and "Load" shows whole.
+              // The header indicator beside it ("Not loaded · Load", quiet while the card above the
+              // message box has Load it): its words show whole or not at all, "Load" whole.
               indicator: (() => {
                 const load = [...h.querySelectorAll('button')].find(e => e.innerText.trim() === 'Load');
                 if (!load) return null;
@@ -6792,49 +6821,63 @@ def p_fine_control(c, notes):
         15, "the local model in the chat's header")
     time.sleep(0.5)
 
-    # The usage line under the model name, in each form by the header's width (0.5.0 B2.4:
-    # 12 px text and crowded breakpoints @7xl 1280 / @6xl 1152 / @xl 576; below 56rem / 896 px
-    # the compact header B1.1 moves usage into the More menu).
+    # This computer's usage beside the model's name, on the header's one row: as many of its figures
+    # as have room, whole, from its icon and number alone (0.5.0 B2.4: 12 px text). In the compact
+    # header (under 56rem) it is in More.
+    def check_usage(geo, where):
+        notes.append(f"{where} at {geo['inner']} px (header {geo['header']} px, room {geo['room']:.0f} px): {geo['form']} "
+                     f"{[p['text'] for p in geo['parts']]} {geo['labels'] if geo['form'] == 'icons' else ''}")
+        assert geo["beside"] and geo["height"] <= 52 and geo["fontSize"] == "12px", (where, geo)
+        assert not geo["over"] and not geo["cut"], (where, geo)
+        assert geo["parts"] and all(p["whole"] and re.search(r"(\d+%|…|–)$", p["text"]) for p in geo["parts"]), (where, geo)
+        # Never "–" alone, for a graphics card this app cannot read.
+        assert any(not p["text"].endswith("–") for p in geo["parts"]), (where, geo)
+        want = "small" if geo["room"] >= 352 else "one" if geo["room"] >= 184 else "icons"
+        assert geo["form"] == want, (where, want, geo)
+        if want == "icons":
+            assert len(geo["labels"]) == len(geo["parts"]) == 1 and USAGE_LABEL.search(geo["labels"][0]), (where, geo)
+        else:
+            assert all(re.match("Graphics card |Apple graphics |Processor |Memory ", p["text"]) for p in geo["parts"]), (where, geo)
+
     if usage_real:
-        line = s.wait_for(usage_line, 15, "the usage line under the model name")
-        notes.append(f"usage line at {line['inner']} px: {line['form']} {line['text']!r}")
-        assert line["under"] and line["fontSize"] == "12px" and not line["over"], line
-        assert "Processor" in line["text"] or line["form"] == "icons", line
+        line = s.wait_for(usage_line, 15, "the usage line beside the model's name")
+        check_usage(line, "usage line")
         rect = s._req("GET", s._s("/window/rect"))
-        seen = {}
+        seen, compact = {}, 0
         try:
-            for width in (1700, 1440, 1280, 1000, 760):
+            # Full access says itself in words, which leaves the usage less room.
+            for width, mode in ((1880, "ask"), (1700, "ask"), (1440, "ask"), (1280, "ask"), (1152, "ask"),
+                                (1152, "fullAccess"), (1000, "ask"), (760, "ask")):
+                s.invoke("set_chat_approval_mode", {"chatId": chat["id"], "mode": mode})
                 s._req("POST", s._s("/window/rect"), {"width": width, "height": rect["height"]})
                 time.sleep(1.0)
                 geo = usage_line()
+                s.screenshot(str(OUT / f"fine-control-usage-{width}.png"))
                 if geo is None:
                     # Compact header (< 56rem): computer usage lives inside More (0.5.0 B1.1).
-                    assert s.execute("return !!document.querySelector('main header [data-header-more]');"), width
-                    notes.append(f"at {width} px: compact header (usage in More menu)")
+                    s.click_button("More for this chat")
+                    text = s.wait_for(lambda: s.execute(
+                        "const u = document.querySelector('[role=menu] [data-usage-text]'); return u ? u.innerText : false;"), 10, "the usage in More")
+                    assert re.search(r"Processor (\d+%|…)", text) and re.search(r"Memory [\d.]+ of \d+ GB", text), (width, text)
+                    notes.append(f"at {width} px: compact header, in More: {text!r}")
+                    escape()
+                    compact += 1
                     continue
+                check_usage(geo, "usage line")
                 seen[geo["form"]] = geo
-                notes.append(f"at {geo['inner']} px (header {geo['header']} px): {geo['form']} {geo['text']!r} "
-                             f"{geo['labels'] if geo['form'] == 'icons' else ''} runs over {geo['over']}")
-                assert geo["under"] and not geo["over"], geo
-                if geo["form"] == "icons":
-                    assert geo["whole"], geo
                 # The indicator is "Not loaded · Load" here unless another scenario left a model loaded.
                 ind = geo["indicator"]
                 notes.append(f"  indicator: {ind}")
                 if ind is not None:
                     assert ind["loadWhole"] and not ind["cut"], geo
-                    if geo["form"] == "icons":
-                        assert not ind["shown"] and ind["text"].strip() == "Load", geo
-                # Crowded wide-header breakpoints: @7xl (80rem=1280), @6xl (72rem=1152), @xl (36rem=576).
-                want = "wide" if geo["header"] >= 1280 else "medium" if geo["header"] >= 1152 else "small" if geo["header"] >= 576 else "icons"
-                assert geo["form"] == want, (want, geo)
-                s.screenshot(str(OUT / f"fine-control-usage-{width}.png"))
+                # A window of 1,280 pixels and wider says the figure in words.
+                assert width < 1280 or geo["form"] != "icons", (width, geo)
         finally:
+            s.invoke("set_chat_approval_mode", {"chatId": chat["id"], "mode": "ask"})
             s._req("POST", s._s("/window/rect"), {"width": rect["width"], "height": rect["height"]})
             time.sleep(1.0)
-        if "icons" in seen:
-            labels = seen["icons"]["labels"]
-            assert labels and all(("busy" in l or "in use" in l or "measuring" in l or "not available" in l) for l in labels), labels
+        # The icon alone is seen in header-layout, beside a model that is loading.
+        assert compact == 2 and {"small", "one"} <= set(seen), (compact, list(seen))
         menu = open_usage_menu()
         notes.append("usage menu (local, not loaded): " + menu.replace("\n", " | ")[:400])
         for words in ("This computer right now", "Processor:", "threads", "Memory:", " GB in use",
@@ -6902,11 +6945,11 @@ def p_fine_control(c, notes):
         assert "fine" not in s.invoke("model_load_info", {"path": model})["overrides"]
         escape()
 
-    # A chat on an endpoint: the usage line is there; its menu has nothing about a model.
+    # A chat on an endpoint: the usage is there too; its menu has nothing about a model.
     new_chat(c)
     if usage_real:
         line = s.wait_for(usage_line, 15, "the usage line for a chat on an endpoint")
-        notes.append(f"endpoint chat: {line['form']} {line['text']!r}")
+        check_usage(line, "endpoint chat")
         menu = open_usage_menu()
         notes.append("usage menu (endpoint): " + menu.replace("\n", " | ")[:300])
         assert "Where the model went" not in menu and "Model settings" not in menu and "The model uses" not in menu, menu
@@ -7054,10 +7097,10 @@ PROBES.append(p_webp_picture)  # [0.0.6 integration, WebP]
 
 
 # [0.0.6 integration, header-layout] What the chat header shows, read in the page: whether
-# anything runs past the header or covers something else, and each part's shown text. A part
-# counts as shown when it has a box and is not on a line a clipping row hides (the ready line
-# drops "· Change", the reason and "· Used by another app" whole that way); it counts as cut
-# when an ellipsis or a clipping box takes part of it.
+# anything runs past the header (its sides, or its one row's top and bottom) or covers something
+# else, and each part's shown text. A part counts as shown when it has a box and is not on a line a
+# clipping row hides (a figure of the usage line, "· Change" or the reason of the ready line go
+# whole that way); it counts as cut when an ellipsis or a clipping box takes part of it.
 HEADER_CHECK = r"""
 const h = document.querySelector('main header');
 if (!h) return null;
@@ -7101,6 +7144,8 @@ const usage = h.querySelector('button[aria-label="Computer usage"]');
 const usageForm = usage && [...usage.querySelectorAll('[data-usage]')].find(e => getComputedStyle(e).display !== 'none');
 const chip = h.querySelector('[data-folder-chip]');
 const mode = h.querySelector('button[aria-label="Ask first"], button[aria-label="Approval mode: Ask first"], button[aria-label="Allow all"], button[aria-label="Full access"]');
+// Words kept for a screen reader only are one pixel wide: not shown.
+const seen = e => shown(e) && e.getBoundingClientRect().width > 1.5;
 const loading = h.querySelector('[data-loading-line]');
 const tip = e => (e && (e.getAttribute('data-tip') || e.title)) || '';
 const meter = h.querySelector('[data-context-meter]');
@@ -7131,8 +7176,18 @@ for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++
   const x = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left), y = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
   if (x > 1 && y > 1) overlaps.push([text(a) || a.getAttribute('aria-label') || tip(a), text(b) || b.getAttribute('aria-label') || tip(b)]);
 }
-const outside = [...h.querySelectorAll('*')].filter(e => shown(e) && e.children.length === 0 && text(e))
-  .filter(e => { const r = e.getBoundingClientRect(); return r.left < hr.left - 0.5 || r.right > hr.right + 0.5; }).map(text);
+const outside = [...h.querySelectorAll('*')].filter(e => shown(e) && ((e.children.length === 0 && text(e)) || e.tagName === 'BUTTON'))
+  .filter(e => { const r = e.getBoundingClientRect(); return r.left < hr.left - 0.5 || r.right > hr.right + 0.5 || r.top < hr.top - 0.5 || r.bottom > hr.bottom + 0.5; })
+  .map(e => text(e) || e.getAttribute('aria-label'));
+// The one row: how far the middle of each button is from the bar's own middle (a state with a
+// second line of small words has buttons on either line).
+const offRow = [...h.querySelectorAll('button')].filter(b => shown(b) && !b.closest('[data-lines-below]'))
+  .filter(b => { const r = b.getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - (hr.top + hr.bottom) / 2) > 4; })
+  .map(b => text(b) || b.getAttribute('aria-label'));
+// The card above the message box, which carries what the header only names.
+const card = document.querySelector('main [data-gate-failed], main [data-gate-loading], main [data-model-gate]');
+const inSight = e => { const r = e.getBoundingClientRect(); return boxed(e) && r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5; };
+const onTop = e => { const r = e.getBoundingClientRect(), t = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return !!t && (e === t || e.contains(t)); };
 const readyBox = ready && (ready.closest('[data-header-state]') || ready.parentElement.parentElement.parentElement);
 const readyPieces = readyBox ? [...readyBox.querySelectorAll('[data-ready]')] : [];
 return {
@@ -7148,7 +7203,13 @@ return {
   },
   over: h.scrollWidth > h.clientWidth + 0.5 || outside.length > 0,
   outside,
+  offRow,
   overlaps,
+  card: card && {
+    kind: card.hasAttribute('data-gate-failed') ? 'failed' : card.hasAttribute('data-gate-loading') ? 'loading' : 'notLoaded',
+    text: text(card), inSight: inSight(card), cut: ellipsis(card),
+    buttons: [...card.querySelectorAll('button')].map(b => ({ text: text(b), shown: inSight(b) && onTop(b), cut: ellipsis(b), focusable: b.tabIndex >= 0 && !b.disabled })),
+  },
   picker: picker && (() => {
     const sizer = name && name.querySelector('[data-cut-sizer]');
     const fullName = (sizer && sizer.dataset.full) || (name ? text(name) : '');
@@ -7157,6 +7218,8 @@ return {
       title: tip(picker),
       text: fullName,
       whole: !!name && !cutByComponent && !ellipsis(name),
+      // What is drawn of it: a long one is cut in its middle.
+      drawn: name ? (cutByComponent ? text(name.querySelector('[aria-hidden="true"] bdi')) : ellipsis(name) ? '' : fullName) : '',
       width: name ? Math.round(name.clientWidth) : 0,
       twelve: name ? Math.round(widthOf(getComputedStyle(name).font, fullName.slice(0, 12))) : 0,
     };
@@ -7164,26 +7227,53 @@ return {
   ready: ready && {
     title: tip(ready),
     shown: readyPieces.filter(shown).map(e => [e.dataset.ready, text(e)]),
-    cut: readyPieces.filter(cut).map(e => e.dataset.ready),
+    cut: cut(ready) ? ['menu'] : readyPieces.filter(cut).map(e => e.dataset.ready),
+    width: Math.round(ready.getBoundingClientRect().width),
+    height: Math.round(ready.getBoundingClientRect().height),
     line: shownText(ready.closest('[data-ready-line]') || readyBox),
   },
-  // The usage line is one line of text: cut means its words run past its right edge.
-  usage: usage && { form: usageForm ? usageForm.dataset.usage : null, text: usageForm ? text(usageForm) : '', title: tip(usage),
+  // The usage line is one line of text: cut means its words run past its right edge. `parts` are
+  // the figures in sight, each with its value: one that has no room is gone whole.
+  usage: usage && { form: usageForm ? usageForm.dataset.usage : null, text: usageForm ? shownText(usageForm) : '', title: tip(usage),
+                    parts: usageForm ? [...usageForm.querySelectorAll('[data-usage-part], [data-usage-icon]')].filter(shown)
+                      .map(e => ({ kind: e.dataset.usagePart || e.dataset.usageIcon, text: text(e), icon: !!e.dataset.usageIcon,
+                                   label: (e.querySelector('[role=img]') || e).getAttribute('aria-label'), cut: cut(e) })) : [],
                     cut: usage.scrollWidth > usage.clientWidth + 0.5 || cutByClip(usage) || (!!usageForm && usageForm.getBoundingClientRect().right > usage.getBoundingClientRect().right + 0.5) },
-  chip: chip && { text: shownText(chip), label: chip.getAttribute('aria-label'), cut: [...chip.querySelectorAll('*')].some(cut) },
-  mode: mode && { text: shownText(mode), label: mode.getAttribute('aria-label') },
+  chip: chip && { text: shownText(chip), label: chip.getAttribute('aria-label'), title: tip(chip), cut: [...chip.querySelectorAll('*')].some(cut) },
+  mode: mode && { text: shownText(mode), label: mode.getAttribute('aria-label'), title: tip(mode), cut: [mode, ...mode.querySelectorAll('*')].some(cut) },
+  // The sentence under the message box that says what the approval mode means: in sight, or only
+  // in the page (a small window's empty chat scrolls the message box out of it).
+  approvalHint: (() => { const e = [...document.querySelectorAll('main span')].find(e => text(e) === 'Full access is on: the model does everything without asking'); return !e || !boxed(e) ? null : inSight(e) && onTop(e) ? 'inSight' : 'inPage'; })(),
   loading: loading && { text: shownText(loading), title: tip(loading), cut: [...loading.querySelectorAll('[data-loading]')].filter(cut).map(e => e.dataset.loading) },
   meter: meter && { text: shownText(meter), title: tip(meter), cut: cut(meter) },
-  thinking: think && { text: shownText(think), label: think.getAttribute('aria-label') },
+  thinking: think && { text: shownText(think), label: think.getAttribute('aria-label'), title: tip(think) },
   prompt: (() => { const b = h.querySelector('button[aria-label="System prompt"]'); return b && shownText(b); })(),
   controls: controls && { height: Math.round(controls.getBoundingClientRect().height), top: Math.round(controls.getBoundingClientRect().top) },
   tools: toolsButton && shownText(toolsButton),
-  failed: failedBox && { text: shownText(failedBox),
-    buttons: [...failedBox.querySelectorAll('button')].map(b => ({ text: text(b), shown: shown(b), cut: cut(b), focusable: b.tabIndex >= 0 })) },
+  toolsSeen: toolsButton && [...toolsButton.querySelectorAll('span')].some(seen),
+  toolsTip: tip(toolsButton),
+  failed: failedBox && { text: shownText(failedBox), cut: cut(failedBox) },
   speed: speed && { shown: shown(speed), text: text(speed) },
+  nameBox: where(picker),
+  chipBox: where(statusChip),
   line: where(h.querySelector('[data-model-line]')),
   status: where(h.querySelector('[data-model-status]')),
   note: noteBox && shownText(noteBox),
+  noteAction: noteBox && (() => { const b = noteBox.querySelector('button'); return b && { text: text(b), cut: !seen(b) || cut(b) }; })(),
+  // The words of the note that are drawn whole: its one line ends in "…" where it has no room.
+  noteWords: (() => {
+    const box = noteBox && noteBox.querySelector('span'), t = box && box.firstChild;
+    if (!t) return null;
+    const br = box.getBoundingClientRect(), whole = [];
+    const right = br.right - (ellipsis(box) ? widthOf(getComputedStyle(box).font, '…') : 0);
+    for (const m of t.data.matchAll(/\S+/g)) {
+      const q = document.createRange(); q.setStart(t, m.index); q.setEnd(t, m.index + m[0].length);
+      const w = q.getBoundingClientRect();
+      if (w.bottom > br.bottom + 2 || w.right > right + 0.5) break;
+      whole.push(m[0]);
+    }
+    return whole.join(' ');
+  })(),
   showChats: showChats && { first: h.firstElementChild === showChats, shown: shown(showChats), label: showChats.getAttribute('aria-label'),
                             focusable: showChats.tabIndex >= 0 && !showChats.disabled },
   list: !!document.querySelector('nav[aria-label="Chat history"]'),
@@ -7195,7 +7285,9 @@ return {
 };
 """
 
-HEADER_WIDTHS = (720, 900, 1024, 1200, 1366, 1440)
+# 1,152 is the narrowest window with the wide header (56rem of it) beside the chat list; at 1,680
+# it has room for "Remembers about N words" and "Thinking: Model's setting".
+HEADER_WIDTHS = (720, 900, 1024, 1152, 1200, 1366, 1440, 1680)
 # [header-layout r2] With the Panel open beside the chat. [WW6 R-3] The Panel is opened at each
 # width: where the window cannot hold the chat list, the Panel and a 360 px chat column side by
 # side (Tasks WW4 and WW6), the list folds and the header starts with Show chats (a chat area of
@@ -7203,6 +7295,11 @@ HEADER_WIDTHS = (720, 900, 1024, 1200, 1366, 1440)
 HEADER_PANEL_WIDTHS = (1024, 1200, 1366)
 # [WW6 R-2, R-3] With the chat list folded by the person (Ctrl+B) and no Panel: Show chats first.
 HEADER_FOLDED_WIDTHS = (720,)
+# Where the header's menus are opened and read too: (window, with the Panel, with the list folded).
+HEADER_MENUS_AT = {(720, False, False), (1200, False, False), (1200, True, False), (1440, False, False)}
+USAGE_LABEL = re.compile(r"^(Graphics card|Apple graphics|Processor|Memory)( \d+% (busy|in use)|: (measuring|not available))$")
+FAILED_WHY = "Could not read /home/user/models/Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL-with-a-long-name.gguf"
+FAILED = {"state": "failed", "error": {"code": "load_failed", "nextStep": "", "details": "", "message": FAILED_WHY}}
 
 
 def list_fits_beside_panel(width):
@@ -7214,26 +7311,28 @@ def list_fits_beside_panel(width):
 @probe("header-layout")
 def p_header_layout(c, notes):
     """0.0.6 integration (finding header-layout): the chat header at windows 720, 900, 1,024,
-    1,200, 1,366 and 1,440 pixels wide, and (r2) at 1,024, 1,200 and 1,366 with the Panel open,
-    with and without messages, in Ask first and Full access, for a model on an endpoint, the
-    real small model loaded (the ready line) and that model loading (a load event sent to the
+    1,152, 1,200, 1,366, 1,440 and 1,680 pixels wide, and (r2) at 1,024, 1,200 and 1,366 with the
+    Panel open, with and without messages, in Ask first and Full access, for a model on an endpoint,
+    the real small model loaded (the ready line), not loaded and that model loading (a load event sent to the
     page); also (r2) with a note under the ready line, a model without a tool-calling format, a
-    failed load and a reply streaming. At every width nothing runs past the header or covers
-    anything else; the model's name shows at least 12 characters and whole in its tooltip;
-    Thinking says on or off in words; Full access says "Whole computer" in words; the folder
-    chip shows the folder's name; the ready line, the usage line and the loading line show
-    whole phrases only (never cut in a word), and whatever they leave out is in their tooltip.
-    With the Panel closed the header is two rows at most and the chat's buttons one row
-    (without a note or a failed load; the Panel leaves too little room for that). A failed
-    load's two actions are always in sight. While a reply streams, below @2xl the model's
+    failed load, a Thinking level that was picked and a reply streaming.
+    The header is one row of at most 52 pixels in every one of them, and nothing in it runs past it,
+    covers anything else or is cut: the model's name shows at least 12 characters and whole in its
+    tooltip; this computer's usage stands beside the name in whole figures (its icon and number
+    where there is no room for words); what a narrower header leaves out goes whole, its button
+    keeps its name and its tooltip, and the menu that opens from it has it (`menus` opens them: the
+    ready line, the usage, Thinking, the approval mode, Tools, Whole computer; More and the status
+    chip in the compact header under 56rem). A load that failed is only named in the header: the
+    card above the message box has the reason, Model settings…, Choose another model and Try again,
+    all in sight, in an empty chat and in one with messages. Full access is said in words on the
+    screen at every width, by its button or by the sentence under the message box. While a reply streams the model's
     parts stay where they were. A screenshot is taken at every width.
     [WW6 R-3] The Panel is opened at each of its widths: the chat list stays beside it only where
     the window holds the list, the Panel and a 360 px chat column (it folds at 1,024), the chat's
     column is never under 360 px beside the Panel, and while the list is folded the header starts
     with Show chats, in sight and reachable with the keyboard. At 720 with the list folded by the
     person (no Panel) the header is never taller than with the list, and (R-2) a local model that
-    is not loaded in an empty chat ("Not loaded · Load") keeps the chat's buttons on its row
-    beside Show chats."""
+    is not loaded in an empty chat keeps the chat's buttons on its row beside Show chats."""
     s = c.s
     model = os.environ.get("TEST_GGUF", "/home/user/llama-dev/Qwen3-0.6B-Q8_0.gguf")
     folder = c.work.name
@@ -7291,7 +7390,7 @@ def p_header_layout(c, notes):
                      f"statusChip {sc_chip and sc_chip['kind']!r} | "
                      f"usage {u and u['form']} {u and u['text']!r} | chip {r['chip'] and r['chip']['text']!r} | "
                      f"mode {r['mode'] and r['mode']['text']!r} | loading {lo and lo['text']!r} | "
-                     f"meter {r['meter'] and r['meter']['text']!r} | thinking {r['thinking'] and r['thinking']['text']!r} | "
+                     f"note {r['noteWords']!r} | meter {r['meter'] and r['meter']['text']!r} | thinking {r['thinking'] and r['thinking']['text']!r} | "
                      f"tools {r['tools']!r} | buttons {r['controls'] and r['controls']['height']} px")
 
         def need(ok, what):
@@ -7300,6 +7399,11 @@ def p_header_layout(c, notes):
                 notes.append(f"miss now: {where}: {what}")
 
         need(not r["over"], f"runs past the header: {r['outside']}")
+        # One row, whatever the chat does and however narrow: 52 px, everything on its middle.
+        need(r["height"] <= 52, f"the header is {r['height']} px high")
+        need(not r["offRow"], f"not on the header's one row: {r['offRow']}")
+        if r["controls"]:
+            need(r["controls"]["height"] <= 40, f"the chat's buttons take {r['controls']['height']} px (more than one row)")
         need(not r["overlaps"], f"parts cover each other: {r['overlaps']}")
         # [WW6 R-1, R-3] The chat list and the Panel take turns where the window cannot hold both
         # beside a 360 px chat column; while the list is folded, Show chats starts the header.
@@ -7321,44 +7425,93 @@ def p_header_layout(c, notes):
         if folded and state in with_list:
             need(r["height"] <= with_list[state], f"the header is {r['height']} px high, {with_list[state]} px with the chat list")
         if folded and state == "elsewhere-empty-ask" and r["controls"] and r["line"]:
-            # [WW6 R-2] One row: the chat's buttons level with the model's name, beside Show chats
-            # (in Ask first; Full access says its mode and "Whole computer" in words, which need
-            # a second row at 720 with or without Show chats).
+            # [WW6 R-2] One row: the chat's buttons level with the model's name, beside Show chats.
             need(abs(r["controls"]["top"] - r["line"][1]) <= 1,
                  f"the chat's buttons went under the model (top {r['controls']['top']}, the name's row {r['line'][1]})")
-        tall = state.startswith(("note", "failed"))
-        if not with_panel and not tall:
-            # Two rows at most in wide headers (<= 112 px); compact headers stay <= 56 px (<= 90 px in Full access).
-            need(r["height"] <= 112, f"the header is {r['height']} px high")
-            if r["controls"]:
-                need(r["controls"]["height"] <= 40, f"the chat's buttons take {r['controls']['height']} px (more than one row)")
         need(p.get("text") and p.get("title") == p.get("text"), f"the model's full name is not its tooltip: {p}")
-        need(p.get("whole") or p.get("width", 0) + 0.5 >= p.get("twelve", 1e9),
+        need(p.get("whole") or (p.get("width", 0) + 0.5 >= p.get("twelve", 1e9) and len(p.get("drawn", "")) >= 12),
              f"the model's name shows fewer than 12 characters: {p}")
+        # Beside a model that is ready, the wide header has room for this 20-letter name whole, and
+        # for the usage in words (with Full access in words too, from 57rem).
+        calm = not r["compact"] and state.startswith(("ready", "remote", "picked", "notools", "streaming")) and (mode == "ask" or r["content"] >= 912)
+        need(not calm or p.get("whole"), f"the model's name is cut: {p}")
+        need(not calm or (u and u["form"] in ("one", "small")), f"the usage line is not in words: {u}")
+        # This computer's usage: beside the name in the wide header (in More in the compact one,
+        # which `menus` opens). Whole figures, each with its value, and never a lone "–" while
+        # another figure is known.
+        need((u is None) == bool(r["compact"]), f"the usage line in a {'compact' if r['compact'] else 'wide'} header: {u}")
         if u is not None:
-            need(u["form"] and u["text"] and not u["cut"], f"the usage line is cut: {u}")
+            need(u["form"] and u["text"] and u["parts"] and not u["cut"], f"the usage line is cut: {u}")
+            for part in u["parts"]:
+                need(not part["cut"] and re.search(r"(\d+%|…|–)$", part["text"]), f"a figure of the usage line is not whole: {part}")
+                need(not part["icon"] or USAGE_LABEL.search(part["label"] or ""), f"the usage icon does not say what it is: {part}")
+            need("%" not in u["title"] or any(not part["text"].endswith("–") for part in u["parts"]), f"no figure in sight says anything: {u}")
         if mode == "fullAccess":
-            need(r["chip"] and r["chip"]["text"] == "Whole computer", f"the chip does not say Whole computer: {r['chip']}")
-            need(r["mode"] and r["mode"]["text"] == "Full access", f"the mode does not say Full access: {r['mode']}")
-        elif r["chip"] is not None:
-            need(r["chip"]["text"].startswith(folder) and not r["chip"]["cut"],
-                 f"the chip does not show the folder's name: {r['chip']}")
+            # In words, but for the narrowest headers, where the mode's words are the last to go
+            # (27rem) after the chip's (38rem): the button keeps its name and its tooltip.
+            chip_words = "" if r["compact"] and r["content"] < 608 else "Whole computer"
+            mode_words = "" if r["compact"] and r["content"] < 432 else "Full access"
+            need(r["chip"] and r["chip"]["text"] == chip_words and r["chip"]["label"] == "Folders for this chat: Whole computer"
+                 and r["chip"]["title"] and not r["chip"]["cut"], f"the chip does not say Whole computer: {r['chip']}")
+            need(r["mode"] and r["mode"]["text"] == mode_words and r["mode"]["label"] == "Full access"
+                 and "without asking" in r["mode"]["title"] and not r["mode"]["cut"], f"the mode does not say Full access: {r['mode']}")
+            # It is always said in words on the screen: by the sentence under the message box, or
+            # by the button where an empty chat scrolls that sentence out of a small window.
+            need(r["approvalHint"] == "inSight" or (r["approvalHint"] and mode_words and "-empty-" in state),
+                 f"the sentence under the message box does not say that Full access is on: {r['approvalHint']}")
+        else:
+            if r["chip"] is not None:
+                need(r["chip"]["text"].startswith(folder) and not r["chip"]["cut"],
+                     f"the chip does not show the folder's name: {r['chip']}")
+            need(r["chip"] is not None or r["compact"], "no folder chip in the wide header")
+            # Ask first, the safe mode, is a word from 62rem and an icon with its name and tip under it.
+            need(r["mode"] and r["mode"]["label"].endswith("Ask first") and r["mode"]["title"] and not r["mode"]["cut"]
+                 and r["mode"]["text"] == ("Ask first" if r["content"] >= 992 and not r["compact"] else ""),
+                 f"the mode does not say Ask first: {r['mode']}")
+            need(not r["approvalHint"], "the message box says Full access in Ask first")
         if r["meter"] is not None:
             need(not r["meter"]["cut"], f"the meter is cut: {r['meter']}")
         if r["thinking"] is not None:
-            # [0.6.0 C18] Header Thinking menu button reads "Thinking: <level>" at every width.
-            label = r["thinking"]["label"]
-            need(label.startswith("Thinking: "), f"Thinking label does not start with Thinking:: {r['thinking']}")
-            need(r["thinking"]["text"] == label, f"Thinking text does not match its label: {r['thinking']}")
+            # [0.6.0 C18] The Thinking menu button is named "Thinking: <level>" and its tooltip says
+            # it. Its words: the whole name where there is room; else "Thinking" while nobody
+            # changed the model's own setting, the level that was picked, or (with Full access
+            # in words, or a note) its icon.
+            t = r["thinking"]
+            level = t["label"].removeprefix("Thinking: ")
+            changed = level != "Model's setting"
+            need(t["label"].startswith("Thinking: ") and level, f"Thinking label does not start with Thinking:: {t}")
+            need(t["title"] == t["label"], f"Thinking's tooltip does not say its level: {t}")
+            if r["content"] >= (1152 if changed else 1344):
+                want = (t["label"],)
+            elif r["content"] >= 1152:
+                want = ("Thinking",)
+            elif mode == "fullAccess":
+                want = ("",)
+            elif state.startswith("note"):
+                want = ("", "Thinking")
+            else:
+                want = (level,) if changed else ("Thinking",)
+            need(t["text"] in want, f"Thinking's words are {t['text']!r}, not {want}: {t}")
+            if state.startswith("picked"):
+                need(level == "Medium", f"the picked level is not Medium: {t}")
+        if r["tools"] is not None:
+            # "Tools (N)" is the button's name at every width, and in sight from 62rem.
+            need(r["tools"].startswith(("Tools (", "No tools")) and r["toolsTip"], f"the Tools button has no name: {r['tools']!r}")
+            need(r["toolsSeen"] or r["content"] < 992, "Tools is not in words")
         if r["prompt"] is not None and r["content"] >= 1024:
             # [r2] System prompt in words if rendered outside More.
             need(r["prompt"] == "System prompt", f"System prompt is not in words: {r['prompt']!r}")
         if not local:
             need(rd is None and lo is None, f"a local model's line in an endpoint chat: {rd} {lo}")
             return
-        if state.startswith("elsewhere"):
+        if state.startswith(("elsewhere", "stopped")):
             if r.get("quietNotLoaded"):
-                # [0.5.0 B3.1] While ModelGate shows above the composer, the header goes quiet.
+                # [0.5.0 B3.1] While ModelGate shows above the composer, the header goes quiet: the
+                # card names the model and has Load it.
+                g = r["card"]
+                need(g and g["kind"] == "notLoaded" and g["inSight"] and os.path.basename(model) in g["text"]
+                     and any(b["text"] == "Load it" and b["shown"] and not b["cut"] and b["focusable"] for b in g["buttons"]),
+                     f"the not-loaded card: {g}")
                 return
             if r.get("compact"):
                 need(sc_chip and sc_chip["kind"] == "notLoaded" and not sc_chip["cut"], f"compact not-loaded chip: {sc_chip}")
@@ -7369,12 +7522,23 @@ def p_header_layout(c, notes):
             got = (r["notLoaded"] or "").replace(" ", "")
             need(got == want or (want != "Load" and got.endswith(want)), f"the not-loaded line: {r['notLoaded']!r} (want {want!r})")
             return
+        if state.startswith("failed"):
+            # The header names the failure; the card above the message box has all of it.
+            g = r["card"]
+            need(g and g["kind"] == "failed" and g["inSight"] and not g["cut"], f"no failed card in sight: {g}")
+            need(g and f"{os.path.basename(model)} did not load" in g["text"] and FAILED_WHY in g["text"], f"the failed card does not say which and why: {g}")
+            need(g and [b["text"] for b in g["buttons"]] == ["Model settings…", "Choose another model", "Try again"], f"a failed load's actions: {g}")
+            for b in (g or {}).get("buttons", []):
+                need(b["shown"] and not b["cut"] and b["focusable"], f"a failed load's action is out of sight: {b}")
         if r.get("compact"):
-            # [0.5.0 B1.1] Compact header shows RuntimeIndicator as a StatusChip popover trigger.
+            # [0.5.0 B1.1] Compact header shows RuntimeIndicator as a StatusChip popover trigger. Its
+            # word goes in the narrowest (24rem), a load's percentage never; its name says it.
             if state.startswith("loading"):
-                need(sc_chip and sc_chip["kind"] == "loading" and not sc_chip["cut"], f"compact loading chip: {sc_chip}")
+                need(sc_chip and sc_chip["kind"] == "loading" and not sc_chip["cut"] and sc_chip["text"] == "45%"
+                     and sc_chip["label"] == "Loading the model, 45%", f"compact loading chip: {sc_chip}")
             elif state.startswith("failed"):
-                need(sc_chip and sc_chip["kind"] == "failed" and not sc_chip["cut"], f"compact failed chip: {sc_chip}")
+                need(sc_chip and sc_chip["kind"] == "failed" and not sc_chip["cut"] and sc_chip["label"] == "Didn't load"
+                     and sc_chip["text"] == ("" if r["content"] < 384 else "Didn't load"), f"compact failed chip: {sc_chip}")
             elif state.startswith("note"):
                 need(sc_chip and sc_chip["kind"] == "readyNote" and not sc_chip["cut"], f"compact note chip: {sc_chip}")
             else:
@@ -7385,28 +7549,99 @@ def p_header_layout(c, notes):
             need(lo and lo["title"] == "Loading model · Reading the model file 45%", f"the loading line's tooltip: {lo}")
             return
         if state.startswith("failed"):
-            f = r["failed"]
-            need(f and f["text"].startswith("Didn't load"), f"no failed line: {f}")
-            for b in (f or {}).get("buttons", []):
-                need(b["shown"] and not b["cut"] and b["focusable"], f"a failed load's action is out of sight: {b}")
-            need(f and [b["text"] for b in f["buttons"]] == ["Model settings…", "Try again"], f"a failed load's actions: {f}")
+            need(r["failed"] and r["failed"]["text"] == "Didn't load" and not r["failed"]["cut"], f"no failed line: {r['failed']}")
             return
         if not rd:
             need(False, "no ready line")
             return
-        tiers = [k for k, _ in rd["shown"] if k in ("remembers", "about", "words")]
-        need(len(tiers) == 1 and not rd["cut"], f"the ready line is cut or shows no form: {rd}")
         full = rd["title"].split("\n")[0]
         need(full.startswith("Remembers about ") and full.endswith(")"), f"the ready line's tooltip: {rd}")
-        # What it shows is the start of the whole line, or its number in words, in whole phrases.
+        need(not rd["cut"], f"the ready line is cut: {rd}")
+        if not state.startswith("note"):
+            # Alone it is its menu's button, 24 pixels at least for the pointer; from 78rem with
+            # "Remembers about N words", whole. The menu has the whole line (`menus`).
+            want = full.split(" (")[0] if r["content"] >= 1248 else ""
+            need(rd["line"] == want and rd["width"] >= 24 and rd["height"] >= 24, f"the ready line is not {want!r}: {rd}")
+            return
+        # With a note under it, the line in words: the start of the whole line, or its number.
+        tiers = [k for k, _ in rd["shown"] if k in ("remembers", "about", "words")]
+        need(len(tiers) == 1, f"the ready line shows no form: {rd}")
         words = dict(rd["shown"])
         if "reason" in words:
             need(tiers == ["remembers"] and full == words.get("remembers", "") + " " + words["reason"],
                  f"the reason without the whole line: {rd}")
         if tiers:
             need(words[tiers[0]].lower() in full.lower(), f"the ready line shows other words: {rd}")
-        if state.startswith("note"):
-            need(r["note"] and r["note"].startswith("Settings changed"), f"the note is not shown: {r['note']}")
+        need(r["note"] and r["note"].startswith("Settings changed") and r["note"].endswith("Apply and restart"), f"the note is not shown: {r['note']}")
+        # What is drawn of it: its first sentence from 67rem, its first word from 57rem; its button
+        # always whole. The whole note is in the Model menu (`menus`).
+        need(r["noteAction"] and not r["noteAction"]["cut"], f"the note's button is cut: {r['noteAction']}")
+        words = "Settings changed." if r["content"] >= 1072 else "Settings" if r["content"] >= 912 else ""
+        need((r["noteWords"] or "").startswith(words), f"the note shows only {r['noteWords']!r}, not {words!r}")
+
+    def opened_from(css, box="[role=menu]", words=(), toggle=False):
+        """Clicks a part of the header as a person does; the text of what opens (once `words` are in
+        it: a first reading takes a moment), and which of its choices is ticked. Closed again with
+        Escape, or (`toggle`, while a reply streams, which Escape would stop) with its button."""
+        el = s.wait_for(lambda: s.execute("return document.querySelector(arguments[0]);", "main header " + css), 10, f"{css} in the header")
+        s.click(next(iter(el.values())))
+        s.wait_for(lambda: s.execute("return !!document.querySelector(arguments[0]);", box), 10, f"what {css} opens")
+        until = time.time() + 6
+        while True:
+            time.sleep(0.2)
+            got = s.execute("const m = document.querySelector(arguments[0]); return {text: m.innerText.replace(/\\s+/g, ' '), "
+                            "ticked: [...m.querySelectorAll('[role=menuitemradio][aria-checked=true]')].map(e => e.innerText.trim())};", box)
+            if time.time() > until or all(w in got["text"] for w in words):
+                break
+        if toggle:
+            s.execute("arguments[0].click();", el)
+            s.wait_for(lambda: not s.execute("return !!document.querySelector(arguments[0]);", box), 10, f"what {css} opens closed")
+            return got
+        # The first Escape can be the tooltip's, which the pointer on the button keeps open.
+        for _ in range(4):
+            s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
+            time.sleep(0.3)
+            if not s.execute("return !!document.querySelector(arguments[0]);", box):
+                return got
+        raise AssertionError(f"what {css} opens does not close with Escape")
+
+    def menus(state, local, mode, r, where):
+        """What the row leaves out is one click away: each menu is opened from its place in the
+        header and read."""
+        def need(css, words, what, box="[role=menu]"):
+            got = opened_from(css, box, words)
+            missing = [w for w in words if w not in got["text"]]
+            if missing:
+                problems.append(f"{where}: {what} does not have {missing}: {got}")
+                notes.append(f"miss now: {problems[-1]}")
+            return got
+
+        full = ("Remembers about", " words (", "Reload", "Model settings…", "Unload to free memory")
+        figures = ("Processor", "Memory", "%") if r["compact"] else ("This computer right now", "Processor:", "Memory:", "GB in use")
+        if mode == "fullAccess":
+            need("[data-folder-chip]", ("Full access is on", "every folder on this computer"), "the folder menu")
+        got = need(f'button[aria-label="{r["mode"]["label"]}"]', ("Approvals in this chat", "Ask first", "Full access"), "the approval menu")
+        if got["ticked"][0].split("\n")[0] != ("Full access" if mode == "fullAccess" else "Ask first"):
+            problems.append(f"{where}: the approval menu ticks {got['ticked']}")
+        if r["compact"]:
+            need("[data-header-more]",
+                 ("Tools (", "System prompt…", "Panel beside the chat", *figures, *(("Thinking: ",) if local else ()),
+                  *((f"Folder: {folder}",) if mode == "ask" else ())), "More")
+            if r["statusChip"]:
+                words = (("Loading model", "45%") if state.startswith("loading") else ("Remembers about", " words") if local else ())
+                if state.startswith("note"):
+                    words += ("Settings changed. Restart the model to use them.", "Apply and restart")
+                need("[data-header-status]", words + (("%" if local else " tokens",) if "messages" in state else ()), "the status chip", "[role=dialog]")
+            return
+        need('button[aria-label="Computer usage"]', figures, "the usage menu")
+        need("[data-tools-button]", ("Tools for this chat",), "Tools", "[role=dialog]")
+        if local:
+            if not state.startswith("loading"):  # the bar has the loading line there, no menu
+                need('button[aria-label="Model menu"]', full + (("Settings changed. Restart the model to use them.",) if state.startswith("note") else ()),
+                     "the Model menu")
+            got = need('button[aria-label^="Thinking: "]', ("Off", "Short", "Medium", "Long", "Model's setting"), "Thinking")
+            if [f"Thinking: {t}" for t in got["ticked"]] != [r["thinking"]["label"]]:
+                problems.append(f"{where}: Thinking ticks {got['ticked']}, the button is {r['thinking']}")
 
     def sizes(widths=HEADER_WIDTHS, panel_widths=HEADER_PANEL_WIDTHS, folded_widths=HEADER_FOLDED_WIDTHS):
         return ([(w, False, False) for w in widths] + [(w, True, False) for w in panel_widths]
@@ -7435,6 +7670,15 @@ def p_header_layout(c, notes):
                 r = s.wait_for(lambda: s.execute(HEADER_CHECK), 10, "the chat header")
                 s.screenshot(str(OUT / f"header-{state}-{width}{'-panel' if with_panel else ''}{'-folded' if folded else ''}.png"))
                 check(state, local, mode, r, with_panel, folded)
+                if (width, with_panel, folded) in HEADER_MENUS_AT and state.startswith(("ready", "remote", "picked", "note", "loading-messages")):
+                    menus(state, local, mode, r, f"{state} at {width} px{' with the Panel' if with_panel else ''}")
+                if state.startswith("failed") and width in (720, 1200) and not with_panel and not folded:
+                    # The card's way out leads somewhere: Choose another model opens the model list.
+                    s.click_button("Choose another model")
+                    s.wait_for(lambda: s.execute("const m = document.querySelector('[role=menu]'); return !!m && m.innerText.includes('Open a GGUF file');"),
+                               10, "the model list from the failed card")
+                    s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
+                    s.wait_for(lambda: not s.execute("return !!document.querySelector('[role=menu]');"), 10, "the model list closed")
         finally:
             panel(False)
             fold(False)
@@ -7455,7 +7699,7 @@ def p_header_layout(c, notes):
         sent again before each width) and waits until the header shows it (in wide or compact mode)."""
         def again():
             s.invoke("plugin:event|emit", {"event": "runtime-status", "payload": payload})
-            if payload["state"] == "ready" and payload.get("modelPath") != real_path[0]:
+            if payload["state"] == "stopped" or (payload["state"] == "ready" and payload.get("modelPath") != real_path[0]):
                 # [WW6 / 0.5.0 B3.1] Another model is loaded: wide/quiet `[title="Not loaded"]` or compact status chip.
                 selector = 'main header [data-model-state="unloaded"], main header [data-header-status="notLoaded"]'
             elif payload["state"] == "starting":
@@ -7492,9 +7736,9 @@ def p_header_layout(c, notes):
     def streaming():
         """[r2] A reply streaming with the reply's speed in the header: on the endpoint, a first
         answer that calls a tool and reports its speed (llama-server's timings), then a slow
-        second answer, during which the header is measured. Below @2xl (a header under 42rem)
-        the model's parts stay where they were before the reply started; at every width nothing
-        runs past the header."""
+        second answer, during which the header is measured. The speed has its place beside the
+        meter in the wide header (in the status chip's popover in the compact one), and at every
+        width the model's parts stay where they were before the reply started, on the one row."""
         talk = new_chat(c)
         s.invoke("rename_chat", {"chatId": talk, "title": "Header stream"})
         s.invoke("set_chat_approval_mode", {"chatId": talk, "mode": "fullAccess"})
@@ -7502,7 +7746,7 @@ def p_header_layout(c, notes):
         send(s, "hello")
         wait_idle(s)
         s.wait_for(lambda: s.execute("return !!document.querySelector('main header [data-context-meter]');"), 10, "the meter")
-        widths = [(720, False), (1024, False), (1200, False), (1200, True), (1366, True)]
+        widths = [(720, False), (1024, False), (1152, False), (1200, False), (1440, False), (1200, True), (1366, True)]
         rect = s._req("GET", s._s("/window/rect"))
         idle_snap = {}
         try:
@@ -7544,6 +7788,14 @@ def p_header_layout(c, notes):
                 s.screenshot(str(OUT / f"header-streaming-full-{width}{'-panel' if with_panel else ''}.png"))
                 check("streaming-full", False, "fullAccess", r, with_panel)
                 if r.get("compact"):
+                    got = opened_from("[data-header-status]", "[role=dialog]", ("tokens/s",), toggle=True)
+                    if "tokens/s" not in got["text"]:
+                        problems.append(f"{where}: the status chip does not have the speed: {got}")
+                    # The name, its chip and the header stay as they were here too.
+                    was = idle_snap[(width, with_panel)]
+                    for part in ("nameBox", "chipBox", "height"):
+                        if r[part] != was[part]:
+                            problems.append(f"{where}: {part} moved when the reply started: {was[part]} -> {r[part]}")
                     continue
                 if not (r["speed"] or {}).get("text"):
                     problems.append(f"{where}: the reply ended before it was measured")
@@ -7551,12 +7803,10 @@ def p_header_layout(c, notes):
                 before = idle_snap[(width, with_panel)]
                 notes.append(f"{where}: speed {r['speed']} | line {before['line']} -> {r['line']} | "
                              f"status {before['status']} -> {r['status']} | height {before['height']} -> {r['height']}")
-                # The speed is left out under 22.25rem (the reply shows it when it ends).
-                need_speed = r["content"] >= 356
-                if (r["speed"]["shown"]) != need_speed:
-                    problems.append(f"{where}: the speed is {'missing' if need_speed else 'shown'}: {r['speed']}")
+                if not r["speed"]["shown"]:
+                    problems.append(f"{where}: the speed is missing: {r['speed']}")
                 moved = r["line"] != before["line"] or r["status"][1] != before["status"][1] or r["height"] != before["height"]
-                if r["content"] < 672 and moved:  # below @2xl (42rem)
+                if moved:
                     problems.append(f"{where}: the model's parts moved when the reply started: {before['line']} {before['status']} "
                                     f"{before['height']} -> {r['line']} {r['status']} {r['height']}")
         finally:
@@ -7601,7 +7851,12 @@ def p_header_layout(c, notes):
         # [WW6 R-2] Another model loaded and ready: this empty chat's says "Not loaded · Load" (the
         # widest state beside the name with no meter), at 720 with the list shown and folded.
         with_state(local["id"], "elsewhere-empty", {"modelPath": "/elsewhere/Other-Model-Q4_K_M.gguf", "modelName": "Other-Model-Q4_K_M.gguf"},
-                   widths=[(720, False, False), (720, False, True), (1024, True, False)])
+                   widths=[(720, False, False), (720, False, True), (1024, True, False), (1200, False, False)])
+        # Nothing loaded, as after the app starts: the tallest empty chat, with the model card too.
+        with_state(local["id"], "stopped-empty", {"state": "stopped", "modelPath": None, "modelName": None, "unloadedPath": None, "unloadReason": None},
+                   modes=("fullAccess",), widths=sizes((720, 1200), (1200,), ()))
+        # A failed load in an empty chat: the same card above the message box.
+        with_state(local["id"], "failed-empty", FAILED, modes=("fullAccess",), widths=sizes((720, 1200), (1200,), (720,)))
         # The chat with messages on the local model: the meter has its longest form.
         s.invoke("set_chat_model", {"chatId": chat, "modelRef": f"local:{model}"})
         open_chat("Header remote")
@@ -7616,10 +7871,15 @@ def p_header_layout(c, notes):
         with_state(chat, "note-messages", {"settingsChanged": True}, modes=("fullAccess",))
         with_state(chat, "notools-messages", {"supportsTools": False}, modes=("fullAccess",),
                    widths=sizes((720, 900, 1024), (1200,)))
-        with_state(chat, "failed-messages", {"state": "failed", "error": {
-            "code": "load_failed", "nextStep": "", "details": "",
-            "message": "Could not read /home/user/models/Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL-with-a-long-name.gguf"}},
-            modes=("fullAccess",), widths=sizes((720, 1024, 1200), (1200,)))
+        with_state(chat, "failed-messages", FAILED, modes=("fullAccess",), widths=sizes((720, 1024, 1152, 1200), (1200,)))
+        # A Thinking level that was picked, in the header's own menu: it is said where there is room
+        # for words, and never pushes the name under its 12 characters, a load included.
+        s.click(next(iter(s.execute("return document.querySelector('main header button[aria-label^=\"Thinking: \"]');").values())))
+        s.click_button("Medium")
+        s.wait_for(lambda: s.execute("return !!document.querySelector('main header button[aria-label=\"Thinking: Medium\"]');"), 10, "the picked level in the header")
+        picked = [(1152, False, False), (1200, False, False), (1366, False, False), (1680, False, False)]
+        with_state(chat, "picked", {}, widths=picked)
+        with_state(chat, "loading-picked", {"state": "starting", "progress": 0.45, "loadStage": {"kind": "readingModel"}}, widths=picked)
         streaming()
         notes.extend("miss: " + p for p in problems)
         assert not problems, f"{len(problems)} misses (each in a note)"

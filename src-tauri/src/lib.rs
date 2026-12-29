@@ -359,6 +359,7 @@ pub fn run() {
             hotkey::set_quickask_hotkey,
             hotkey::set_quickask_include_copied,
             hotkey::quickask_open,
+            quickask_cmd::quickask_opened_state,
             quickask_cmd::quickask_peek,
             quickask_cmd::quickask_ask,
             quickask_cmd::quickask_stop,
@@ -777,8 +778,18 @@ pub fn run() {
             app.manage(start_notice::DbProblem::default());
             app.manage(backup::BackupState::default());
             // 0.6.5 A1.5b: finish any interrupted database recovery before opening app.db.
+            // One that fails opens nothing: app.db may be aside, and an empty one would take its
+            // place.
             if let Err(e) = startup_failure::finish_recovery(&data_dir, DATABASE_FILE) {
                 tracing::error!("could not finish database recovery: {e}");
+                app.manage(startup_failure::StartupFailed);
+                startup_failure::show(
+                    app.handle(),
+                    startup_failure::Kind::CannotOpen,
+                    data_dir,
+                    DATABASE_FILE,
+                );
+                return Ok(());
             }
             // 0.6.5 C2.5e: open keychain handle before Store::open_with so any staged
             // restore can clear planned keys and swap app.db before SQLite touches it.
@@ -955,24 +966,22 @@ pub fn run() {
                     clear_replaced_dir.clone(),
                 );
                 tauri::async_runtime::spawn(async move {
-                    let actual_folder = voice::clips::voice_folder(&store, &folder).await;
-                    let owner = voice::owner::claim_or_check(&store, &actual_folder).await;
-                    if owner.state == voice::owner::OwnerState::Ours {
-                        if let Err(e) =
-                            voice::clips::sweep_with_mode(&store, &folder, started, &mode).await
-                        {
-                            tracing::warn!(
-                                "the Voice folder's clip files could not be swept: {e}"
-                            );
-                        }
-                        voice::voices::sweep_orphans_with_mode(&store, &folder, &mode).await;
-                    } else {
-                        tracing::info!(
-                            state = ?owner.state,
-                            "skipping Voice folder sweeps because this install does not own the folder"
-                        );
+                    // Sweeps that do not run (another copy's folder, or a drive not connected)
+                    // keep the marker, so the next start still sets files aside.
+                    let Some(mode) =
+                        voice::owner::sweep_mode_at_start(&store, &folder, &mode).await
+                    else {
+                        return;
+                    };
+                    let clips =
+                        voice::clips::sweep_with_mode(&store, &folder, started, &mode).await;
+                    voice::voices::sweep_orphans_with_mode(&store, &folder, &mode).await;
+                    match clips {
+                        Ok(_) => finish_sweep(&sweeps_left, &clear_dir),
+                        Err(e) => tracing::warn!(
+                            "the Voice folder's clip files could not be swept: {e}"
+                        ),
                     }
-                    finish_sweep(&sweeps_left, &clear_dir);
                 });
             }
             // 0.6.5 A1.5c: prune checkpoints.set-aside-* folders older than 30 days.
@@ -1013,6 +1022,12 @@ pub fn run() {
             if let Err(e) = tauri::async_runtime::block_on(books.repair()) {
                 tracing::warn!("interrupted audiobooks could not be marked as paused: {e}");
             }
+            let of_books = Arc::clone(&books);
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = of_books.drop_lost_chapters().await {
+                    tracing::warn!("the audiobooks' files could not be looked for: {e}");
+                }
+            });
             app.manage(books);
             app.manage(Arc::new(voice::speak::Reading::new(
                 store.clone(),
@@ -1201,9 +1216,16 @@ pub fn run() {
             // holds one: each run reads its model's files when it starts.
             {
                 let handle = handle.clone();
+                let started = std::time::SystemTime::now();
                 tauri::async_runtime::spawn(async move {
                     let store = handle.state::<state::AppState>().store.clone();
                     let models_dir = hub::models_dir(&handle).await;
+                    // And the copies imports left when the app stopped while they were made.
+                    let models = models_dir.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        studio::import::remove_cut_off_copies(&models, started)
+                    })
+                    .await;
                     let none = |_: &str| false;
                     if let Err(e) =
                         studio::local_models::remove_kept_files(&store, &models_dir, &none, None)
@@ -1286,6 +1308,8 @@ pub fn run() {
             voice::hold_starts_for_good(handle);
             // 0.4.0: and so does the dictation engine.
             dictate::hold_starts_for_good(handle);
+            // 0.6.5 C1: and so do the library engines.
+            library::hold_starts_for_good(handle);
             // Stop llama-server cleanly; the Job Object / reaper is the backstop.
             if let Some(state) = handle.try_state::<state::AppState>() {
                 let runtime = state.runtime.clone();
@@ -1349,9 +1373,9 @@ pub fn run() {
 /// the main window before its page has painted.
 fn startup_background(dark: bool) -> (u8, u8, u8) {
     if dark {
-        (0x0e, 0x0f, 0x13)
+        (0x0a, 0x13, 0x18)
     } else {
-        (0xfb, 0xfb, 0xfd)
+        (0xf8, 0xfa, 0xf9)
     }
 }
 

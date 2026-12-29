@@ -1,11 +1,14 @@
 // Speaking instead of typing (0.4.0): the microphone button, its line, the hold-to-talk keys,
 // and where the words go in the box.
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Recorder } from "../lib/dictate/recorder";
 import type { DictateStatus } from "../lib/dictate/types";
 import { DICTATE } from "../lib/words";
+import { useApp } from "../store/app";
+import { draftOf, editDraft, useDraft, useDrafts } from "../store/drafts";
+import { useVoice } from "../store/voice";
 import { setDictateApi, setRecorderFactory, useDictate, type DictateApi } from "../store/dictate";
 import { APACHE } from "./voice/testing/fixtures";
 import { clock, DictateLine, insertSpoken, isDictateChord, MicButton, useDictateKeys } from "./MicButton";
@@ -276,5 +279,91 @@ describe("MicButton", () => {
     expect(api.transcribe).not.toHaveBeenCalled();
     expect(box.value).toBe("Hello");
     expect(useDictate.getState().phase).toBe("idle");
+  });
+});
+
+// The box a recording was started in can be gone, or show another chat, when its words come.
+describe("words that come when the box has changed", () => {
+  /** The chat box as the composer has it: it shows the open chat's draft. */
+  function ChatBox() {
+    const chatId = useApp((s) => s.detail?.chat.id ?? null);
+    const { text } = useDraft(chatId);
+    const setText = useCallback((value: string) => void editDraft(chatId, (d) => ({ ...d, text: value })), [chatId]);
+    const ref = useRef<HTMLTextAreaElement>(null);
+    useDictateKeys("chat", ref, setText);
+    return (
+      <div>
+        <textarea aria-label="Message" ref={ref} value={text} onChange={(e) => setText(e.target.value)} />
+        <MicButton where="chat" box={ref} setText={setText} />
+      </div>
+    );
+  }
+  const open = (id: number | null) => useApp.setState({ detail: id === null ? null : ({ chat: { id } } as never) });
+  const speak = () => act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.button.name })));
+
+  beforeEach(() => {
+    useDrafts.setState({ byChat: {} });
+    open(null);
+  });
+  afterEach(() => {
+    useDrafts.setState({ byChat: {} });
+    open(null);
+  });
+
+  it("keeps the typed text and adds the words to it when another box takes its place", async () => {
+    editDraft(null, (d) => ({ ...d, text: "Please review" }));
+    const { rerender } = render(<ChatBox key="empty" />);
+    await speak();
+    await act(async () => rerender(<ChatBox key="with-messages" />));
+    // The microphone was let go with its box.
+    expect(recorders[0]!.stop).toHaveBeenCalledTimes(1);
+    const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("Please review and goodbye"));
+    expect(useDictate.getState().phase).toBe("idle");
+  });
+
+  it("keeps the typed text when no box is left", async () => {
+    editDraft(null, (d) => ({ ...d, text: "Please review" }));
+    const { unmount } = render(<ChatBox />);
+    await speak();
+    await act(async () => unmount());
+    await waitFor(() => expect(draftOf(null).text).toBe("Please review and goodbye"));
+  });
+
+  it("puts the words in the chat they were spoken for, not the one open now", async () => {
+    open(1);
+    editDraft(2, (d) => ({ ...d, text: "Second" }));
+    render(<ChatBox />);
+    await speak();
+    act(() => open(2));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.button.nameStop })));
+    await waitFor(() => expect(draftOf(1).text).toBe("and goodbye"));
+    expect(draftOf(2).text).toBe("Second");
+  });
+
+  it("forgets the empty draft it kept once the recording is thrown away", async () => {
+    render(<ChatBox />);
+    await speak();
+    expect(Object.keys(useDrafts.getState().byChat)).toHaveLength(1);
+    act(() => useDictate.getState().cancel());
+    expect(useDrafts.getState().byChat).toEqual({});
+  });
+
+  it("adds to Voice's text when its box is gone", async () => {
+    useVoice.setState({ text: "Good morning" });
+    function VoiceBox() {
+      const ref = useRef<HTMLTextAreaElement>(null);
+      return (
+        <div>
+          <textarea ref={ref} defaultValue="Good morning" />
+          <MicButton where="voice" box={ref} setText={useVoice.getState().setText} />
+        </div>
+      );
+    }
+    const { unmount } = render(<VoiceBox />);
+    await speak();
+    await act(async () => unmount());
+    await waitFor(() => expect(useVoice.getState().text).toBe("Good morning and goodbye"));
+    useVoice.setState({ text: "" });
   });
 });

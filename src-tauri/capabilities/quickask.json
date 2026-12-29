@@ -1,12 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "quickask",
-  "description": "Quick ask floating box: only its own five commands and event listeners",
+  "description": "Quick ask floating box: only its own six commands, its event listeners, and what its answers need: writing (never reading) the clipboard, and opening web, email and phone links outside the app",
   "local": true,
   "windows": ["quickask"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "clipboard-manager:allow-write-text",
+    "opener:allow-open-url",
+    "opener:allow-default-urls",
+    "allow-quickask-opened-state",
     "allow-quickask-peek",
     "allow-quickask-ask",
     "allow-quickask-stop",

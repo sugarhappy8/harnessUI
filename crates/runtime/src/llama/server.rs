@@ -169,6 +169,10 @@ pub enum StartError {
         /// it does only after the model and its context loaded
         /// ([`StartError::while_loading_image_file`]).
         image_file_loading: bool,
+        /// The server had said it was loading the speed-up file or making its context
+        /// (`spec_model`), which it does only after the model and its context loaded
+        /// ([`StartError::while_loading_speedup_file`]).
+        speedup_file_loading: bool,
     },
     /// The model did not finish loading in time; the process tree was killed.
     #[error("llama-server did not become ready within {} s", after.as_secs())]
@@ -215,6 +219,18 @@ impl StartError {
             self,
             Self::Exited {
                 image_file_loading: true,
+                ..
+            }
+        )
+    }
+
+    /// Whether the process exited while it loaded the speed-up file: after the model and its
+    /// context had loaded, so running out of memory then was for the speed-up file.
+    pub fn while_loading_speedup_file(&self) -> bool {
+        matches!(
+            self,
+            Self::Exited {
+                speedup_file_loading: true,
                 ..
             }
         )
@@ -367,6 +383,7 @@ async fn start_inner(
                 exit_code: code,
                 stderr_tail,
                 image_file_loading: image_stage,
+                speedup_file_loading: speedup_stage,
             });
         }
         LoadOutcome::TimedOut => {
@@ -424,6 +441,7 @@ async fn start_inner(
             exit_code: code,
             stderr_tail,
             image_file_loading: image_stage,
+            speedup_file_loading: speedup_stage,
         });
     }
     if !same_model_file(&props.model_path, &launch.model) {
@@ -983,17 +1001,30 @@ mod tests {
             exit_code: Some(1),
             stderr_tail: tail.clone(),
             image_file_loading: false,
+            speedup_file_loading: false,
         };
         assert_eq!(exited.failure(), LoadFailure::OutOfMemory);
         assert_eq!(exited.stderr_tail(), tail.as_slice());
         assert!(!exited.while_loading_image_file());
+        assert!(!exited.while_loading_speedup_file());
         let image = StartError::Exited {
             failure: LoadFailure::OutOfMemory,
             exit_code: None,
             stderr_tail: tail.clone(),
             image_file_loading: true,
+            speedup_file_loading: false,
         };
         assert!(image.while_loading_image_file());
+        assert!(!image.while_loading_speedup_file());
+        let speedup = StartError::Exited {
+            failure: LoadFailure::OutOfMemory,
+            exit_code: Some(1),
+            stderr_tail: tail.clone(),
+            image_file_loading: false,
+            speedup_file_loading: true,
+        };
+        assert!(speedup.while_loading_speedup_file());
+        assert!(!speedup.while_loading_image_file());
         let port = StartError::PortOwnedByOther {
             port: 1,
             stderr_tail: vec![],

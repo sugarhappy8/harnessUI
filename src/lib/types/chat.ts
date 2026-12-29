@@ -394,10 +394,8 @@ export interface ScheduleRule {
   kind: ScheduleRuleKind;
   /** 0 = Monday .. 6 = Sunday (used when kind === "weekly"). */
   weekday?: number | null;
-  /** 0..23 */
-  hour: number;
-  /** 0..59 */
-  minute: number;
+  /** Local wall-clock time as "HH:MM" (00:00..23:59). */
+  time: string;
 }
 
 export interface ScheduleRun {
@@ -406,7 +404,7 @@ export interface ScheduleRun {
   kind: "scheduled" | "manual";
   dueAt: string;
   chatId: number | null;
-  state: "running" | "done" | "missed" | "skipped" | "interrupted";
+  state: "started" | "done" | "missed" | "skipped";
   reason: string | null;
   unloadedOther: boolean;
   createdAt: number;
@@ -439,6 +437,8 @@ export interface ScheduleSaveInput {
 
 export interface QuickAskSettings {
   shortcut: string | null;
+  /** Why the shortcut does nothing, when it could not be registered. */
+  shortcutError?: string | null;
   includeCopied: boolean;
 }
 

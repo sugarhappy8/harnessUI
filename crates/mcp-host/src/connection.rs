@@ -31,7 +31,9 @@ use rmcp::model::{
 use rmcp::service::{ClientInitializeError, NotificationContext, RunningService};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::async_rw::AsyncRwTransport;
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::streamable_http_client::{
+    AuthRequiredError, StreamableHttpClientTransportConfig, StreamableHttpError,
+};
 use rmcp::{ClientHandler, ClientLifecycleMode, ClientServiceExt, RoleClient, ServiceError};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -244,6 +246,12 @@ pub(crate) enum Target {
         client: crate::http::NotingHttpClient,
         url: String,
         headers: HashMap<HeaderName, HeaderValue>,
+        /// The config declares the legacy HTTP+SSE transport: a server that answers and
+        /// refuses Streamable HTTP is reported as speaking only that.
+        legacy_sse: bool,
+        /// A stored OAuth token is sent, or the last one was refused and has no successor: a
+        /// bare HTTP 401 ([`is_bare_401`]) then asks for a sign-in too.
+        oauth: bool,
     },
 }
 
@@ -432,9 +440,9 @@ pub(crate) async fn connect(
             .await;
             attempt(target, other, client, log, start_timeout)
                 .await
-                .map_err(|e| e.into_host_error(log, start_timeout))
+                .map_err(|e| e.into_host_error(target, log, start_timeout))
         }
-        Err(e) => Err(e.into_host_error(log, start_timeout)),
+        Err(e) => Err(e.into_host_error(target, log, start_timeout)),
     }
 }
 
@@ -459,6 +467,63 @@ fn should_fall_back(tried: Lifecycle, error: &ClientInitializeError) -> bool {
     }
 }
 
+/// Whether a failed handshake shows a remote server that was reached and refused
+/// Streamable HTTP, rather than one that could not be reached or is busy for now.
+fn refused_streamable_http(error: &ClientInitializeError) -> bool {
+    match error {
+        ClientInitializeError::TransportError { error, .. } => match http_error(&*error.error) {
+            Some(StreamableHttpError::HttpStatus(status)) => {
+                !matches!(status.status, 429 | 502..=504)
+            }
+            Some(
+                StreamableHttpError::Client(_)
+                | StreamableHttpError::Io(_)
+                | StreamableHttpError::TransportChannelClosed,
+            )
+            | None => false,
+            Some(_) => true,
+        },
+        ClientInitializeError::LegacyFallbackFailed { fallback, .. } => {
+            refused_streamable_http(fallback)
+        }
+        ClientInitializeError::Cancelled
+        | ClientInitializeError::NoCompatibleProtocolVersion { .. } => false,
+        // Everything else is an answer that is not a handshake.
+        _ => true,
+    }
+}
+
+/// The Streamable HTTP client's own error behind a transport error, if it is one.
+fn http_error<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a StreamableHttpError<reqwest::Error>> {
+    error.downcast_ref()
+}
+
+/// Whether the server answered HTTP 401 without the `WWW-Authenticate` challenge that has
+/// to come with it, as some gateways do. rmcp reports only a 401 with one as
+/// `AuthRequired`; this one is text that starts with the status.
+fn is_bare_401(error: &StreamableHttpError<reqwest::Error>) -> bool {
+    match error {
+        StreamableHttpError::UnexpectedServerResponse(text) => text.starts_with("HTTP 401 "),
+        StreamableHttpError::HttpStatus(status) => status.status == 401,
+        _ => false,
+    }
+}
+
+/// [`is_bare_401`] for a failed handshake.
+fn init_is_bare_unauthorized(error: &ClientInitializeError) -> bool {
+    match error {
+        ClientInitializeError::TransportError { error, .. } => {
+            http_error(&*error.error).is_some_and(is_bare_401)
+        }
+        ClientInitializeError::LegacyFallbackFailed { fallback, .. } => {
+            init_is_bare_unauthorized(fallback)
+        }
+        _ => false,
+    }
+}
+
 enum Attempt {
     Spawn(std::io::Error),
     Timeout,
@@ -466,7 +531,12 @@ enum Attempt {
 }
 
 impl Attempt {
-    fn into_host_error(self, log: &StderrLog, start_timeout: Duration) -> HostError {
+    fn into_host_error(
+        self,
+        target: &Target,
+        log: &StderrLog,
+        start_timeout: Duration,
+    ) -> HostError {
         let tail = stderr_tail(log);
         match self {
             Self::Spawn(error) => HostError::Spawn(error.to_string()),
@@ -474,7 +544,28 @@ impl Attempt {
                 "the server did not finish starting within {} seconds{tail}",
                 start_timeout.as_secs()
             )),
-            Self::Init(error, _) if error.is_authorization_required() => HostError::AuthRequired,
+            Self::Init(error, _)
+                if error.is_authorization_required()
+                    || (matches!(target, Target::Http { oauth: true, .. })
+                        && init_is_bare_unauthorized(&error)) =>
+            {
+                HostError::AuthRequired
+            }
+            Self::Init(error, _)
+                if matches!(
+                    target,
+                    Target::Http {
+                        legacy_sse: true,
+                        ..
+                    }
+                ) && refused_streamable_http(&error) =>
+            {
+                log.push(format!(
+                    "--- the server refused Streamable HTTP: {} ---",
+                    describe_init_error(&error)
+                ));
+                HostError::LegacySseUnsupported
+            }
             Self::Init(error, exit) => {
                 let message = match exit {
                     Some(exit) => format!(
@@ -568,6 +659,7 @@ async fn attempt(
             client: http,
             url,
             headers,
+            ..
         } => {
             log.note(&format!(
                 "connecting to {} ({} handshake)",
@@ -703,6 +795,15 @@ pub(crate) fn describe_service_error(error: &ServiceError) -> String {
         ServiceError::McpError(data) => {
             format!("the server returned an error: {}", data.message)
         }
+        error if is_authorization_required(error) => {
+            "the server refused the request because it needs a sign-in".to_owned()
+        }
+        ServiceError::TransportSend(sent) if !remote_connection_closed(error) => {
+            match http_error(&*sent.error) {
+                Some(error) => format!("the request to the server failed: {error}"),
+                None => "the connection to the server was lost".to_owned(),
+            }
+        }
         ServiceError::TransportClosed | ServiceError::TransportSend(_) => {
             "the connection to the server was lost".to_owned()
         }
@@ -723,7 +824,47 @@ pub(crate) fn describe_service_error(error: &ServiceError) -> String {
     policy::sanitize::one_line(&redact_urls_in(&text), 400)
 }
 
-/// Whether the error means the connection is gone.
+/// Whether a remote server refused a request because of its sign-in (HTTP 401 with a
+/// challenge). The request was not run.
+pub(crate) fn is_authorization_required(error: &ServiceError) -> bool {
+    let ServiceError::TransportSend(sent) = error else {
+        return false;
+    };
+    let mut cause = Some(&*sent.error as &(dyn std::error::Error + 'static));
+    while let Some(current) = cause {
+        if current.is::<AuthRequiredError>() {
+            return true;
+        }
+        cause = current.source();
+    }
+    false
+}
+
+/// Whether a remote server refused a request with HTTP 401 and no challenge. That is about
+/// the sign-in when the connection sends an OAuth token; without one it may as well be about
+/// an API key in the config.
+pub(crate) fn is_bare_unauthorized(error: &ServiceError) -> bool {
+    matches!(error, ServiceError::TransportSend(sent)
+        if http_error(&*sent.error).is_some_and(is_bare_401))
+}
+
+/// Whether the error means that the client of a remote server has ended, so no later
+/// request on this connection can work. One failed HTTP request (HTTP 429 or 503, a network
+/// drop) is reported as `TransportSend` too, but leaves the connection usable.
+pub(crate) fn remote_connection_closed(error: &ServiceError) -> bool {
+    match error {
+        ServiceError::TransportClosed => true,
+        ServiceError::TransportSend(sent) => matches!(
+            http_error(&*sent.error),
+            Some(StreamableHttpError::TransportChannelClosed)
+        ),
+        _ => false,
+    }
+}
+
+/// Whether the error means the connection to a local process is gone: a message that could
+/// not be written means its stdin is closed. For a remote server see
+/// [`remote_connection_closed`].
 pub(crate) fn is_connection_lost(error: &ServiceError) -> bool {
     matches!(
         error,
@@ -838,6 +979,57 @@ mod tests {
         );
         assert!(is_connection_lost(&ServiceError::TransportClosed));
         assert!(!is_connection_lost(&ServiceError::UnexpectedResponse));
+    }
+
+    #[test]
+    fn a_failed_http_request_is_not_a_lost_connection() {
+        use rmcp::transport::DynamicTransportError;
+        use rmcp::transport::streamable_http_client::HttpStatusError;
+        let sent = |error: StreamableHttpError<reqwest::Error>| {
+            ServiceError::TransportSend(DynamicTransportError::from_parts(
+                "http",
+                std::any::TypeId::of::<()>(),
+                Box::new(error),
+            ))
+        };
+        let busy = sent(HttpStatusError::new(429, None).into());
+        assert!(!remote_connection_closed(&busy));
+        assert!(!is_authorization_required(&busy));
+        assert_eq!(
+            describe_service_error(&busy),
+            "the request to the server failed: HTTP 429"
+        );
+        let refused = sent(StreamableHttpError::AuthRequired(AuthRequiredError::new(
+            "Bearer".into(),
+        )));
+        assert!(!remote_connection_closed(&refused));
+        assert!(is_authorization_required(&refused));
+        assert_eq!(
+            describe_service_error(&refused),
+            "the server refused the request because it needs a sign-in"
+        );
+        // The HTTP client itself has ended: nothing more can be sent on it.
+        for ended in [
+            ServiceError::TransportClosed,
+            sent(StreamableHttpError::TransportChannelClosed),
+        ] {
+            assert!(remote_connection_closed(&ended));
+            assert_eq!(
+                describe_service_error(&ended),
+                "the connection to the server was lost"
+            );
+        }
+        // A local process whose stdin is closed.
+        let pipe = ServiceError::TransportSend(DynamicTransportError::from_parts(
+            "stdio",
+            std::any::TypeId::of::<()>(),
+            Box::new(std::io::Error::from(std::io::ErrorKind::BrokenPipe)),
+        ));
+        assert!(is_connection_lost(&pipe));
+        assert_eq!(
+            describe_service_error(&pipe),
+            "the connection to the server was lost"
+        );
     }
 
     #[test]

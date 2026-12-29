@@ -782,9 +782,12 @@ export const TRANSCRIBE_WORDS = {
   title: "Transcribe a recording",
   subtitle: "Turns a recording up to 3 hours (2 GB) into text or subtitles on this computer. Nothing is written to disk until you save.",
   chooseFile: "Choose a recording",
+  /** While a file is held over the window. */
+  dropHere: "Drop the recording to transcribe it",
   dropHint: "Drop an MP3, WAV, FLAC or OGG recording here, or choose a file.",
   cancel: "Stop",
   clear: "Start over",
+  confirmDiscard: "This transcript has not been saved. Discard it?",
   saveText: "Save as text",
   saveSrt: "Save subtitles (.srt)",
   saveVtt: "Save subtitles (.vtt)",
@@ -792,7 +795,9 @@ export const TRANSCRIBE_WORDS = {
   summarisePrompt: (text: string) => `Please summarise this transcript:\n\n${text}`,
   saved: "Transcript saved.",
   unsavedNote: "Not saved yet.",
+  partial: "Part of this recording could not be read. The transcript holds what could be.",
   progress: (doneSeconds: number) => `Transcribed ${Math.floor(doneSeconds / 60)}m ${Math.floor(doneSeconds % 60)}s so far…`,
+  nothingHeard: { message: "No words were found in this recording.", nextStep: "Choose a recording with someone speaking in it." },
   quitTitle: "Leave without saving this transcript?",
   quitBody: "Your transcript has not been saved yet. If you quit now, it will be lost.",
   quitKeep: "Stay and save",
@@ -820,5 +825,7 @@ export const AUDIOBOOK_WORDS = {
   deleteBook: "Delete",
   confirmDelete: "Delete this document and its generated chapter audio files?",
   noBooks: "No documents opened yet.",
+  pickModel: "Choose a voice model",
+  voice: "Voice",
 } as const;
 

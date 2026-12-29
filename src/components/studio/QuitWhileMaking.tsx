@@ -60,7 +60,7 @@ export function QuitWhileMaking() {
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
         <AlertDialog.Content className="fixed top-1/2 left-1/2 w-[26rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
-          <AlertDialog.Title className="text-base font-semibold">{STUDIO_QUIT.title}</AlertDialog.Title>
+          <AlertDialog.Title className="text-title">{STUDIO_QUIT.title}</AlertDialog.Title>
           <AlertDialog.Description className="mt-2 text-fg-muted">{STUDIO_QUIT.making(kind)}</AlertDialog.Description>
           {failure && (
             <div className="mt-3 text-xs" role="alert">

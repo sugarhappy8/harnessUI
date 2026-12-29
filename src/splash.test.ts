@@ -33,7 +33,7 @@ describe("the startup animation in index.html", () => {
     expect(head.indexOf('<script src="/theme-boot.js">')).toBeLessThan(head.indexOf("<style>"));
     // A chosen theme wins over the system's: dark when chosen, and the system's dark only when
     // Light was not chosen.
-    expect(style).toMatch(/:root\[data-theme="dark"\] #splash\s*\{\s*background: var\(--bg, #0e0f13\);/);
+    expect(style).toMatch(/:root\[data-theme="dark"\] #splash\s*\{\s*background: var\(--bg, #0a1318\);/);
     expect(style).toMatch(/:root\[data-theme="dark"\] \.splash-mark,\s*:root\[data-theme="dark"\] \.splash-halo\s*\{/);
     const dark = /@media \(prefers-color-scheme: dark\)\s*\{([\s\S]*?\})\s*\}/.exec(style)?.[1] ?? "";
     expect(dark).toMatch(/:root:not\(\[data-theme="light"\]\) #splash\s*\{/);
@@ -60,8 +60,8 @@ describe("the startup animation in index.html", () => {
   it("has its own colours for dark, so it does not wait for the stylesheet", () => {
     expect(style).toContain("@media (prefers-color-scheme: dark)");
     // The app's tokens win once the stylesheet is there; until then these are used.
-    expect(style).toContain("var(--bg, #fbfbfd)");
-    expect(style).toContain("var(--bg, #0e0f13)");
+    expect(style).toContain("var(--bg, #f8faf9)");
+    expect(style).toContain("var(--bg, #0a1318)");
   });
 
   it("stands still for people who asked for less motion", () => {

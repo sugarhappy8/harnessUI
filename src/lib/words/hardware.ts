@@ -581,6 +581,50 @@ function ofWords(used: string, totalBytes: number | null, form: "wide" | "medium
   return form === "wide" ? `${used} of ${capacityGb(totalBytes)}` : `${used}/${capacityGb(totalBytes)}`;
 }
 
+/** One figure of the usage line: its words, and what a meter beside it can draw of the same figure
+ *  (0 to 1; null while it is not known). */
+export interface UsagePart {
+  kind: "graphics" | "graphicsMemory" | "processor" | "memory";
+  /** Empty for the graphics card's memory, which follows the card's own figure. */
+  name: string;
+  value: string;
+  share: number | null;
+}
+
+function shareOf(used: number, total: number | null): number | null {
+  return total !== null && total > 0 && Number.isFinite(used) ? Math.min(1, Math.max(0, used / total)) : null;
+}
+
+/** The usage line's figures in one of its forms, in their order (`usageLine` joins them). */
+export function usageParts(now: UsageNow, form: UsageForm): UsagePart[] {
+  const parts: UsagePart[] = [];
+  const g = now.graphics;
+  const name = now.unified ? "Apple graphics" : "Graphics card";
+  const percent = (r: UsageNow["processorPercent"]) => (r.kind === "value" ? shareOf(r.value, 100) : null);
+  if (g.kind === "value") {
+    parts.push({ kind: "graphics", name, value: percentWords(g.value.busyPercent), share: percent(g.value.busyPercent) });
+    if (!now.unified && form !== "small") {
+      const used = g.value.memoryUsedBytes;
+      parts.push({
+        kind: "graphicsMemory",
+        name: "",
+        value: ofWords(amountReading(used), g.value.memoryTotalBytes, form),
+        share: used.kind === "value" ? shareOf(used.value, g.value.memoryTotalBytes) : null,
+      });
+    }
+  } else if (g.kind === "measuring") parts.push({ kind: "graphics", name, value: "…", share: null });
+  else if (g.why !== "noGraphicsCard") parts.push({ kind: "graphics", name, value: "–", share: null });
+  parts.push({ kind: "processor", name: "Processor", value: percentWords(now.processorPercent), share: percent(now.processorPercent) });
+  const m = now.memory;
+  parts.push({
+    kind: "memory",
+    name: "Memory",
+    value: memoryShort(m, form),
+    share: m.kind === "value" ? shareOf(m.value.usedBytes, m.value.totalBytes) : null,
+  });
+  return parts;
+}
+
 /**
  * The usage line in one of its forms: "Graphics card 63% · 12.6 of 16 GB · Processor 12% ·
  * Memory 16.8 of 32 GB" (wide), "… 12.6/16 GB …" (medium), "Graphics card 63% · Processor
@@ -588,20 +632,9 @@ function ofWords(used: string, totalBytes: number | null, form: "wide" | "medium
  * menu (it is part of Memory). No graphics card: the graphics part is left out.
  */
 export function usageLine(now: UsageNow, form: UsageForm): string {
-  const parts: string[] = [];
-  const g = now.graphics;
-  const name = now.unified ? "Apple graphics" : "Graphics card";
-  if (g.kind === "value") {
-    let text = `${name} ${percentWords(g.value.busyPercent)}`;
-    if (!now.unified && form !== "small") {
-      text += ` · ${ofWords(amountReading(g.value.memoryUsedBytes), g.value.memoryTotalBytes, form)}`;
-    }
-    parts.push(text);
-  } else if (g.kind === "measuring") parts.push(`${name} …`);
-  else if (g.why !== "noGraphicsCard") parts.push(`${name} –`);
-  parts.push(`Processor ${percentWords(now.processorPercent)}`);
-  parts.push(`Memory ${memoryShort(now.memory, form)}`);
-  return parts.join(" · ");
+  return usageParts(now, form)
+    .map((p) => (p.name ? `${p.name} ${p.value}` : p.value))
+    .join(" · ");
 }
 
 function memoryShort(m: UsageNow["memory"], form: UsageForm): string {
@@ -633,6 +666,13 @@ export function usageIcons(now: UsageNow): { kind: "graphics" | "processor" | "m
   const mem = m.kind === "value" ? memoryPercent(m.value) : m.kind === "measuring" ? "…" : "–";
   out.push({ kind: "memory", value: mem, label: said("Memory", mem, "in use") });
   return out;
+}
+
+/** The figure that stands alone where there is room for one: the graphics card's, or the first that
+ *  this computer can be asked for ("Graphics card –" would say nothing). */
+export function usageLead(now: UsageNow): "graphics" | "processor" | "memory" {
+  const icons = usageIcons(now);
+  return (icons.find((i) => i.value !== "–") ?? icons[0])?.kind ?? "processor";
 }
 
 /** The usage menu's fixed lines (6.1). */

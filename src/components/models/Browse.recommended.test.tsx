@@ -177,9 +177,7 @@ describe("Browse's Recommended for this computer", () => {
   it("uses Studio's card look and keeps its words", async () => {
     await show();
     const a = document.querySelector<HTMLElement>('[data-recommended="a"]')!;
-    expect(a.className).toContain("rounded-2xl");
-    expect(a.className).toContain("bg-surface");
-    expect(a.className).toContain("shadow-soft");
+    expect(a.className).toContain("slab");
     expect(a.parentElement?.className).toContain("grid");
     expect(within(a).getByText("Top pick")).toBeTruthy();
     expect(within(a).getByRole("button", { name: "Download" }).className).toContain("btn-primary");

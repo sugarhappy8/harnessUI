@@ -45,6 +45,8 @@ pub struct DictateFileResult {
     pub segments: Vec<TimedText>,
     pub text: String,
     pub seconds: f64,
+    /// False when part of the recording could not be read, so the transcript is not all of it.
+    pub whole: bool,
 }
 
 /// Refuses paths inside any of `forbidden` (the app's own folders).
@@ -158,9 +160,9 @@ pub async fn transcribe_file(
             },
         );
         match res {
-            Ok(total_s) => {
+            Ok(read) => {
                 flush_ready(&mut buf, &mut cursor_samples, true)?;
-                Ok(total_s)
+                Ok(read)
             }
             Err(voice::decode::StreamDecodeError::Stop(err)) => Err(err),
             Err(voice::decode::StreamDecodeError::Decode(e)) => Err(map_decode_error(e)),
@@ -198,12 +200,13 @@ pub async fn transcribe_file(
         }
     }
 
-    let total_seconds = decode_handle.await.map_err(AppError::internal)??;
+    let read = decode_handle.await.map_err(AppError::internal)??;
     let text = super::subtitles::to_txt(&segments);
     Ok(DictateFileResult {
         segments,
         text,
-        seconds: total_seconds,
+        seconds: read.seconds,
+        whole: read.whole,
     })
 }
 
@@ -237,6 +240,20 @@ pub async fn save_transcript(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_answer_says_whether_the_whole_recording_was_read() {
+        let answer = DictateFileResult {
+            segments: Vec::new(),
+            text: String::new(),
+            seconds: 600.0,
+            whole: false,
+        };
+        assert_eq!(
+            serde_json::to_value(answer).unwrap(),
+            serde_json::json!({"segments": [], "text": "", "seconds": 600.0, "whole": false})
+        );
+    }
 
     #[tokio::test]
     async fn save_transcript_writes_cleanly_and_refuses_forbidden_folders() {

@@ -145,6 +145,8 @@ export interface PairResultDto {
   check?: string | null;
   reason?: ConnectPairReason | null;
   relay?: string | null;
+  /** Whether this result ends the question this computer is asking its user (`connect:pair-request`). */
+  requestEnded?: boolean | null;
 }
 
 export interface PairRequestEvent {

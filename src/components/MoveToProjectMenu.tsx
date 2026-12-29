@@ -103,7 +103,7 @@ export function MoveToProjectMenu(props: { chat: ChatSummary }) {
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0 z-50" />
           <AlertDialog.Content className="fixed top-1/2 left-1/2 z-50 w-96 max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
-            <AlertDialog.Title className="mb-2 text-base font-semibold">
+            <AlertDialog.Title className="mb-2 text-title">
               {confirmProject ? PROJECT_WORDS.moveFolderConfirmTitle(visiblePath(confirmProject.name)) : ""}
             </AlertDialog.Title>
             <AlertDialog.Description className="mb-4 text-fg-muted">

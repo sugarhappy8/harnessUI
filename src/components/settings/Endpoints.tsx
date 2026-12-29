@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Cloud, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import * as ipc from "../../lib/ipc";
@@ -21,6 +21,8 @@ import {
   originOf,
   switchChoice,
 } from "./endpointPresets";
+import { EmptyPanel } from "../light/Scene";
+import { LINE_BUTTON } from "./styles";
 
 // Settings → Endpoints: the servers and cloud AI companies the app can chat through. [0.0.7
 // P5] Ready-made choices for Anthropic, OpenAI, OpenRouter and abliteration.ai (pick one,
@@ -95,21 +97,35 @@ export function Endpoints() {
   const [status, setStatus] = useState<Record<number, string>>({});
   const [error, setError] = useState<ErrorInfo | null>(null);
   const refreshModelOptions = useApp((s) => s.refreshModelOptions);
-  const activeChatId = useApp((s) => s.activeChatId);
-  const openChat = useApp((s) => s.openChat);
+  // A save on its way: a second press of Save would add the new endpoint twice.
+  const savingRef = useRef(false);
+  // The list was read, so a row that is not in it is new.
+  const listedRef = useRef(false);
+  // Counts the new forms opened: a save answered late leaves a later one alone.
+  const newFormRef = useRef(0);
+  const [saving, setSaving] = useState(false);
 
+  /** Reads the list again; `null` when it could not be read. */
   const load = useCallback(async () => {
     try {
-      setProviders(await ipc.listProviders());
+      const listed = await ipc.listProviders();
+      setProviders(listed);
+      listedRef.current = true;
+      return listed;
     } catch (err) {
       setError(toErrorInfo(err));
+      return null;
     }
   }, []);
   useEffect(() => {
     let alive = true;
     ipc
       .listProviders()
-      .then((p) => alive && setProviders(p))
+      .then((p) => {
+        if (!alive) return;
+        setProviders(p);
+        listedRef.current = true;
+      })
       .catch((err) => alive && setError(toErrorInfo(err)));
     return () => {
       alive = false;
@@ -128,8 +144,13 @@ export function Endpoints() {
   }
 
   async function save() {
-    if (!form) return;
+    if (!form || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     setError(null);
+    const known = listedRef.current ? new Set(providers.map((p) => p.id)) : null;
+    const opened = newFormRef.current;
+    let id: number;
     try {
       const saved = await ipc.saveProvider({
         id: form.id,
@@ -142,11 +163,46 @@ export function Endpoints() {
         contextLength: form.contextLength,
       });
       setForm(null);
+      id = saved.id;
+    } catch (err) {
+      setError(toErrorInfo(err));
+      // A key the keychain refused leaves the rest of the endpoint saved: the list shows it, and
+      // Save pressed again goes on with a new one there rather than adding it once more.
+      const listed = await load();
+      const url = form.baseUrl.trim().replace(/\/+$/u, "");
+      const added =
+        form.id === null && known
+          ? listed?.find((p) => !known.has(p.id) && p.kind === form.kind && p.baseUrl === url)
+          : undefined;
+      if (added && newFormRef.current === opened) {
+        setForm((now) =>
+          now?.id === null ? { ...now, id: added.id, keySaved: added.hasApiKey, savedUrl: added.baseUrl } : now,
+        );
+      }
+      return;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+    await load();
+    try {
+      // The open chat's "Cloud" mark and Thinking switch follow the edited endpoint. Before the
+      // test below, which can last until the network gives up: another chat may be open by then.
+      const { activeChatId, openChat } = useApp.getState();
+      if (activeChatId != null) await openChat(activeChatId);
+    } catch (err) {
+      setError(toErrorInfo(err));
+    }
+    // Lists its models for the model picker at once, and says whether the key works.
+    await test(id);
+  }
+
+  async function remove(id: number) {
+    setError(null);
+    try {
+      await ipc.deleteProvider(id);
       await load();
-      // Lists its models for the model picker at once, and says whether the key works.
-      await test(saved.id);
-      // The open chat's "Cloud" mark and Thinking switch follow the edited endpoint.
-      if (activeChatId != null && openChat) await openChat(activeChatId);
+      await refreshModelOptions();
     } catch (err) {
       setError(toErrorInfo(err));
     }
@@ -182,18 +238,21 @@ export function Endpoints() {
           !form ? (
             <button
               type="button"
-              onClick={() => setForm(newForm())}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-accent hover:bg-bg-muted"
+              onClick={() => {
+                newFormRef.current += 1;
+                setForm(newForm());
+              }}
+              className={LINE_BUTTON}
             >
-              <Plus size={14} aria-hidden /> Add an endpoint
+              <Plus size={14} aria-hidden className="text-accent" /> Add an endpoint
             </button>
           ) : undefined
         }
       >
         {providers.length === 0 && !form ? (
-          <p className="text-xs text-fg-muted">
+          <EmptyPanel scene="computers">
             No endpoints added yet. Add a cloud AI company or local server such as Ollama or LM Studio.
-          </p>
+          </EmptyPanel>
         ) : (
           <ul className="space-y-2">
             {providers.map((p) => {
@@ -203,12 +262,12 @@ export function Endpoints() {
                   <li
                     key={p.id}
                     data-endpoint-computer
-                    className="flex items-center gap-2 rounded-lg border border-border bg-surface/60 px-3 py-2.5 text-sm"
+                    className="flex items-center gap-2 slab rounded-lg px-3 py-2.5 text-sm"
                   >
                     <div className="min-w-0 flex-1">
                       <p className="flex flex-wrap items-center gap-1.5 font-medium">
                         {p.name}
-                        <span className="rounded-full border border-border bg-bg-muted/50 px-2 py-0.5 text-xs font-normal text-fg-muted">
+                        <span className="tint rounded-full px-2 py-0.5 text-xs font-normal text-fg-muted">
                           My computers
                         </span>
                       </p>
@@ -220,7 +279,7 @@ export function Endpoints() {
               return (
                 <li
                   key={p.id}
-                  className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm"
+                  className="flex items-center gap-2 slab rounded-lg px-3 py-2.5 text-sm"
                 >
                   <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-1.5 font-medium">
@@ -230,7 +289,7 @@ export function Endpoints() {
                           <span
                             data-cloud-mark
                             tabIndex={0}
-                            className="flex items-center gap-1 rounded-full border border-border bg-bg-muted/40 px-2 py-0.5 text-xs font-normal text-fg-muted"
+                            className="flex items-center gap-1 tint rounded-full px-2 py-0.5 text-xs font-normal text-fg-muted"
                           >
                             <Cloud size={12} aria-hidden />
                             Cloud
@@ -251,7 +310,7 @@ export function Endpoints() {
                   </div>
                   <button
                     type="button"
-                    className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+                    className="raised rounded-lg px-2.5 py-1 text-xs"
                     onClick={() => void test(p.id)}
                   >
                     Test
@@ -270,7 +329,7 @@ export function Endpoints() {
                     <button
                       type="button"
                       aria-label={`Remove ${p.name}`}
-                      onClick={() => void ipc.deleteProvider(p.id).then(load).then(refreshModelOptions)}
+                      onClick={() => void remove(p.id)}
                       className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-danger"
                     >
                       <Trash2 size={14} aria-hidden />
@@ -284,7 +343,7 @@ export function Endpoints() {
         {form && choice && (
           <form
             aria-label={form.id === null ? "New endpoint" : `Edit ${form.name}`}
-            className="grid grid-cols-[7rem_1fr] items-center gap-2.5 rounded-lg border border-border bg-surface p-3.5 text-sm"
+            className="grid grid-cols-[7rem_1fr] items-center gap-2.5 slab rounded-lg p-3.5 text-sm"
             onSubmit={(e) => {
               e.preventDefault();
               void save();
@@ -320,7 +379,7 @@ export function Endpoints() {
               id="p-name"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="rounded-md border border-border bg-bg px-2.5 py-1.5"
+              className="niche rounded-lg px-2.5 py-1.5"
             />
             <label htmlFor="p-url">Address</label>
             <input
@@ -328,7 +387,7 @@ export function Endpoints() {
               required
               value={form.baseUrl}
               onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
-              className="rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
+              className="niche rounded-lg px-2.5 py-1.5 font-mono text-xs"
             />
             <label htmlFor="p-key">API key</label>
             <input
@@ -340,7 +399,7 @@ export function Endpoints() {
               placeholder={stays ? "saved (leave empty to keep it)" : company ? "paste your key" : "optional"}
               aria-describedby={keyMoved ? "p-key-moved" : undefined}
               onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
-              className="rounded-md border border-border bg-bg px-2.5 py-1.5"
+              className="niche rounded-lg px-2.5 py-1.5"
             />
             {keyMoved && (
               <p id="p-key-moved" className="col-span-2 text-xs text-fg-muted">
@@ -386,11 +445,11 @@ export function Endpoints() {
               <button
                 type="button"
                 onClick={() => setForm(null)}
-                className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+                className="raised rounded-lg px-3 py-1.5"
               >
                 Cancel
               </button>
-              <button type="submit" className="btn-primary rounded-md px-3.5 py-1 font-medium">
+              <button type="submit" disabled={saving} className="btn-primary rounded-lg px-3 py-1.5 font-medium">
                 Save
               </button>
             </div>

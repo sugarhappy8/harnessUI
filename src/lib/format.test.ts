@@ -34,6 +34,21 @@ describe("dayGroup", () => {
     expect(dayGroup(at(2026, 10, 5, 1), now)).toBe("This week");
   });
 
+  it("counts days by the calendar around a change of the clocks", () => {
+    const zone = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      // March 8, 2026 is 23 hours long there, November 1 is 25.
+      expect((at(2026, 2, 9, 0) - at(2026, 2, 8, 0)) / 3_600_000).toBe(23);
+      expect(dayGroup(at(2026, 2, 7, 23) + 30 * 60_000, at(2026, 2, 9))).toBe("This week");
+      expect(dayGroup(at(2026, 10, 1, 0) + 30 * 60_000, at(2026, 10, 2))).toBe("Yesterday");
+      expect(dayGroup(at(2026, 2, 7, 23) + 30 * 60_000, at(2026, 2, 14))).toBe("Earlier this month");
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
   it("groups older chats by month", () => {
     expect(dayGroup(at(2026, 10, 4, 23), now)).toBe("Earlier this month");
     expect(dayGroup(at(2026, 10, 1, 0), now)).toBe("Earlier this month");

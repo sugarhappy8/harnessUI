@@ -12,6 +12,7 @@ const ipcMock = vi.hoisted(() => ({
   getSetting: vi.fn<(key: string) => Promise<unknown>>(),
   setSetting: vi.fn<(key: string, value: unknown) => Promise<void>>(async () => undefined),
   previewMcpConfig: vi.fn(async () => [] as unknown[]),
+  restartMcpServer: vi.fn<(name: string) => Promise<void>>(async () => undefined),
   removeMcpServer: vi.fn<(name: string) => Promise<void>>(async () => undefined),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
@@ -214,5 +215,38 @@ describe("McpSettings: listening for server changes (0.0.7 P6)", () => {
     expect(started[1]!.unlisten).not.toHaveBeenCalled();
     cleanup();
     expect(started[1]!.unlisten).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("McpSettings: restarting a server", () => {
+  const server = (name: string, enabled: boolean) => ({
+    id: 1,
+    name,
+    kind: "stdio",
+    state: { type: "stopped" },
+    enabled,
+    builtin: false,
+    summary: "npx files",
+    protocolVersion: null,
+    stderrTail: [],
+    toolCount: 0,
+  });
+  afterEach(() => {
+    cleanup();
+    ipcMock.listMcpServers.mockReset();
+    ipcMock.listMcpServers.mockResolvedValue([]);
+  });
+
+  it("is offered for one that is on, and not for one that is off", async () => {
+    ipcMock.getSetting.mockResolvedValue(null);
+    ipcMock.listMcpServers.mockResolvedValue([server("on", true), server("off", false)] as never);
+    render(<McpSettings />);
+    const [on, off] = (await screen.findAllByRole("button", { name: "Restart" })) as HTMLButtonElement[];
+    expect(off!.disabled).toBe(true);
+    expect(on!.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(on!);
+    });
+    expect(ipcMock.restartMcpServer).toHaveBeenCalledWith("on");
   });
 });

@@ -50,7 +50,8 @@ export function SavedPromptEditor(props: {
       setModelRef(init?.modelRef ?? "");
       setSystemPrompt(init?.systemPrompt ?? "");
       setTools(init?.tools ? [...init.tools] : []);
-      setUseTools(Array.isArray(init?.tools) && init.tools.length > 0);
+      // An empty list is a choice too: all tools off, or only those of a server that is stopped.
+      setUseTools(Array.isArray(init?.tools));
       setError(null);
     }
   }
@@ -116,8 +117,8 @@ export function SavedPromptEditor(props: {
       <Dialog.Portal>
         <Dialog.Overlay className={DIALOG_OVERLAY} />
         <Dialog.Content className={`${DIALOG_PANEL} max-w-lg`} aria-describedby={undefined}>
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
-            <Dialog.Title className="text-base font-semibold">
+          <div className="dialog-bar flex shrink-0 items-center justify-between gap-2 rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="text-title">
               {props.initial?.id ? SAVED_PROMPT_WORDS.edit : SAVED_PROMPT_WORDS.add}
             </Dialog.Title>
             <button
@@ -130,7 +131,7 @@ export function SavedPromptEditor(props: {
             </button>
           </div>
           <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col">
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto fade-foot px-5 pt-4 pb-7">
               {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
               <div className="space-y-1">
                 <label htmlFor="saved-prompt-name" className="block text-sm font-medium">
@@ -166,7 +167,7 @@ export function SavedPromptEditor(props: {
                   </p>
                 )}
               </div>
-              <div className="space-y-3 border-t border-border pt-3">
+              <div className="space-y-3 groove pt-3">
                 <div>
                   <h4 className="text-sm font-medium">{SAVED_PROMPT_WORDS.personaHeading}</h4>
                   <p className="text-xs text-fg-muted">{SAVED_PROMPT_WORDS.personaHint}</p>
@@ -204,7 +205,7 @@ export function SavedPromptEditor(props: {
                       onChange={setUseTools}
                     />
                     {useTools && (
-                      <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-border bg-bg p-2">
+                      <div className="max-h-36 space-y-1 overflow-y-auto niche rounded-lg p-2">
                         {switchableTools.map((t) => (
                           <CheckboxField
                             key={t.exposed}
@@ -224,7 +225,7 @@ export function SavedPromptEditor(props: {
                 )}
               </div>
             </div>
-            <div className="flex shrink-0 justify-end gap-2 border-t border-border px-4 py-3">
+            <div className="flex shrink-0 justify-end gap-2 groove px-4 py-3">
               <button type="button" onClick={props.onClose} disabled={saving} className={SECONDARY_BUTTON}>
                 {SAVED_PROMPT_WORDS.cancel}
               </button>

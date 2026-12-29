@@ -1,18 +1,21 @@
 import { useEffect, useState } from "react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
-import { toErrorInfo } from "../../store/app";
+import { toErrorInfo, useApp } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
+import { CARD_BUTTON, LINK_BUTTON, PRIMARY_BUTTON } from "../studio/styles";
 import { visiblePath } from "../FolderChip";
 import { Tip } from "../ui/Tip";
+import { patchEvalRun, startEvalRun, useEvalRuns } from "./evalRun";
 import {
   checkConfirm,
   useEndpointHost,
   ModelSelect,
   ProgressLine,
+  RESULT_TABLE,
+  ResultMark,
   RunConfirm,
   arrivalWords,
-  useEvalProgress,
   useModelChoice,
 } from "./shared";
 import type { ModelProfile, ProbeName, ProfileView } from "./types";
@@ -39,12 +42,14 @@ export function chosenWords(profile: ModelProfile): string {
  * the chosen model, runs the check when asked (after a confirmation), and forgets them.
  */
 export function ModelCheck() {
-  const { options, value, setChosen } = useModelChoice();
+  const check = useEvalRuns((s) => s.check);
+  const running = check.modelRef !== null;
+  const { options, value, setChosen } = useModelChoice(check.modelRef);
+  const runtimeState = useApp((s) => s.runtime?.state);
+  const backend = useApp((s) => s.runtime?.backend);
   const [view, setView] = useState<ProfileView | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const [running, setRunning] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
-  const progress = useEvalProgress("check", running);
 
   const [reload, setReload] = useState(0);
   useEffect(() => {
@@ -61,20 +66,13 @@ export function ModelCheck() {
     return () => {
       alive = false;
     };
-  }, [value, reload]);
+    // A local model can be checked once it is loaded, and is saved by the backend it runs on.
+  }, [value, reload, check.ended, runtimeState, backend]);
 
   async function start() {
     if (!value) return;
-    setRunning(true);
     setError(null);
-    try {
-      await ipc.startCapabilityCheck(value);
-    } catch (err) {
-      setError(toErrorInfo(err));
-    } finally {
-      setRunning(false);
-      setReload((n) => n + 1);
-    }
+    await startEvalRun("check", value);
   }
 
   async function forget() {
@@ -91,23 +89,32 @@ export function ModelCheck() {
   const profile = current?.profile ?? null;
   const label = options.find((o) => o.ref === value)?.label ?? "";
   const host = useEndpointHost(value);
+  const problem = error ?? check.error;
   return (
-    <section aria-label="Model check" className="mt-6 space-y-3 border-t border-border pt-5">
+    <section aria-label="Model check" className="mt-6 space-y-3 groove pt-5">
       <div>
-        <h3 className="text-sm font-medium">Tested settings</h3>
+        <h3 className="text-section">Tested settings</h3>
         <p className="text-xs text-fg-muted">
           An optional check of how well a model calls tools, edits files and recovers from a failed edit. The settings
           that work best are used in chats with that model. Nothing runs unless you start it.
         </p>
       </div>
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {problem && (
+        <ErrorBanner
+          error={problem}
+          onDismiss={() => {
+            setError(null);
+            patchEvalRun("check", { error: null });
+          }}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <ModelSelect id="check-model" options={options} value={value} disabled={running} onChange={setChosen} />
         {running ? (
           <button
             type="button"
             onClick={() => void ipc.cancelEval().catch((err) => setError(toErrorInfo(err)))}
-            className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-bg-muted"
+            className={`${CARD_BUTTON} py-1.5`}
           >
             End the check
           </button>
@@ -116,24 +123,24 @@ export function ModelCheck() {
             type="button"
             disabled={!value || current?.available === false}
             onClick={() => setConfirm(true)}
-            className="rounded-md bg-accent px-3 py-1.5 text-sm text-accent-fg disabled:opacity-50"
+            className={`${PRIMARY_BUTTON} py-1.5`}
           >
             Check this model
           </button>
         )}
       </div>
       {current && !current.available && current.reason && <p className="text-xs text-fg-muted">{current.reason}</p>}
-      {running && <ProgressLine progress={progress} idle="Starting the check" />}
+      {running && <ProgressLine progress={check.progress} idle="Starting the check" />}
       {profile && !running && (
         <div className="space-y-2">
           <p className="text-xs text-fg-muted">
             Checked {new Date(profile.checkedAt).toLocaleString()} · <bdi dir="ltr">{visiblePath(profile.label)}</bdi>
           </p>
-          <p aria-label="Chosen settings" className="text-sm">
+          <p aria-label="Chosen settings" className="text-sm font-medium">
             {chosenWords(profile)}
           </p>
-          <div className="overflow-x-auto">
-            <table aria-label="Check results" className="w-full text-left text-xs">
+          <div className={RESULT_TABLE.box}>
+            <table aria-label="Check results" className={RESULT_TABLE.table}>
               <thead className="text-fg-muted">
                 <tr>
                   <th className="py-1 pr-3 font-normal">Settings</th>
@@ -157,9 +164,9 @@ export function ModelCheck() {
                       </td>
                       {PROBES.map((p) => {
                         const r = v.probes.find((x) => x.probe === p.name);
-                        const label = r ? (r.passed ? "passed" : "failed") : "-";
+                        const label = r ? <ResultMark status={r.passed ? "passed" : "failed"} /> : "-";
                         return (
-                          <td key={p.name} className={`py-1 pr-3 ${r?.passed ? "text-success" : "text-fg-muted"}`}>
+                          <td key={p.name} className="py-1 pr-3">
                             {r?.note ? (
                               <Tip content={r.note}>
                                 <span>{label}</span>
@@ -178,7 +185,7 @@ export function ModelCheck() {
               </tbody>
             </table>
           </div>
-          <button type="button" onClick={() => void forget()} className="text-xs text-fg-muted underline hover:text-fg">
+          <button type="button" onClick={() => void forget()} className={`${LINK_BUTTON} -ml-2`}>
             Forget these settings
           </button>
         </div>

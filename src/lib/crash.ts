@@ -12,17 +12,29 @@ export const MESSAGE_LIMIT = 200;
 
 const HIDDEN = "…";
 
+/** A pattern of a path that starts with `start`, whole (mirrored in src-tauri/src/logging.rs). Its
+ *  folders, each up to the next separator: a word, or words with spaces between them ("John
+ *  Smith\", but not past a colon). Then the last name, up to the next space, or with up to four
+ *  more words when they end in a file extension. */
+const path = (start: RegExp) =>
+  new RegExp(
+    start.source +
+      /(?:(?:[^\s\\/'"`<>|]+|[^\s\\/'"`<>|:]+(?: +[^\s\\/'"`<>|:]+)* *)[\\/]+)*/.source +
+      /(?:[^\s\\/'"`<>|:]+(?: +[^\s\\/'"`<>|:]+){0,4}\.[A-Za-z0-9]{1,8}\b)?[^\s'"`<>|]*/.source,
+    "g",
+  );
+
 /** Patterns of the private parts a message can carry, each replaced by an ellipsis (`$1` keeps
  *  what a pattern matched before the part). No lookbehind: Safari before 16.4 cannot read it. */
 const PRIVATE: [RegExp, string][] = [
   // Web and app addresses (https://…, ipc://…, asset://…), whose query can hold a key.
   [/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, HIDDEN],
   // Windows paths: C:\Users\name\…, C:/Users/…, \\server\share\….
-  [/\b[a-z]:[\\/][^\s'"`<>|]*/gi, HIDDEN],
-  [/\\\\[^\s'"`<>|]+/g, HIDDEN],
+  [path(/\b[A-Za-z]:[\\/]+/), HIDDEN],
+  [path(/\\\\+[^\s\\'"`<>|]/), HIDDEN],
   // Home-relative and absolute POSIX paths with at least one folder: ~/…, /home/name/….
-  [/~[\\/][^\s'"`<>|]*/g, HIDDEN],
-  [/(^|[\s'"`(=:,])\/(?:[^\s/'"`<>|]+\/)+[^\s'"`<>|]*/g, `$1${HIDDEN}`],
+  [path(/~[\\/]+/), HIDDEN],
+  [path(/(^|[\s'"`(=:,])\/[^\s/'"`<>|]+\/+/), `$1${HIDDEN}`],
   // Key-shaped words: sk-…, hf_…, ghp_…, xoxb-…, and long runs of letters and digits.
   [/\b(?:sk|pk|rk|hf|ghp|gho|ghs|github_pat|xox[a-z])[-_][\w-]{6,}/gi, HIDDEN],
   [/\b(?=[\w-]*\d)[\w-]{32,}\b/g, HIDDEN],

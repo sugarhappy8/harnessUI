@@ -47,7 +47,9 @@ pub struct Toolchains {
 impl Toolchains {
     /// Looks for every toolchain in `path` (the app's own `PATH` when `None`). A program
     /// counts as found only when `<program> --version` runs and succeeds: on Windows,
-    /// `python3` can be a stand-in that only points to the Store.
+    /// `python3` can be a stand-in that only points to the Store. On macOS without the
+    /// developer tools, Apple's `/usr/bin/python3` counts as not found: the commands of a run
+    /// that name `python3` would reach it too.
     pub async fn detect(path: Option<String>) -> Self {
         let mut found = HashMap::new();
         for toolchain in [Toolchain::Python, Toolchain::Node] {
@@ -57,6 +59,13 @@ impl Toolchains {
                 else {
                     continue;
                 };
+                // Apple's stand-in opens the developer tools' installer: never run without
+                // them. The check runs `xcode-select`, so only for the stand-in on macOS.
+                if is_apple_stub(&program, cfg!(target_os = "macos"))
+                    && !mcp_host::developer_tools_installed().await
+                {
+                    continue;
+                }
                 let cwd = std::env::temp_dir();
                 let ran = run_program(
                     &program,
@@ -86,6 +95,12 @@ impl Toolchains {
         let path = self.get(toolchain)?;
         Some(path.file_stem()?.to_string_lossy().into_owned())
     }
+}
+
+/// Whether `program` is Apple's stand-in for a developer tool. Only on macOS: elsewhere
+/// `/usr/bin/python3` is Python.
+fn is_apple_stub(program: &Path, macos: bool) -> bool {
+    macos && mcp_host::is_developer_tools_stub(program)
 }
 
 /// One check's outcome.
@@ -690,6 +705,19 @@ pub async fn run_program_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Apple's stand-in for python3 is told by its path, on macOS only.
+    #[test]
+    fn apples_python_stub_is_told_on_macos_only() {
+        let stub = Path::new("/usr/bin/python3");
+        assert!(is_apple_stub(stub, true));
+        assert!(!is_apple_stub(stub, false));
+        assert!(!is_apple_stub(Path::new("/opt/homebrew/bin/python3"), true));
+        // It is asked before anything runs.
+        let source = include_str!("verify.rs");
+        let detect = &source[source.find("pub async fn detect(").unwrap()..];
+        assert!(detect.find("is_apple_stub(").unwrap() < detect.find("run_program(").unwrap());
+    }
 
     fn python() -> Option<PathBuf> {
         runtime::resolve_program("python3", None)

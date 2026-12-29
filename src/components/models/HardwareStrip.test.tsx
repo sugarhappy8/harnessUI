@@ -69,6 +69,10 @@ describe("HardwareStrip (0.6.5 B17.2)", () => {
     };
     expect(hardwareFitHint(big)).toContain("14B–32B");
 
+    // Drivers report a little less than the card's name says; the chip beside it says 24 GB, 12 GB.
+    expect(hardwareFitHint({ ...big, graphicsBytes: 24_564 * 1024 ** 2 })).toContain("14B–32B");
+    expect(hardwareFitHint({ ...big, graphicsBytes: 12_282 * 1024 ** 2 })).toContain("7B–14B");
+
     const mid: HardwareLine = { ...big, graphicsBytes: 12 * 1024 ** 3 };
     expect(hardwareFitHint(mid)).toContain("7B–14B");
 

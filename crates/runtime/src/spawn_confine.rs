@@ -479,6 +479,7 @@ mod tests {
             never_write,
             parents,
             never_read: 0,
+            app_data: 0,
             network,
         }
     }
@@ -725,6 +726,7 @@ mod tests {
                 never_write: count(&spec, 'N'),
                 parents: count(&spec, 'P'),
                 never_read: count(&spec, 'R'),
+                app_data: count(&spec, 'A'),
                 network: Network::On,
             })
         );
@@ -756,17 +758,135 @@ mod tests {
             never_write: 1,
             parents: 1,
             never_read: paths.len(),
+            app_data: 1,
             network: Network::On,
         });
         let allow_read = text.find("(allow file-read*)").expect("allow file-read*");
         let deny_read = text.find("(deny file-read*").expect("deny file-read*");
         assert!(allow_read < deny_read, "{text}");
-        assert!(!text[deny_read..].contains("(allow"), "{text}");
+        // Later rules win: only the skills folder (and the look of the folder it is in) is
+        // opened again.
+        let allowed: Vec<&str> = text[deny_read..]
+            .lines()
+            .filter(|line| line.contains("(allow"))
+            .collect();
+        assert_eq!(
+            allowed,
+            [
+                "(allow file-read* (subpath (param \"S0\")))",
+                "(allow file-read-metadata (literal (param \"A0\")))",
+            ],
+            "{text}"
+        );
         assert!(
             !text.contains(".ssh"),
             "paths must be passed via -D: {text}"
         );
         assert!(text.contains("(subpath (param \"R0\"))"), "{text}");
+    }
+
+    /// The command for a home folder of its own with the network on, and where it really is.
+    fn online_in_home(home: &Path) -> (SpawnSpec, PathBuf) {
+        let spec = SpawnSpec::new(exe(), std::env::temp_dir());
+        let confinement = Confinement {
+            write: vec![PathBuf::from("/")],
+            never_write: Vec::new(),
+            network: Network::On,
+        };
+        let spec = macos::rewrite_in_home(&spec, &confinement, &macos::profile, Some(home))
+            .expect("rewrite");
+        (spec, canonical(home))
+    }
+
+    fn values(spec: &SpawnSpec, prefix: char) -> Vec<PathBuf> {
+        params(spec)
+            .into_iter()
+            .filter(|(name, _)| name.starts_with(prefix))
+            .map(|(_, path)| path)
+            .collect()
+    }
+
+    /// Imported skills are in the app-data folder, and their scripts run with the network on
+    /// in Full access: that one folder stays readable, never through a link in its place.
+    #[test]
+    fn the_skills_folder_stays_readable_when_network_on() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let app = "Library/Application Support/io.github.sugarhappy8.harnessui";
+        let skills = canonical(dir.path()).join(app).join("skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        let (spec, home) = online_in_home(dir.path());
+        assert!(values(&spec, 'R').contains(&home.join(app)));
+        assert!(values(&spec, 'A').contains(&home.join(app)));
+        assert!(values(&spec, 'S').contains(&skills));
+        assert_eq!(count(&spec, 'A'), count(&spec, 'S'));
+
+        #[cfg(unix)]
+        {
+            let ssh = home.join(".ssh");
+            std::fs::create_dir(&ssh).expect("mkdir");
+            std::fs::remove_dir(&skills).expect("rmdir");
+            std::os::unix::fs::symlink(&ssh, &skills).expect("link");
+            let (spec, _) = online_in_home(dir.path());
+            assert!(!values(&spec, 'S').contains(&ssh));
+        }
+
+        let off = macos::rewrite_in_home(
+            &SpawnSpec::new(exe(), std::env::temp_dir()),
+            &Confinement::default(),
+            &macos::profile,
+            Some(dir.path()),
+        )
+        .expect("rewrite");
+        assert!(params(&off).is_empty());
+    }
+
+    /// Renaming `~/.aws`, a folder above it or a file in it, or linking to one, would put a
+    /// secret under a path the read rule does not cover.
+    #[test]
+    fn a_secret_folder_cannot_be_moved_out_from_under_the_read_rule() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join(".aws")).expect("mkdir");
+        std::fs::create_dir_all(dir.path().join(".config/gcloud")).expect("mkdir");
+        let (spec, home) = online_in_home(dir.path());
+        let closed = values(&spec, 'P');
+        for folder in [
+            home.join(".aws"),
+            home.join(".config/gcloud"),
+            home.join(".config"),
+            home.clone(),
+        ] {
+            assert!(closed.contains(&folder), "{folder:?} in {closed:?}");
+        }
+        // One that does not exist can still be made.
+        assert!(!closed.contains(&home.join(".ssh")), "{closed:?}");
+        assert!(closed.iter().all(|folder| folder.parent().is_some()));
+
+        let text = macos::profile(&Shape {
+            write: 1,
+            never_write: 0,
+            parents: 1,
+            never_read: 2,
+            app_data: 1,
+            network: Network::On,
+        });
+        let write = text
+            .find("(allow file-write* (subpath (param \"W0\")))")
+            .unwrap_or_else(|| panic!("{text}"));
+        for rule in [
+            "(deny file-write-create file-write-unlink file-mount file-unmount \
+             (literal (param \"P0\")))",
+            "(deny file-write-unlink (subpath (param \"R0\")) (subpath (param \"R1\")))",
+            "(if (defined? 'file-link) \
+             (deny file-link (subpath (param \"R0\")) (subpath (param \"R1\")))\n)",
+        ] {
+            let at = text.find(rule).unwrap_or_else(|| panic!("{rule}\n{text}"));
+            assert!(write < at, "{text}");
+        }
+        assert_eq!(
+            text.matches('(').count(),
+            text.matches(')').count(),
+            "{text}"
+        );
     }
 
     #[test]

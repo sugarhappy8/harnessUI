@@ -209,7 +209,7 @@ fn path_is_download_of(path: &str, repo: &str, file: &str) -> bool {
 /// first file's SHA-256: different, it is another model; the same, it decides alone only
 /// against a single file (a split model's other files could differ). Otherwise the
 /// repository and the path decide.
-fn installed_is(rec: &Installed, repo: &str, file: &str, shas: &Shas) -> bool {
+pub(super) fn installed_is(rec: &Installed, repo: &str, file: &str, shas: &Shas) -> bool {
     if let (Some(a), Some(b)) = (rec.sha256.as_deref(), shas.first().copied().flatten()) {
         if !a.eq_ignore_ascii_case(b) {
             return false;
@@ -231,7 +231,7 @@ fn installed_is(rec: &Installed, repo: &str, file: &str, shas: &Shas) -> bool {
 }
 
 /// Whether an installed model is exactly this catalog entry.
-fn installed_is_entry(rec: &Installed, id: &str, e: &Entry) -> bool {
+pub(super) fn installed_is_entry(rec: &Installed, id: &str, e: &Entry) -> bool {
     let first = &e.files[0];
     installed_is(rec, &e.repo, &first.path, &entry_shas(e))
         || (rec.stored.catalog_id.as_deref() == Some(id)
@@ -278,7 +278,7 @@ pub fn catalog_click_convention_of(
 
 /// The installed model that is exactly this repository file (Compare's rule, [`installed_is`]),
 /// whose files have the SHA-256 values `shas` (empty when not known).
-fn installed_file<'a>(
+pub(super) fn installed_file<'a>(
     installed: &'a [Installed],
     repo: &str,
     file: &str,

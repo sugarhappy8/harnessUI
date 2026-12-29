@@ -17,8 +17,8 @@ use serde_json::Value;
 use crate::Store;
 use crate::error::StoreError;
 use crate::ids::{
-    ChatId, JsonColumn, MessageId, ProjectId, json_text, like_contains, now_ms, sql_enum,
-    sql_limit, sql_opt_text, sql_u64, update_columns,
+    ChatId, JsonColumn, MessageId, ProjectId, json_text, now_ms, sql_enum, sql_limit, sql_opt_text,
+    sql_u64, update_columns,
 };
 
 sql_enum!(
@@ -101,6 +101,9 @@ pub struct ListChats {
     pub offset: u32,
     /// Include archived chats.
     pub include_archived: bool,
+    /// Only the chats of this project; `None` lists the chats of every project and of none.
+    #[serde(default)]
+    pub project_id: Option<ProjectId>,
 }
 
 /// One row of [`Store::list_chats`].
@@ -359,12 +362,17 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
         let mut stmt = conn.prepare_cached(
             "SELECT id, title, updated_at, pinned_at, project_id, \
              json_extract(tool_prefs, '$.startedBy') FROM chats \
-             WHERE (:all OR archived = 0) \
+             WHERE (:all OR archived = 0) AND (:project IS NULL OR project_id = :project) \
              ORDER BY (pinned_at IS NULL), pinned_at DESC, updated_at DESC, id DESC \
              LIMIT :limit OFFSET :offset",
         )?;
         let rows = stmt.query_map(
-            named_params! { ":all": req.include_archived, ":limit": limit, ":offset": offset },
+            named_params! {
+                ":all": req.include_archived,
+                ":project": req.project_id,
+                ":limit": limit,
+                ":offset": offset,
+            },
             |r| {
                 Ok(ChatSummary {
                     id: r.get(0)?,
@@ -380,7 +388,6 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
         return Ok(rows.collect::<Result<_, _>>()?);
     };
 
-    let like = like_contains(&query);
     // FTS5 trigram matches nothing for fewer than 3 characters, so short queries scan.
     let hits = if query.chars().count() >= 3 {
         "SELECT m.chat_id AS chat_id, MAX(m.id) AS message_id \
@@ -388,12 +395,12 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
          WHERE messages_fts MATCH :needle GROUP BY m.chat_id"
     } else {
         "SELECT m.chat_id AS chat_id, MAX(m.id) AS message_id \
-         FROM messages m WHERE m.search_text LIKE :needle ESCAPE '\\' GROUP BY m.chat_id"
+         FROM messages m WHERE contains_ci(m.search_text, :needle) GROUP BY m.chat_id"
     };
     let needle = if query.chars().count() >= 3 {
         fts_phrase(&query)
     } else {
-        like.clone()
+        query.clone()
     };
     let sql = format!(
         "WITH hits AS ({hits}) \
@@ -402,16 +409,18 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
          FROM chats c \
          LEFT JOIN hits h ON h.chat_id = c.id \
          LEFT JOIN messages hm ON hm.id = h.message_id \
-         WHERE (c.title LIKE :like ESCAPE '\\' OR h.chat_id IS NOT NULL) \
+         WHERE (contains_ci(c.title, :query) OR h.chat_id IS NOT NULL) \
            AND (:all OR c.archived = 0) \
+           AND (:project IS NULL OR c.project_id = :project) \
          ORDER BY c.updated_at DESC, c.id DESC LIMIT :limit OFFSET :offset"
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(
         named_params! {
             ":needle": needle,
-            ":like": like,
+            ":query": query,
             ":all": req.include_archived,
+            ":project": req.project_id,
             ":limit": limit,
             ":offset": offset,
         },
@@ -449,7 +458,16 @@ fn fts_phrase(query: &str) -> String {
 
 /// Byte offset of the first case-insensitive occurrence of `needle` in `hay`.
 fn find_case_insensitive(hay: &str, needle: &str) -> Option<usize> {
-    let needle: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    find_lowered(hay, &lowered(needle))
+}
+
+/// `text` in lower case, for [`find_lowered`].
+pub(crate) fn lowered(text: &str) -> Vec<char> {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// Byte offset of the first occurrence in `hay`, in any case, of `needle` (from [`lowered`]).
+pub(crate) fn find_lowered(hay: &str, needle: &[char]) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);
     }
@@ -538,6 +556,12 @@ fn delete_chat(conn: &mut Connection, id: ChatId) -> Result<Vec<String>, StoreEr
         let rows = stmt.query_map([id], |r| r.get(0))?;
         rows.collect::<Result<_, _>>()?
     };
+    // Deleting a message cascades to its replies, one level of recursion for each, and SQLite
+    // stops at 1000 levels: without parents, the messages go one by one instead.
+    tx.execute(
+        "UPDATE messages SET parent_id = NULL WHERE chat_id = ?1 AND parent_id IS NOT NULL",
+        [id],
+    )?;
     let n = tx.execute("DELETE FROM chats WHERE id = ?1", [id])?;
     if n == 0 {
         return Err(StoreError::not_found("chat", id.0));
@@ -1579,6 +1603,61 @@ mod tests {
         assert_eq!(title.iter().map(|h| h.id).collect::<Vec<_>>(), vec![a]);
     }
 
+    /// A search inside a project finds that project's chats only: by title, by a word (full
+    /// text) and by one or two characters (the scan). Without a project it finds them all.
+    #[tokio::test]
+    async fn a_search_inside_a_project_finds_only_its_chats() {
+        let store = Store::open_in_memory().expect("open");
+        let mut projects = Vec::new();
+        let mut chats = Vec::new();
+        for name in ["Book", "Garden"] {
+            let project = store.create_project(name.into()).await.expect("project").id;
+            let new = NewChat {
+                title: "Budget".into(),
+                ..NewChat::default()
+            };
+            let id = store
+                .create_chat_in_project(project, new)
+                .await
+                .expect("chat");
+            store
+                .insert_message(msg(id, None, Role::User, "the zebra costs 9%"))
+                .await
+                .expect("message");
+            projects.push(project);
+            chats.push(id);
+        }
+        let outside = chat(&store, "Budget").await;
+        store
+            .insert_message(msg(outside, None, Role::User, "a zebra at 9%"))
+            .await
+            .expect("message");
+
+        for query in [Some("budget"), Some("zebra"), Some("9%"), None] {
+            let find = |project_id| {
+                let store = store.clone();
+                async move {
+                    let mut ids: Vec<ChatId> = store
+                        .list_chats(ListChats {
+                            query: query.map(str::to_owned),
+                            project_id,
+                            ..ListChats::default()
+                        })
+                        .await
+                        .expect("search")
+                        .iter()
+                        .map(|c| c.id)
+                        .collect();
+                    ids.sort_by_key(|id| id.0);
+                    ids
+                }
+            };
+            assert_eq!(find(Some(projects[0])).await, [chats[0]], "{query:?}");
+            assert_eq!(find(Some(projects[1])).await, [chats[1]], "{query:?}");
+            assert_eq!(find(None).await, [chats[0], chats[1], outside], "{query:?}");
+        }
+    }
+
     #[tokio::test]
     async fn list_orders_by_activity_and_pages() {
         let store = Store::open_in_memory().expect("open");
@@ -2065,5 +2144,74 @@ mod tests {
         eprintln!(
             "D6.1 long_chat_timing (1000 msgs, 20 branches): N+1={per_msg_ms:.2}ms, bulk={bulk_ms:.2}ms, after={after_ms:.2}ms"
         );
+    }
+
+    /// SQLite stops a cascade after 1000 levels, and every reply is one level below the last.
+    #[tokio::test]
+    async fn a_chat_with_a_very_long_branch_can_be_deleted() {
+        let store = Store::open_in_memory().expect("open");
+        let long = chat(&store, "long").await;
+        let other = chat(&store, "other").await;
+        let kept = store
+            .insert_message(msg(other, None, Role::User, "one"))
+            .await
+            .expect("message");
+        let reply = store
+            .insert_message(msg(other, Some(kept), Role::Assistant, "two"))
+            .await
+            .expect("message");
+        store
+            .call(move |c| {
+                let tx = c.transaction()?;
+                let mut parent: Option<i64> = None;
+                for i in 0..1_500 {
+                    tx.execute(
+                        "INSERT INTO messages (chat_id, parent_id, role, content, search_text, \
+                         created_at) VALUES (?1, ?2, 'user', '[]', 'x', ?3)",
+                        params![long, parent, i],
+                    )?;
+                    parent = Some(tx.last_insert_rowid());
+                }
+                tx.commit()?;
+                Ok(())
+            })
+            .await
+            .expect("messages");
+
+        store.delete_chat(long).await.expect("delete");
+
+        assert!(store.get_chat(long).await.expect("get").is_none());
+        let left: Vec<(i64, Option<i64>)> = store
+            .call(|c| {
+                let mut stmt = c.prepare("SELECT id, parent_id FROM messages ORDER BY id")?;
+                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(rows.collect::<Result<_, _>>()?)
+            })
+            .await
+            .expect("rows");
+        assert_eq!(left, [(kept.0, None), (reply.0, Some(kept.0))]);
+    }
+
+    #[tokio::test]
+    async fn search_ignores_case_in_every_language() {
+        let store = Store::open_in_memory().expect("open");
+        let russian = chat(&store, "Привет").await;
+        let german = chat(&store, "Über uns").await;
+        let french = chat(&store, "x").await;
+        store
+            .insert_message(msg(french, None, Role::User, "un ÉA ici"))
+            .await
+            .expect("message");
+        for (query, expected) in [("привет", russian), ("über", german), ("éa", french)] {
+            let found = store
+                .list_chats(ListChats {
+                    query: Some(query.into()),
+                    ..ListChats::default()
+                })
+                .await
+                .expect("search");
+            let found: Vec<ChatId> = found.iter().map(|c| c.id).collect();
+            assert_eq!(found, [expected], "{query}");
+        }
     }
 }

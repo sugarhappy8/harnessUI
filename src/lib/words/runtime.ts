@@ -229,7 +229,7 @@ export function adjustmentWords(stage: LoadStage): string | null {
     case "retryingWithoutImageFile":
       return stage.memory ? IMAGE_FILE_WORDS.loadedWithoutMemory : IMAGE_FILE_WORDS.loadedWithout;
     case "retryingWithoutSpeedUp":
-      return SPEEDUP_WORDS.loadedWithout;
+      return stage.memory ? SPEEDUP_WORDS.loadedWithoutMemory : SPEEDUP_WORDS.loadedWithout;
   }
 }
 
@@ -567,6 +567,8 @@ export const FASTER_REPLIES_LABEL = "Faster replies";
 // [0.6.0 D1.5] Faster replies with a model's own `mtp-*.gguf` speed-up file.
 export const SPEEDUP_WORDS = {
   loadedWithout: "The model loaded without its speed-up file, which could not be read.",
+  /** Left out for memory: the file itself is fine. */
+  loadedWithoutMemory: "The model loaded without its speed-up file: there wasn't enough memory for it too.",
   installedAvailable: "This model has a speed-up file for Faster replies",
   helpWithFile:
     "Lets the model draft several words at once with its speed-up file and keep the ones it agrees with, so every reply can come sooner. Changing it reloads the model.",

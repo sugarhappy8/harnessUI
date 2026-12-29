@@ -115,10 +115,11 @@ mod imp {
             -1
         };
         let available = if rc == 0 {
+            // `free_count` already holds the speculative pages (XNU's host_statistics64 adds
+            // them, which is why vm_stat takes them off again), so they are not added here.
             let pages = u64::from(stats.free_count)
                 + u64::from(stats.inactive_count)
-                + u64::from(stats.purgeable_count)
-                + u64::from(stats.speculative_count);
+                + u64::from(stats.purgeable_count);
             (pages * page as u64).min(total)
         } else {
             total / 2

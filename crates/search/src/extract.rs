@@ -3,7 +3,8 @@
 //! The HTML is parsed into a tree (html5ever, through `dom_query`) and walked once. What
 //! comes out is text only: the title, and the main content as paragraphs separated by a
 //! blank line, with code blocks kept as they were written. Scripts, styles, navigation,
-//! page headers and footers, side notes, forms and hidden elements are left out.
+//! page headers and footers, side notes, forms and hidden elements are left out. (A page
+//! that is one form from top to bottom is read; its controls are left out.)
 //!
 //! The page is untrusted. Nothing of it is ever returned as markup: tags do not survive
 //! (text that looks like a tag inside a code block is text), and characters that are
@@ -22,6 +23,8 @@ pub struct Page {
 pub const MAX_TEXT_CHARS: usize = 1_000_000;
 /// A title kept at most, in characters.
 pub const MAX_TITLE_CHARS: usize = 300;
+/// Text shorter than this, in characters, is not taken for a page's main content.
+const LITTLE_TEXT_CHARS: usize = 200;
 /// How long parsing one page may take. A page that needs longer is read as far as the
 /// parser got.
 pub const PARSE_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
@@ -119,8 +122,10 @@ enum Kind {
     Inline,
 }
 
-fn kind_of(name: &str) -> Kind {
+/// `forms`: whether what stands in a form is read.
+fn kind_of(name: &str, forms: bool) -> Kind {
     match name {
+        "form" if forms => Kind::Block,
         "script" | "style" | "noscript" | "template" | "iframe" | "frame" | "frameset" | "svg"
         | "math" | "canvas" | "nav" | "header" | "footer" | "aside" | "form" | "button"
         | "select" | "datalist" | "option" | "optgroup" | "textarea" | "input" | "dialog"
@@ -194,6 +199,12 @@ struct Writer {
     /// Elements found on the way that hold a page's main content (`main`, `article`).
     candidates: Vec<dom_query::NodeId>,
     candidate_depth: usize,
+    /// Whether what stands in a form is read.
+    forms: bool,
+    /// The cells of the table row being read that were gone into so far.
+    row_cells: usize,
+    /// Which of them, counted from one, the last text of the row is in.
+    row_written: usize,
 }
 
 impl Writer {
@@ -210,6 +221,9 @@ impl Writer {
             sup: String::new(),
             candidates: Vec::new(),
             candidate_depth: 0,
+            forms: false,
+            row_cells: 0,
+            row_written: 0,
         }
     }
 
@@ -241,6 +255,12 @@ impl Writer {
             };
             between.chars().for_each(|c| self.put(c));
         }
+        // The cells passed over had no text; their places are kept, so that what follows
+        // stands under its own header.
+        for _ in (self.row_written + 1)..self.row_cells {
+            " | ".chars().for_each(|c| self.put(c));
+        }
+        self.row_written = self.row_cells;
         if let Some(prefix) = self.prefix.take() {
             prefix.chars().for_each(|c| self.put(c));
         }
@@ -276,6 +296,8 @@ impl Writer {
             return;
         }
         self.ask(Gap::Paragraph);
+        // Code is written as it is, with nothing of a table in front.
+        self.row_written = self.row_cells;
         self.open();
         code.chars().for_each(|c| self.put(c));
         self.ask(Gap::Paragraph);
@@ -283,7 +305,7 @@ impl Writer {
 
     /// Returns whether the walk goes into the element.
     fn enter(&mut self, name: &str, element: &dom_query::Element, id: dom_query::NodeId) -> bool {
-        let kind = kind_of(name);
+        let kind = kind_of(name, self.forms);
         if kind == Kind::Skip || is_hidden(element) {
             return false;
         }
@@ -311,6 +333,9 @@ impl Writer {
             }
             return true;
         }
+        if name == "tr" {
+            (self.row_cells, self.row_written) = (0, 0);
+        }
         match kind {
             Kind::Block => self.ask(Gap::Paragraph),
             Kind::Line => self.ask(Gap::Line),
@@ -318,7 +343,10 @@ impl Writer {
                 self.ask(Gap::Line);
                 self.prefix = Some("- ");
             }
-            Kind::Cell => self.ask(Gap::Cell),
+            Kind::Cell => {
+                self.ask(Gap::Cell);
+                self.row_cells += 1;
+            }
             Kind::Break => self.ask(Gap::Line),
             Kind::Pre => {
                 self.pre_depth = 1;
@@ -343,7 +371,7 @@ impl Writer {
         if is_candidate {
             self.candidate_depth = self.candidate_depth.saturating_sub(1);
         }
-        let kind = kind_of(name);
+        let kind = kind_of(name, self.forms);
         if self.pre_depth > 0 {
             if kind == Kind::Pre {
                 self.pre_depth -= 1;
@@ -353,6 +381,9 @@ impl Writer {
                 }
             }
             return;
+        }
+        if name == "tr" {
+            (self.row_cells, self.row_written) = (0, 0);
         }
         match kind {
             Kind::Block => self.ask(Gap::Paragraph),
@@ -441,8 +472,9 @@ fn walk(root: dom_query::NodeRef<'_>, writer: &mut Writer) {
 }
 
 /// The text below one node.
-fn text_below(node: dom_query::NodeRef<'_>, limit: usize) -> Writer {
+fn text_below(node: dom_query::NodeRef<'_>, limit: usize, forms: bool) -> Writer {
     let mut writer = Writer::new(limit);
+    writer.forms = forms;
     walk(node, &mut writer);
     writer
 }
@@ -496,22 +528,17 @@ fn first_named<'a>(
     None
 }
 
-/// The text of an HTML page.
-pub fn html_to_text(html: &str) -> Page {
-    if html.trim().is_empty() {
-        return Page::default();
-    }
-    let document = parse_html(html);
-    let root = document.root();
+/// The main text of a page. `forms`: whether what stands in a form is read.
+fn main_text(document: &dom_query::Document, forms: bool) -> String {
     // Everything readable on the page, and on the way the elements that hold main content.
-    let whole = text_below(root, MAX_TEXT_CHARS);
+    let whole = text_below(document.root(), MAX_TEXT_CHARS, forms);
     let candidates = whole.candidates.clone();
     let mut text = whole.finish();
     let whole_chars = text.chars().count();
     let mut best: Option<String> = None;
     for id in candidates {
-        let candidate =
-            text_below(dom_query::NodeRef::new(id, &document.tree), MAX_TEXT_CHARS).finish();
+        let node = dom_query::NodeRef::new(id, &document.tree);
+        let candidate = text_below(node, MAX_TEXT_CHARS, forms).finish();
         if best.as_ref().is_none_or(|b| candidate.len() > b.len()) {
             best = Some(candidate);
         }
@@ -520,8 +547,28 @@ pub fn html_to_text(html: &str) -> Page {
     // `article` next to the real text is not.
     if let Some(best) = best {
         let chars = best.chars().count();
-        if chars >= 200 && chars * 100 >= whole_chars * 40 {
+        if chars >= LITTLE_TEXT_CHARS && chars * 100 >= whole_chars * 40 {
             text = best;
+        }
+    }
+    text
+}
+
+/// The text of an HTML page.
+pub fn html_to_text(html: &str) -> Page {
+    if html.trim().is_empty() {
+        return Page::default();
+    }
+    let document = parse_html(html);
+    let root = document.root();
+    let mut text = main_text(&document, false);
+    // Some sites (ASP.NET WebForms) put the whole page into one form: when nearly nothing
+    // stands outside of the forms, what is in them is the page.
+    let chars = text.trim().chars().count();
+    if chars < LITTLE_TEXT_CHARS {
+        let with_forms = main_text(&document, true);
+        if chars == 0 || with_forms.chars().count() >= LITTLE_TEXT_CHARS {
+            text = with_forms;
         }
     }
     let title_node = first_named(root, "title", &["body", "svg"])
@@ -643,7 +690,7 @@ pub fn fragment_to_line(html: &str) -> String {
         return plain_to_line(html);
     }
     let fragment = dom_query::Document::fragment(html);
-    let text = text_below(fragment.root(), MAX_FRAGMENT_BYTES).finish();
+    let text = text_below(fragment.root(), MAX_FRAGMENT_BYTES, false).finish();
     one_line(&text, usize::MAX)
 }
 
@@ -801,6 +848,48 @@ let res = task::spawn_blocking(move || {
         assert_eq!(
             page.text,
             "Name | Default\ntimeout | 10 s\n\nTerm\nIts meaning."
+        );
+    }
+
+    #[test]
+    fn an_empty_cell_keeps_its_column() {
+        let page = html_to_text(
+            "<body><table><tr><th></th><th>Type</th><th>Default</th></tr>\
+             <tr><td>timeout</td><td></td><td>10 s</td></tr>\
+             <tr><td> </td><td><img src=x></td><td>5 s</td></tr>\
+             <tr><td>name</td><td>text</td><td></td></tr></table>\
+             <p>After.</p></body>",
+        );
+        assert_eq!(
+            page.text,
+            "| Type | Default\ntimeout |  | 10 s\n |  | 5 s\nname | text\n\nAfter."
+        );
+        // A table inside a cell has rows of its own.
+        let page = html_to_text(
+            "<body><table><tr><td></td><td><table><tr><td>a</td><td>b</td></tr></table></td>\
+             <td>c</td></tr></table></body>",
+        );
+        assert_eq!(page.text, "a | b\n\nc");
+    }
+
+    /// ASP.NET WebForms puts the whole page into one form.
+    #[test]
+    fn a_page_that_is_one_form_is_read_without_its_controls() {
+        let long = "Real content sentence. ".repeat(40);
+        let page = html_to_text(&format!(
+            "<body><form id=form1><nav>NAV-TEXT</nav><input value=INPUT-TEXT>\
+             <select><option>OPTION-TEXT</option></select><button>BUTTON-TEXT</button>\
+             <main><p>{long}</p></main></form></body>"
+        ));
+        assert_eq!(page.text, long.trim());
+        assert_eq!(
+            html_to_text("<body><form><p>Short page.</p></form></body>").text,
+            "Short page."
+        );
+        // A form next to a page's text is still left out, however short the text.
+        assert_eq!(
+            html_to_text("<body><p>Short.</p><form><label>Search</label></form></body>").text,
+            "Short."
         );
     }
 

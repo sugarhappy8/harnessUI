@@ -4,6 +4,7 @@ import { create } from "zustand";
 import * as ipc from "../lib/ipc";
 import type { ChatSummary, Project, ProjectPatch } from "../lib/types";
 import { useApp } from "./app";
+import { adoptNewChatDraft } from "./drafts";
 
 interface ProjectsState {
   projects: Project[];
@@ -28,6 +29,25 @@ interface ProjectsState {
   setTools: (projectId: number, enabled: string[]) => Promise<void>;
   loadAllProjectChats: (projectId: number) => Promise<ChatSummary[]>;
   clearProjectChatsCache: (projectId: number) => void;
+}
+
+/** Counts the reads of `refreshProjectChats`: of two that cross, the newer one is kept. */
+let chatsRead = 0;
+
+/** Reads again the lists *Show all* read, after a chat was deleted, renamed, pinned or answered. */
+async function refreshProjectChats(): Promise<void> {
+  const read = ++chatsRead;
+  const ids = Object.keys(useProjects.getState().allChatsByProject).map(Number);
+  await Promise.all(
+    ids.map(async (id) => {
+      const list = await ipc.listChats(null, 500, id).catch(() => null);
+      if (list === null || read !== chatsRead) return;
+      // Not one that was dropped meanwhile (its project deleted, a chat moved).
+      useProjects.setState((s) =>
+        id in s.allChatsByProject ? { allChatsByProject: { ...s.allChatsByProject, [id]: list } } : s,
+      );
+    }),
+  );
 }
 
 export const useProjects = create<ProjectsState>((set, get) => ({
@@ -94,6 +114,8 @@ export const useProjects = create<ProjectsState>((set, get) => ({
 
   newChatInProject: async (projectId) => {
     const app = useApp.getState();
+    // As *New chat* (store/app.ts): from the first screen, the chat takes what was written there.
+    const fromFirstScreen = app.activeChatId === null;
     const rt = app.runtime;
     const loaded =
       rt && rt.modelPath && (rt.state === "ready" || rt.state === "starting") ? `local:${rt.modelPath}` : null;
@@ -109,6 +131,7 @@ export const useProjects = create<ProjectsState>((set, get) => ({
     await get().refresh();
     await app.refreshChats();
     await app.openChat(chat.id);
+    if (fromFirstScreen) adoptNewChatDraft(chat.id);
   },
 
   approveFolder: async (projectId) => {
@@ -153,7 +176,9 @@ export const useProjects = create<ProjectsState>((set, get) => ({
     }),
 }));
 
-/** Subscribes to backend `projects-changed` events and does an initial load. */
+/** Subscribes to backend `projects-changed` events and does an initial load. The chats changing
+ *  (one deleted, renamed, pinned) sends no such event, so each new chat list also reads the
+ *  projects' numbers and full lists again; a search's results are not one. */
 export function followProjects(): () => void {
   let alive = true;
   let unlisten: (() => void) | undefined;
@@ -164,8 +189,15 @@ export function followProjects(): () => void {
     if (alive) unlisten = fn;
     else fn();
   });
+  const stopChats = useApp.subscribe((s, before) => {
+    if (s.chats === before.chats || s.search.trim() !== "") return;
+    if (useProjects.getState().projects.length === 0) return;
+    void useProjects.getState().refresh();
+    void refreshProjectChats();
+  });
   return () => {
     alive = false;
+    stopChats();
     unlisten?.();
   };
 }

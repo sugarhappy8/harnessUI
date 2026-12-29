@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, PanelLeft, Search } from "lucide-react";
+import { ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderKanban, PanelLeft, Search } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
 import {
@@ -22,6 +22,7 @@ import { useProjects } from "../store/projects";
 import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
+import { move, MOTION, wantsStill } from "../lib/motion";
 import { Composer } from "./Composer";
 import type { ChatFix } from "./talk/TalkPanel";
 import { ModelPicker } from "./ModelPicker";
@@ -30,7 +31,7 @@ import { ComputerChip } from "./connect/ComputerChip";
 import { RuntimeIndicator } from "./RuntimeIndicator";
 import { UsageLine } from "./UsageLine";
 import { MEMORY_ERRORS, MemoryErrorActions, ModelSettingsAction } from "./MemoryErrorActions";
-import { ModelGate, gateShows } from "./ModelGate";
+import { ModelGate, gateFailed, gateShows } from "./ModelGate";
 import { ToolsRefusedLine } from "./ToolsRefusedLine";
 import { SystemPromptDialog } from "./SystemPromptDialog";
 import { ExportChatDialog } from "./ExportChatDialog";
@@ -40,14 +41,15 @@ import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
 import { ToolGroup } from "./ToolGroup";
 import { ToolsPanel } from "./ToolsPanel";
+import { Changing } from "./light/Changing";
 import { ApprovalModeMenu } from "./AllowAllButton";
 import { FolderChip, visiblePath } from "./FolderChip";
 import { ApprovalCard } from "./ApprovalCard";
 import { LiveReadAloud } from "./ReadAloudButton";
-import { EmptyState } from "./EmptyState";
+import { EmptyFoot, EmptyState } from "./EmptyState";
 import { Starters } from "./Starters";
 import { CARD_BUTTON } from "./studio/styles";
-import { FOCUS_RING, HEADER_CONTROL } from "./ui/styles";
+import { FOCUS_RING, HEADER_CONTROL, SECTION_BAR } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
 import { usePageVisible, usePoll } from "../lib/usePoll";
@@ -103,12 +105,15 @@ function continuesReply(shown: MessageDto[], i: number): boolean {
 /** [0.3.0 C2] How such a step follows the one above it: closely, the turns' own gap taken back. */
 const CONTINUES = " -mt-4.5";
 
+/** A row that is laid out also where it is not seen (`.message-row` in styles.css). */
+const DRAWN_ROW = { contentVisibility: "visible" } as const;
+
 /** [0.3.0 C4] The header's own buttons, in the look every control of the header shares
- *  (`HEADER_CONTROL`: quiet ghost buttons, and only a control that holds a state shows it). */
-const THINKING_BUTTON = `${HEADER_CONTROL} border border-border bg-surface px-1.5 shadow-soft hover:border-border-strong`;
-/** [WW5 Q-1] Show chats, at the start of the bar while the chat list is folded: a bare icon,
- *  level with the model's name (`self-start`) as the chat's buttons are. */
-const SHOW_CHATS_BUTTON = `${HEADER_CONTROL} w-7 justify-center self-start`;
+ *  (`HEADER_CONTROL`: quiet ghost buttons, and only a control that holds a state shows it: here a
+ *  level the person picked instead of the model's own setting). */
+const THINKING_BUTTON = `${HEADER_CONTROL} border border-transparent px-1.5 data-picked:border-border data-picked:bg-surface data-picked:text-fg data-picked:shadow-soft data-picked:hover:border-border-strong`;
+/** [WW5 Q-1] Show chats, at the start of the bar while the chat list is folded: a bare icon. */
+const SHOW_CHATS_BUTTON = `${HEADER_CONTROL} w-7 justify-center`;
 
 /** [0.0.5 memory] The Model settings button moved to MemoryErrorActions (0.4.0 A3). */
 export { ModelSettingsAction };
@@ -239,6 +244,9 @@ export function ChatView(
     findOpen && activeMatchPos >= 0
       ? Math.max(0, messages.length - RECENT_MESSAGES - activeMatchPos)
       : 0;
+  // What Find showed stays: closing it, or a word with no match, must not take away the message
+  // the reader was brought to.
+  if (findExtra > extra && findChatKey === chatKey) setEarlier({ chatId: chatKey, count: findExtra });
   const hidden = Math.max(0, messages.length - RECENT_MESSAGES - Math.max(extra, findExtra));
   const shown = messages.slice(hidden);
   const openFind = useCallback(() => {
@@ -317,6 +325,17 @@ export function ChatView(
     isListRef.current = isList;
   });
   const columnRef = useRef<HTMLDivElement>(null);
+  // What came while the chat was open is new and comes in; what it opened with is simply there.
+  const newestId = messages.reduce((top, m) => Math.max(top, m.id), 0);
+  const [openedWith, setOpenedWith] = useState({ chatId: chatKey, newestId });
+  if (openedWith.chatId !== chatKey) setOpenedWith({ chatId: chatKey, newestId });
+  // Another chat: the page settles in once, as a whole, however long it is.
+  const chatDrawn = useRef(chatKey);
+  useLayoutEffect(() => {
+    if (chatDrawn.current === chatKey) return;
+    chatDrawn.current = chatKey;
+    if (isListRef.current) move(scrollerRef.current, [{ opacity: 0.3 }, { opacity: 1 }], { ms: MOTION.quick, ease: "ease-out", name: "chat" });
+  }, [chatKey]);
   // Where the scroller was at its last scroll event: a move up from there is the reader's.
   const lastTopRef = useRef(0);
   const follow = useCallback((pin: boolean) => {
@@ -328,7 +347,7 @@ export function ChatView(
     const el = columnRef.current?.querySelector<HTMLElement>(`[data-message-row="${activeMatchId}"]`);
     if (el) {
       follow(false);
-      el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      el.scrollIntoView?.({ behavior: wantsStill() ? "auto" : "smooth", block: "center" });
     }
   }, [findOpen, activeMatchId, follow]);
   const onScroll = useCallback(() => {
@@ -354,7 +373,7 @@ export function ChatView(
     (smooth: boolean) => {
       const el = scrollerRef.current;
       if (!el) return;
-      el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+      el.scrollTo({ top: el.scrollHeight, behavior: smooth && !wantsStill() ? "smooth" : "auto" });
       lastTopRef.current = el.scrollTop;
       follow(true);
     },
@@ -416,6 +435,9 @@ export function ChatView(
   // [0.5.0 B3.1] Shared show predicate: while ModelGate shows above the box, the header goes quiet,
   // the box asks to load a model, and Load it takes the single main button slot (B3.4).
   const gate = detail !== null && gateShows(modelRef, runtime, cantOpen, switching);
+  // The card above the box says what the model's state is about: the header only names it.
+  const failedHere = detail !== null && gateFailed(modelRef, runtime);
+  const gateSays = gate || failedHere;
   // [0.6.5 D3.2b] After an idle unload, the composer stays open; Send reloads the model first.
   const idleUnloaded =
     localPath !== null &&
@@ -424,6 +446,19 @@ export function ChatView(
     runtime.unloadReason?.kind === "idle" &&
     !cantOpen &&
     !switching;
+  /** Loads the chat's model again for a message that waits, and answers whether it is loaded (or
+   *  loading) now. A load refused at once (the file was moved) never changes the runtime's state,
+   *  so the message box has only this answer to go by. The app is asked, since its last status
+   *  event may come after the load's own answer. */
+  const wakeModel = async (ref: string): Promise<boolean> => {
+    await pickModel(ref);
+    try {
+      useApp.getState().setRuntime(await ipc.runtimeStatus());
+    } catch {
+      // The status last heard is used.
+    }
+    return isLoadedNow(useApp.getState().runtime, ref.slice("local:".length));
+  };
   let disabledReason: string | null = null;
   // [0.4.0 A3] A model that is loading holds Send back instead of refusing it: the message
   // waits in the box and goes out when the model is ready (Composer).
@@ -663,18 +698,27 @@ export function ChatView(
     </Tip>
   );
 
+  // The first to give way to the model's name. More always has the project (`projectItem`), for the
+  // header with no room for this: the narrowest, and sooner with Allow all or Full access in words.
   const projectLink = activeProject && (
-    <Tip content={PROJECT_WORDS.editProject}>
+    <Tip content={`${PROJECT_WORDS.projectTag(visiblePath(activeProject.name))}\n${PROJECT_WORDS.editProject}`}>
       <button
         type="button"
         data-project-link={activeProject.id}
         onClick={() => useProjects.getState().openEditDialog(activeProject.id)}
-        className={`${HEADER_CONTROL} max-w-[10rem] px-2 text-xs text-fg-muted hover:text-fg`}
+        className={`${HEADER_CONTROL} max-w-[10rem] min-w-12 shrink-[100]! px-2 text-xs text-fg-muted hover:text-fg ${!detail ? "" : chatMode === "ask" ? "@max-[28rem]/header:hidden" : "@max-[72rem]/header:hidden"}`}
       >
         <span className="truncate">{visiblePath(activeProject.name)}</span>
         <span aria-hidden>›</span>
       </button>
     </Tip>
+  );
+
+  const projectItem = activeProject && (
+    <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={() => useProjects.getState().openEditDialog(activeProject.id)}>
+      <FolderKanban size={14} aria-hidden className="shrink-0 text-fg-muted" />
+      <span className="min-w-0 truncate">{PROJECT_WORDS.projectTag(visiblePath(activeProject.name))}</span>
+    </DropdownMenu.Item>
   );
 
   // [0.7.0 B10] Unified empty view (no chat or empty chat) and "More below" sentinel.
@@ -751,21 +795,23 @@ export function ChatView(
         <header
           ref={headerRef}
           data-chat-header
-          className="glass @container z-10 flex flex-wrap items-center gap-1 border-b border-border px-3 py-2"
+          className={`${SECTION_BAR} flex-nowrap gap-1`}
         >
           {showChatsButton}
           {projectLink}
           {detail ? (
             <>
-              {/* [0.5.0 B1.1] Reserve room for ModelPicker (min 9.75rem) plus the compact status
-                  chip beside it so wide Full access controls wrap cleanly before colliding. */}
-              <div className="flex min-w-[min(100%,15.5rem)] grow basis-[15.5rem] items-center gap-1">
+              {/* One row here too, down to the 360 pixels beside the Panel. By the header's width
+                  alone, for the model's name (12 characters of it): Whole computer gives its words
+                  first, then Allow all or Full access and the status chip. Their colour, their
+                  names and their tips stay. */}
+              <div className="flex min-w-0 grow items-center gap-1">
                 <ModelPicker />
                 <CloudMark host={detail.chat.cloudHost} />
                 <ComputerChip computer={detail.chat.computer} compact />
                 <RuntimeIndicator
                   compact
-                  quiet={gate}
+                  quiet={gateSays}
                   extra={compactExtra}
                   used={used}
                   nCtx={nCtx}
@@ -787,6 +833,7 @@ export function ChatView(
                     panelOpen={workbench.open}
                     onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
                   >
+                    {projectItem}
                     {hasFindableMessages && (
                       <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={openFind}>
                         <Search size={14} aria-hidden className="shrink-0 text-fg-muted" />
@@ -825,107 +872,100 @@ export function ChatView(
           )}
         </header>
       ) : (
-      /* [0.0.6 header-layout] Two groups that share one row while they fit and wrap onto two
-          when they do not: the model with what is known about it (its state or ready line, the
-          meter, the reply's speed, Thinking, and this computer's usage under its name, item 6),
-          then the chat's buttons. The model's group asks only for its parts at their shortest
-          (`w-min`: the name at about 12 characters, the ready line's number, the usage line's
-          form for this width) and takes the rest of the row, so the buttons move under it
-          before anything there is cut ([0.3.0 C4 fix 1] starting at the left edge, in line with
-          the name).
-          [header-layout r2] Where the model's parts go follows the header's width, never what is
-          in them, so the meter, the speed and Thinking never jump to another row while a reply
-          streams. From @2xl (a header of 42rem, where the whole first row always fits) the group
-          is a grid: the name and the model's state, then the meter, the speed and Thinking, on
-          the first row (`auto`, which takes the rest of the row, and `min-content`), the usage
-          line under them across both columns.
-          Narrower, it is a column: the name and the model's state have the first row to
-          themselves, and the meter, the speed and Thinking go to the right of the usage line.
-          Under 22.25rem (the name's 9.75rem, the widest state's 12rem and the gap) the state
-          goes under the name and the speed is left out (it is under the reply when it ends);
-          under @2xs the meter and Thinking go under the usage line. Thinking always reads "Thinking
-          on", "Thinking off" or "Thinking low" at every width, and System prompt is in words
-          from @5xl (a window from about 1,300 pixels with the sidebar open).
-          [0.3.0 C4 fix 1] A failed load's words, or a note under the ready line, can take two or
-          three lines. While the model's state has lines under its first line (RuntimeIndicator
-          marks it `data-lines-below`) the name, the meter's group (as high as the name, `min-h-8`)
-          and the buttons keep to the top row's 32 pixels instead of the name being centred against
-          those lines, and the state puts its first line on that row's centre, so all sit on one
-          line.
-          [WW6 R-2] With the chat list folded at 720 pixels, Show chats leaves the row a little
-          less room: the header's parts sit 4 pixels apart, the chat's buttons too in a header
-          under 48rem (6 from there), and the grid's column gap is kept only while the meter, the
-          speed or Thinking stand in its second column, so the name at its narrowest, a "Not
-          loaded · Load" state and the five buttons still share one row beside Show chats. */
+      /* One row of one height, whatever the chat does (SECTION_BAR: the same in Studio and Voice,
+          so the sill never jumps). From left to right: the model with its state, this computer's
+          usage, the reply's figures, the chat's buttons. Nothing here wraps. What a narrower
+          header has no room for goes whole, by the header's width: first the words beside the
+          model's name (they are in its menu), then the usage line's other figures (in its menu; its
+          own room decides, and it keeps one), then the words of Thinking, Ask first and Tools (their
+          names and their tips stay). Allow all and Full access say themselves in words, so with them
+          Thinking's words go sooner. The figures' place (`data-model-status`) is kept from the
+          start, so the model's name never moves when they come. Under 56rem the compact header above takes over.
+          The tallest thing in it is two lines of small words (a note on the loaded model), which
+          fit in the bar's height. */
       <header
         ref={headerRef}
         data-chat-header
-        className="glass @container z-10 flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-border px-3 py-2"
+        // Its size never depends on what stands in it. Said to the browser too, or each new figure
+        // of the computer's usage lays out and paints the whole window again (WebKit).
+        className={`${SECTION_BAR} group/header h-[3.25rem] flex-nowrap gap-x-1.5 contain-strict`}
       >
         {/* [WW5 Q-1] While the chat list is folded, the one way back to it on screen (Ctrl/⌘ B
             does the same): with the Panel open too, as the person asks for it. */}
         {showChatsButton}
-        <div
-          data-header-model
-          className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:has-[[data-model-status]]:gap-x-1.5 @2xl:has-[[data-lines-below]]:items-start"
-        >
-          <div
-            data-model-line
-            className="flex items-center gap-x-1.5 gap-y-1 has-[[data-lines-below]]:items-start @max-[22.25rem]:flex-wrap @2xl:col-start-1 @2xl:row-start-1"
-          >
+        <div data-header-model className="flex min-w-0 grow items-center gap-x-2">
+          <div data-model-line className="flex min-w-0 shrink items-center gap-x-1.5">
             {projectLink}
             <ModelPicker />
             <CloudMark host={detail?.chat.cloudHost} />
             <ComputerChip computer={detail?.chat.computer} />
-            <RuntimeIndicator quiet={gate} />
+            <RuntimeIndicator quiet={gateSays} />
           </div>
-          {/* The usage line's row below @2xl; from @2xl its two parts are the grid's own, and
-              the usage line fills its row without widening a column (`w-0 min-w-full`). */}
-          <div data-model-below className="flex min-w-0 items-center gap-x-1.5 @max-2xs:flex-wrap @2xl:contents">
-            <div className="min-w-0 grow @2xl:col-span-2 @2xl:col-start-1 @2xl:row-start-2 @2xl:w-0 @2xl:min-w-full">
-              <UsageLine crowded={detail !== null} />
+          <div data-model-usage className={detail ? "@container/usage min-w-[3.75rem] flex-1" : "min-w-0 flex-1"}>
+            <UsageLine crowded={detail !== null} />
+          </div>
+          {detail && (
+            <div data-model-status className="flex min-w-[5rem] shrink-0 items-center justify-end gap-2 @min-[62rem]/header:min-w-[8.5rem]">
+              {used !== null && (
+                <span className="enter-fade inline-flex">
+                  <ContextMeter used={used} nCtx={nCtx} />
+                </span>
+              )}
+              {live?.tokensPerSecond != null && (
+                <span data-speed className="enter-fade shrink-0 text-xs whitespace-nowrap text-fg-muted tabular-nums">
+                  {live.tokensPerSecond.toFixed(1)} tokens/s
+                </span>
+              )}
             </div>
-            {(used !== null || live?.tokensPerSecond != null) && (
-              <div
-                data-model-status
-                className="ml-auto flex shrink-0 items-center gap-1.5 @2xl:col-start-2 @2xl:row-start-1 @2xl:min-h-8"
-              >
-                {used !== null && <ContextMeter used={used} nCtx={nCtx} />}
-                {live?.tokensPerSecond != null && (
-                  <span
-                    data-speed
-                    className="hidden shrink-0 text-xs whitespace-nowrap text-fg-muted tabular-nums @min-[22.25rem]:inline"
-                  >
-                    {live.tokensPerSecond.toFixed(1)} tokens/s
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
+          )}
         </div>
         {detail && (
           // [0.5.0 B2.1] Calmer wide controls: Folder, Thinking (when supported), Approval, Tools,
-          // and More (System prompt and Panel beside the chat). Level with the model's name
-          // (`self-start`) on the first row, wrapping together under it when needed.
-          <div data-header-controls className="flex max-w-full flex-wrap items-center gap-1 self-start @3xl:gap-1.5">
+          // and More (System prompt and Panel beside the chat).
+          <div data-header-controls className="flex shrink-0 items-center gap-1">
             <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
             {thinkingSwitch && (
               <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild>
-                  <button
-                    type="button"
-                    aria-label={thinkingLabel}
-                    className={`group ${THINKING_BUTTON}`}
-                  >
-                    <Brain size={15} aria-hidden />
-                    <span>{thinkingLabel}</span>
-                    <ChevronDown
-                      size={13}
-                      aria-hidden
-                      className="text-fg-muted transition-transform duration-150 group-data-[state=open]:rotate-180"
-                    />
-                  </button>
-                </DropdownMenu.Trigger>
+                <Tip content={thinkingLabel}>
+                  <DropdownMenu.Trigger asChild>
+                    <button
+                      type="button"
+                      aria-label={thinkingLabel}
+                      data-picked={thinkingKey === "model" ? undefined : ""}
+                      className={`group ${THINKING_BUTTON}`}
+                    >
+                      <Brain size={15} aria-hidden />
+                      {/* The model's own setting is what nobody changed: the word alone says it is
+                          here. A level that was picked is what is said first. */}
+                      <span
+                        data-thinking-words
+                        className={
+                          (chatMode === "ask" ? "" : "@max-[72rem]/header:hidden ") +
+                          (thinkingKey === "model" ? "@max-[72rem]/header:group-has-[[data-lines-below]]/header:hidden" : "")
+                        }
+                      >
+                        {thinkingKey === "model" ? (
+                          <>
+                            {THINKING_HEADER.thinking}
+                            <span className="hidden @min-[84rem]/header:inline">
+                              {thinkingLabel.slice(THINKING_HEADER.thinking.length)}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="@max-[72rem]/header:hidden">{THINKING_HEADER.button("")}</span>
+                            {thinkingLevelWord(thinkingKey, thinkingLow)}
+                          </>
+                        )}
+                      </span>
+                      <ChevronDown
+                        size={13}
+                        aria-hidden
+                        className={`text-fg-muted transition-transform duration-150 group-data-[state=open]:rotate-180 ${chatMode === "ask" ? "" : "@max-[72rem]/header:hidden"}`}
+                      />
+                    </button>
+                  </DropdownMenu.Trigger>
+                </Tip>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content
                     align="end"
@@ -975,6 +1015,7 @@ export function ChatView(
               panelOpen={workbench.open}
               onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
             >
+              {projectItem}
               {hasFindableMessages && (
                 <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={openFind}>
                   <Search size={14} aria-hidden className="shrink-0 text-fg-muted" />
@@ -1013,11 +1054,11 @@ export function ChatView(
         ref={scrollerRef}
         onScroll={onScroll}
         data-chat-scroller
-        className="app-backdrop h-full overflow-y-auto"
+        className={`h-full overflow-y-auto ${empty ? "" : "fade-ends"}`}
       >
         {empty && (
           <div data-empty-center className="flex min-h-full flex-col justify-center py-4">
-            <EmptyState />
+            <EmptyState gate={failedHere ? "failed" : gate ? "notLoaded" : null} />
             {error && (
               <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-2`}>
                 <ErrorBanner error={error} onDismiss={() => showError(null)} />
@@ -1031,7 +1072,7 @@ export function ChatView(
               holdReason={holdReason}
               talkChatFix={talkChatFix}
               idleUnloadHint={idleUnloaded && disabledReason === null ? IDLE_UNLOAD_WORDS.composerIdleHint : null}
-              onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => void pickModel(modelRef) : null}
+              onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => wakeModel(modelRef) : null}
               picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
               chatId={detail?.chat.id ?? null}
               onSend={async (t, images, documents, mentions, mcpItems) => {
@@ -1041,7 +1082,12 @@ export function ChatView(
                 return taken;
               }}
               onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
-              below={<Starters />}
+              below={
+                <>
+                  <Starters />
+                  <EmptyFoot />
+                </>
+              }
             />
             <div ref={emptyEndRef} className="h-px w-full" aria-hidden />
           </div>
@@ -1079,6 +1125,9 @@ export function ChatView(
               data-find-match={isMatch ? "" : undefined}
               data-find-active={isActiveMatch ? "" : undefined}
               className={"message-row space-y-2" + (continuesReply(shown, i) ? CONTINUES : "") + highlightClass}
+              // The newest rows are always laid out: a reply takes the place of its live text at the
+              // height it has, never for a moment at the guessed one, which let the page slip up.
+              style={i >= shown.length - 3 ? DRAWN_ROW : undefined}
             >
               {m.role === "assistant" && !continuesReply(shown, i) && <ReplyAuthor modelRef={m.modelRef} />}
               {m.carriedFrom != null && (
@@ -1090,6 +1139,7 @@ export function ChatView(
               {drawsMessage(m) && (
                 <MessageItem
                   message={m}
+                  fresh={m.id > openedWith.newestId}
                   isLastAssistant={m.id === lastAssistantId}
                   busy={busy}
                   onRegenerate={onRegenerate}
@@ -1157,7 +1207,7 @@ export function ChatView(
             // As tall as a stored message's row (its 3 px above and below), so nothing moves
             // when the reply is stored.
             <div className={"enter-fade space-y-2 py-[3px]" + (liveContinues ? CONTINUES : "")}>
-              {!liveContinues && <ReplyAuthor modelRef={null} />}
+              {!liveContinues && <ReplyAuthor modelRef={null} live />}
               {liveOnlyRun ? (
                 (() => {
                   const groupCalls = liveOnlyRun.callIds
@@ -1185,7 +1235,7 @@ export function ChatView(
               )}
               {live.reasoning && (
                 // The same look as a stored reply's thinking (MessageItem.tsx), open while written.
-                <details className="group/thinking rounded-xl border border-border bg-surface text-sm" open>
+                <details className="niche group/thinking rounded-lg text-sm" open>
                   <summary
                     className={`flex cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 py-1.5 text-fg-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}
                   >
@@ -1214,14 +1264,18 @@ export function ChatView(
                         <span />
                       </div>
                       <span data-wait-line className="min-w-0 truncate text-meta">
-                        {waitText}
+                        <Changing value={waitText} className="max-w-full truncate align-bottom" />
                       </span>
                     </div>
                   );
                 })()
               )}
-              {/* [0.3.0 W4] Read aloud as it is written: getting ready, Stop reading, or why not. */}
-              <LiveReadAloud />
+              {/* [0.3.0 W4] Read aloud as it is written: getting ready, Stop reading, or why not.
+                  Under words it is at least as tall as the row of small buttons that a stored reply
+                  has there (MessageItem.tsx), so the words stay where they are when it is stored. */}
+              <div className={live.text ? "min-h-6" : "contents"}>
+                <LiveReadAloud />
+              </div>
               {live.notes.map((n, i) => (
                 <p key={i} className="text-meta">
                   {n}
@@ -1279,9 +1333,9 @@ export function ChatView(
           <div
             data-more-below
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-center bg-gradient-to-t from-bg via-bg/80 to-transparent pt-6 pb-2 text-xs text-fg-muted"
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-center pb-2 text-xs text-fg-muted"
           >
-            <span className="inline-flex items-center gap-1">
+            <span className="raised inline-flex items-center gap-1 rounded-full px-2.5 py-1">
               <ChevronDown size={14} aria-hidden />
               {EMPTY.moreBelow}
             </span>
@@ -1378,7 +1432,7 @@ export function ChatView(
           holdReason={holdReason}
           talkChatFix={talkChatFix}
           idleUnloadHint={idleUnloaded && disabledReason === null ? IDLE_UNLOAD_WORDS.composerIdleHint : null}
-          onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => void pickModel(modelRef) : null}
+          onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => wakeModel(modelRef) : null}
           picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
           chatId={detail?.chat.id ?? null}
           onSend={(t, images, documents, mentions, mcpItems) =>
@@ -1388,6 +1442,8 @@ export function ChatView(
         />
       )}
       <SystemPromptDialog
+        // One per chat: when another chat is opened under it, it never saves this one's text there.
+        key={detail?.chat.id ?? "none"}
         open={promptOpen}
         initial={detail?.chat.systemPrompt ?? ""}
         onOpenChange={setPromptOpen}

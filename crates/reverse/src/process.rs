@@ -38,7 +38,8 @@
 //!   longer `Starting`: dropping it makes the managed server kill the half-started rea at
 //!   once, with no grace (one that had already connected is stopped with its grace), and
 //!   rea counts as busy until that process has ended; then the temporary folder outside the
-//!   reverse folder is removed as after a stop. A stop during a start, and a start that
+//!   reverse folder is removed as after a stop. The stop of a running rea counts as busy the
+//!   same way until rea has ended. A stop during a start, and a start that
 //!   fails, wait for the half-started rea to end the same way, and no start empties rea's
 //!   folders while an earlier rea may still be ending.
 //! - **State** for the tab: `Failed` carries the stderr tail with the reverse folder masked
@@ -82,6 +83,10 @@ pub const IDLE_STOP: Duration = Duration::from_secs(15 * 60);
 pub const STOP_GRACE: Duration = Duration::from_secs(3);
 /// Longest wait for a stopped or killed rea's process to end ([`wait_ended`]).
 const ENDED_WAIT: Duration = Duration::from_secs(10);
+/// How long [`ReaProcess::retire_old_versions`] waits for rea to be free.
+const RETIRE_WAIT: Duration = Duration::from_secs(1);
+/// How often [`ReaProcess::stop_and_hold`] stops rea again until it holds it.
+const HOLD_POLL: Duration = Duration::from_millis(100);
 /// rea's stderr log in the app's log folder ([`ReaProcess::set_log_dir`]); no user server's
 /// `mcp-server-<name>.log` can be this file.
 pub const LOG_FILE_NAME: &str = "mcp-reverse.log";
@@ -115,6 +120,16 @@ impl RunConfig {
             && self.args == other.args
             && self.env == other.env
             && self.cwd == other.cwd
+    }
+
+    /// Whether rea runs with something in the folder `dir` (an installed part's).
+    fn uses(&self, dir: &Path) -> bool {
+        // As text: `PATH` and the like hold several folders. A folder whose name only
+        // continues this one's counts too, which keeps it a little longer.
+        let dir = dir.to_string_lossy();
+        self.program.to_string_lossy().contains(&*dir)
+            || self.args.iter().any(|a| a.contains(&*dir))
+            || self.env.set.iter().any(|(_, v)| v.contains(&*dir))
     }
 
     pub(crate) fn var(&self, name: &str) -> Option<&str> {
@@ -285,8 +300,8 @@ struct Shared {
     platform: Platform,
     calls: Arc<Mutex<()>>,
     status: StdMutex<Status>,
-    /// Calls whose work has not ended, even if their caller went away, and the stop of a
-    /// start whose caller went away (at most one).
+    /// Calls whose work has not ended, even if their caller went away, the stop of a start
+    /// whose caller went away (at most one), and the stops of a running rea.
     in_flight: watch::Sender<u32>,
     generation: AtomicU64,
     installer: StdMutex<Arc<Installer>>,
@@ -689,11 +704,51 @@ impl ReaProcess {
     pub async fn stop(&self, grace: Duration) {
         stop_shared(&self.shared, grace).await;
     }
+
+    /// Stops rea and returns holding it, so that no chat's call starts it again until the
+    /// guard is dropped: for deleting rea's files. Calls that were already waiting for rea are
+    /// stopped too.
+    pub async fn stop_and_hold(&self, grace: Duration) -> ReaGuard {
+        let hold = self.lock();
+        tokio::pin!(hold);
+        loop {
+            self.stop(grace).await;
+            if let Ok(guard) = tokio::time::timeout(HOLD_POLL, &mut hold).await {
+                // A call that got rea before this one may have started it.
+                self.stop(grace).await;
+                return guard;
+            }
+        }
+    }
+
+    /// Deletes the older versions of installed parts that an update left, except those the
+    /// running rea uses. When rea is busy nothing is done: its next start does the same.
+    pub async fn retire_old_versions(&self) {
+        let Ok(_guard) = tokio::time::timeout(RETIRE_WAIT, self.lock()).await else {
+            return;
+        };
+        let config = {
+            let s = self.shared.status();
+            s.running.as_ref().map(|r| r.config.clone())
+        };
+        retire_old_versions(&self.shared, config).await;
+    }
+}
+
+/// [`Installer::retire_old_versions`] on a blocking thread, sparing the folders `config`
+/// uses. The caller holds rea.
+async fn retire_old_versions(shared: &Shared, config: Option<RunConfig>) {
+    let installer = shared.installer();
+    let _ = tokio::task::spawn_blocking(move || {
+        installer
+            .retire_old_versions(&|dir| config.as_ref().is_some_and(|config| config.uses(dir)));
+    })
+    .await;
 }
 
 async fn stop_shared(shared: &Arc<Shared>, grace: Duration) {
     let starts = shared.run_tmp_starts();
-    let (running, starting) = {
+    let (running, starting, _ending) = {
         let mut s = shared.status();
         s.stops += 1;
         s.failed = None;
@@ -702,7 +757,13 @@ async fn stop_shared(shared: &Arc<Shared>, grace: Duration) {
         }
         shared.stop_signal.send_replace(s.stops);
         // Taken: the start that runs ends as stopped, and the tab no longer says Starting.
-        (s.running.take(), s.starting.take())
+        let running = s.running.take();
+        // Nobody gets rea, and no start empties its folders, until the old one has ended
+        // (number 0 is no call's).
+        let ending = running
+            .is_some()
+            .then(|| InFlight::begin(shared.clone(), 0));
+        (running, s.starting.take(), ending)
     };
     if let Some(server) = starting {
         server.stop(grace).await;
@@ -798,6 +859,9 @@ impl ReaGuard {
         // A start cut short, or a call whose caller went away, may still be ending its rea:
         // its folders are never emptied under it.
         shared.settled().await;
+        // Nothing runs now: what an update left behind can go (an update while rea was busy
+        // leaves its old version, and on Windows open files may have kept it).
+        retire_old_versions(&shared, Some(config.clone())).await;
         let folders = crate::env::folders(&config, &shared.layout);
         let tmp = shared.layout.tmp();
         // rea's temporary folder outside the reverse folder, when this configuration uses it.
@@ -1212,6 +1276,8 @@ mod tests {
         /// `has_ended` and notifies `end`.
         ends_late: bool,
         has_ended: AtomicBool,
+        /// A stop takes this long (rea ends Kuna or Java itself first).
+        stop_takes: Option<Duration>,
         end: tokio::sync::Notify,
         starts: AtomicU64,
         calls: StdMutex<Vec<String>>,
@@ -1276,6 +1342,9 @@ mod tests {
         async fn stop(&self, grace: Duration) {
             self.stops.lock().unwrap().push(grace);
             self.running.store(false, Ordering::SeqCst);
+            if let Some(takes) = self.stop_takes {
+                tokio::time::sleep(takes).await;
+            }
             self.stopped.notify_waiters();
         }
         async fn ended(&self) {
@@ -1723,6 +1792,122 @@ mod tests {
         assert_eq!(b.count(), 0, "rea was started after the stop");
         assert_eq!(b.process.state(), RunState::Stopped);
         assert!(!run_tmp.exists(), "the undone start left its folder");
+    }
+
+    /// A stop from outside a call (Settings, a finished download) holds rea until the old one
+    /// has ended: a call in that window must not empty its folders or start a second rea.
+    #[tokio::test(start_paused = true)]
+    async fn no_start_comes_while_a_stopped_rea_is_still_ending() {
+        let b = bench_with(Platform::LinuxX64, false, PathBuf::from("/"), || FakeRea {
+            stop_takes: Some(Duration::from_secs(3)),
+            ..FakeRea::default()
+        });
+        run_call(&b.process, b.config(None), "open_binary")
+            .await
+            .unwrap();
+        let held = b.layout.tmp().join("held");
+        std::fs::write(&held, b"x").unwrap();
+        let mut stop = std::pin::pin!(b.process.restart(RestartReason::Updated));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), &mut stop)
+                .await
+                .is_err()
+        );
+        assert!(b.process.is_busy());
+        let call = run_call(&b.process, b.config(None), "open_binary");
+        let mut call = std::pin::pin!(call);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), &mut call)
+                .await
+                .is_err(),
+            "a call got rea while the old one was still ending"
+        );
+        assert!(held.exists(), "the ending rea's folder was emptied");
+        assert_eq!(b.count(), 1);
+        stop.await;
+        call.await.unwrap();
+        assert_eq!(b.count(), 2);
+    }
+
+    /// While rea's files are deleted, a call that waits does not start it, also one that was
+    /// already waiting before.
+    #[tokio::test(start_paused = true)]
+    async fn stop_and_hold_keeps_rea_stopped_until_it_is_let_go() {
+        let b = bench_with(Platform::LinuxX64, false, PathBuf::from("/"), || FakeRea {
+            hang: true,
+            ..FakeRea::default()
+        });
+        let b = Arc::new(b);
+        let call = |b: Arc<Bench>| {
+            tokio::spawn(async move {
+                run_call(&b.process, b.config(None), "open_binary")
+                    .await
+                    .err()
+            })
+        };
+        let (first, second) = (call(b.clone()), call(b.clone()));
+        while !matches!(b.process.state(), RunState::Busy { .. }) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let guard =
+            tokio::time::timeout(Duration::from_secs(30), b.process.stop_and_hold(STOP_GRACE))
+                .await
+                .expect("held");
+        assert_eq!(b.process.state(), RunState::Stopped);
+        assert_eq!(first.await.unwrap(), Some(ReverseError::Stopped));
+        assert_eq!(second.await.unwrap(), Some(ReverseError::Stopped));
+        let launched = b.count();
+        let later = call(b.clone());
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(!later.is_finished());
+        assert_eq!(b.count(), launched, "rea started while it was held");
+        drop(guard);
+        while b.count() == launched {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        later.abort();
+    }
+
+    /// An update leaves the version rea runs with; it goes once rea no longer uses it, at the
+    /// latest before the next start.
+    #[tokio::test]
+    async fn older_versions_go_only_when_rea_does_not_use_them() {
+        let b = bench(false);
+        let root = b.layout.root().to_path_buf();
+        let node = lock::embedded().part("node").unwrap();
+        // The version rea runs with is the old one.
+        let (new, old) = (root.join(&node.dir), root.join("node-1.0.0"));
+        let aside = root.join(format!(".old-{}-1", node.dir));
+        std::fs::create_dir_all(old.join("bin")).unwrap();
+        std::fs::write(old.join("bin/node"), b"bin/node").unwrap();
+        let mut config = b.config(None);
+        config.program = old.join("bin/node");
+        run_call(&b.process, config.clone(), "open_binary")
+            .await
+            .unwrap();
+        assert!(old.is_dir(), "deleted under the rea that starts with it");
+        std::fs::create_dir_all(&aside).unwrap();
+        b.process.retire_old_versions().await;
+        assert!(old.is_dir(), "deleted under the running rea");
+        assert!(!aside.exists());
+        // While a call holds rea nothing is deleted.
+        std::fs::create_dir_all(&aside).unwrap();
+        let guard = b.process.lock().await;
+        b.process.retire_old_versions().await;
+        assert!(aside.is_dir());
+        drop(guard);
+        // The next start with the new version deletes the old one.
+        run_call(&b.process, b.config(None), "open_binary")
+            .await
+            .unwrap();
+        assert!(!old.exists() && !aside.exists());
+        assert!(new.is_dir());
+        // While the pinned version is not complete, the old one stays: it is what works.
+        b.process.stop(STOP_GRACE).await;
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::remove_file(new.join(".complete")).unwrap();
+        b.process.retire_old_versions().await;
+        assert!(old.is_dir());
     }
 
     #[tokio::test]

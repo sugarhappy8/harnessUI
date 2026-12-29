@@ -187,7 +187,13 @@ pub fn split_passages(text: &str, target: usize) -> Vec<String> {
         }
         *current_len = 0;
     };
-    for paragraph in text.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
+    // Only line breaks go from the start of a paragraph: spaces there are the indentation of
+    // code that has a blank line above.
+    for paragraph in text
+        .split("\n\n")
+        .map(|p| p.trim_matches('\n').trim_end())
+        .filter(|p| !p.trim().is_empty())
+    {
         let len = paragraph.chars().count();
         if len > target {
             // A heading right above goes with the first piece of the long paragraph.
@@ -436,6 +442,13 @@ mod tests {
         let text = format!("{}\n\n{code}\n\n{}", sentence("a", 150), sentence("b", 150));
         let passages = split_passages(&text, 700);
         assert!(passages.iter().any(|p| p.contains(code)), "{passages:?}");
+    }
+
+    #[test]
+    fn code_after_a_blank_line_keeps_its_indentation() {
+        let code = "def f():\n    a = 1\n\n    return a";
+        assert_eq!(split_passages(code, 700), [code]);
+        assert_eq!(split_passages("list:\n\n\n\t- a", 700), ["list:\n\n\t- a"]);
     }
 
     fn page() -> Vec<String> {

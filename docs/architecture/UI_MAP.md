@@ -5,10 +5,11 @@ Maps HarnessUI's React 19 UI tree, dialogs, shared primitives, animations, and Z
 ## 1. Top-Level Application Shell
 
 - **Entry points:** `src/main.tsx` → `src/App.tsx` (main window, wrapped in `src/components/ErrorBoundary.tsx`), `src/quickask/main.tsx` → `src/quickask/QuickAsk.tsx` (`quickask.html` floating Quick Ask window), `src/handsfree/main.tsx` → `src/handsfree/HandsFreePill.tsx` (`handsfree.html` floating Hands Free pill), and `src/overlay/main.tsx` → `src/overlay/OverlayStage.tsx` (`overlay.html` click-through visual overlay).
+- **The look:** [DESIGN.md](DESIGN.md) says which token, surface and part to take. Surfaces, movement and drawings are in `src/styles/{light,motion,graphics}.css`, their components in `src/components/light/`.
 - **Global styling & motion:** `src/styles.css` (Light & Dark CSS tokens, `--ease-out`, `--ease-spring`, `.enter`, `.tab-enter`, `.workbench-enter`, `.menu-up-in`, `.skeleton`, `[data-slide-over]`, Radix popover/select/tooltip animations, reduced-motion overrides).
 - **Primary Sections** (switched in `src/components/Sidebar.tsx`):
-  1. **Chat:** `src/components/Welcome.tsx` / `src/components/EmptyState.tsx` / `src/components/Starters.tsx` (no active chat) or `src/components/ChatView.tsx` + `src/components/chat/ChatParts.tsx` + `src/components/Composer.tsx` + `src/components/composer/attachments.ts` + `src/components/MessageItem.tsx` + `src/components/CompareAnswers.tsx` + `src/components/MediaRunCard.tsx` + `src/components/Workbench.tsx`.
-  2. **Studio:** `src/components/studio/StudioView.tsx` (`StudioComposer`, `MaskPainter`, `StudioGallery`, `StudioViewer`, `GetModels`, `ModelDetail`, `ModelSheet`, plus `src/components/studio/remix/{RemixView,IngredientsBin,ScenePlayer,SceneTimeline,RemixComposer,GalleryPickerDialog}.tsx`).
+  1. **Chat:** `src/components/Welcome.tsx` / `src/components/EmptyState.tsx` / `src/components/Starters.tsx` (no active chat) or `src/components/ChatView.tsx` + `src/components/chat/ChatParts.tsx` + `src/components/Composer.tsx` + `src/components/composer/attachments.ts` + `src/components/chat/keyOf.ts` (steady keys for attachments without an id) + `src/components/MessageItem.tsx` + `src/components/CompareAnswers.tsx` + `src/components/MediaRunCard.tsx` + `src/components/Workbench.tsx`.
+  2. **Studio:** `src/components/studio/StudioView.tsx` (`StudioComposer`, `MaskPainter`, `StudioGallery`, `StudioViewer` in `ViewerFrame.tsx`, `GetModels`, `ModelDetail`, `ModelSheet`, plus `src/components/studio/remix/{RemixView,IngredientsBin,ScenePlayer,SceneTimeline,RemixComposer,GalleryPickerDialog}.tsx`).
   3. **Voice:** `src/components/voice/VoiceView.tsx` (`VoiceComposer`, `VoiceGallery`, `VoicePicker`, `VoiceGetModels`, `ReadDocument`, `Transcribe`, `VoiceFolderWarning`, `QuitWithTranscript`).
 
 ## 2. Primary Dialogs & Slide-Overs
@@ -30,6 +31,14 @@ Pure, accessible Radix UI + Tailwind primitives (must not import domain stores o
 - `Dialog.tsx`, `SlideOver.tsx` (`data-slide-over` spring slide-in/out + backdrop blur)
 - `MenuButton.tsx`, `SelectField.tsx` (rotating chevron), `SwitchField.tsx` (spring thumb), `Tip.tsx`
 - `styles.ts` (`PRIMARY_BUTTON`, `SECONDARY_BUTTON`, `FOCUS_RING`, shared form/surface tokens)
+
+### The kit of the look (`src/components/light/`)
+
+Also free of stores, but for `useLight.ts`, which reads how the model is: `RoomLight`, `MovingLight`, `ListMotion`, `Reveal`, `Changing`, `Progress`, `Marks` (`DoneMark`, `FailedMark`, `WorkingRing`, `SoundBars`), `Copied` (`CopyMark`, `useCopied`), `Skeleton`, `Scene` and `EmptyPanel`, `IconTile`, `Meter`, `DropVeil`.
+
+### Parts of Settings pages (`src/components/settings/`)
+
+`SettingsPage.tsx` (the page's head, `Fold`), `parts.tsx` (`StatusPill`, `PageNotice`), `styles.ts` (button shapes), `icons.ts` (one icon for each page), `sections.ts` (the list of pages).
 
 ## 4. Zustand State Store Ownership (`src/store/`)
 

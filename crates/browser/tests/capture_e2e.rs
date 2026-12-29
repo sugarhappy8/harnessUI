@@ -1862,3 +1862,67 @@ async fn requests_of_workers_are_checked_and_workers_that_ran_before_are_stopped
     );
     server.shutdown().await;
 }
+
+/// A page that scrolls inside one element, holds a drawing that starts with empty lines and
+/// loads a dotLottie animation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_inner_scroller_a_drawing_and_a_dotlottie_file_are_captured() {
+    if !have_browser() {
+        return;
+    }
+    let page = |mime: &'static str, body: &[u8]| Page {
+        status: 200,
+        mime,
+        body: body.to_vec(),
+    };
+    let html = r#"<!DOCTYPE html><title>Inner</title><style>
+        html, body { margin: 0; height: 100%; overflow: hidden }
+        #scroller { height: 100vh; overflow-y: auto }
+        .on { animation: rise 100s linear }
+        @keyframes rise { from { opacity: 0 } to { opacity: 1 } }</style>
+        <div id="scroller"><pre id="art"></pre><div style="height:4000px"></div><p id="late">late</p></div>
+        <script>
+        document.getElementById('art').textContent = '\n\n  /\\_/\\';
+        new IntersectionObserver((es, o) => es.forEach((e) => { if (e.isIntersecting) { e.target.className = 'on'; o.disconnect(); } })).observe(document.getElementById('late'));
+        for (const f of ['/hero.lottie', '/broken.lottie']) fetch(f).then((r) => r.arrayBuffer());
+        </script>"#;
+    let site = serve(HashMap::from([
+        ("/".to_string(), page("text/html", html.as_bytes())),
+        (
+            "/hero.lottie".to_string(),
+            page("application/octet-stream", b"PK\x03\x04 a zip"),
+        ),
+        (
+            "/broken.lottie".to_string(),
+            page("application/octet-stream", b"nothing known"),
+        ),
+    ]))
+    .await;
+    let work = tempfile::tempdir().unwrap();
+    let approved = work.path().join("approved");
+    std::fs::create_dir(&approved).unwrap();
+    let chat = chat(&approved);
+    let server = server(&[site.port], work.path());
+    let (failed, text) = capture_into(&server, &chat, &site.url("/"), &approved).await;
+    assert!(!failed, "{text}");
+    let folder = only_dir(&dunce::canonicalize(&approved).unwrap());
+    let index = read_copy(&folder.join("index.html"));
+    // One more line break than the drawing has: a browser drops the first.
+    assert!(index.contains("\n\n\n  /\\_/\\</pre>"), "{index}");
+    let report = std::fs::read_to_string(folder.join("report.md")).unwrap();
+    assert_eq!(
+        std::fs::read(folder.join("assets/hero.lottie")).expect(&report),
+        b"PK\x03\x04 a zip"
+    );
+    assert!(report.contains("broken.lottie"), "{report}");
+    let animations: Value =
+        serde_json::from_slice(&std::fs::read(folder.join("animations.json")).unwrap()).unwrap();
+    let text = animations.to_string();
+    let at = text
+        .split("\"first_seen_at_scroll_px\":")
+        .skip(1)
+        .filter_map(|t| t.split([',', '}']).next()?.parse::<u64>().ok())
+        .max();
+    assert!(at.is_some_and(|at| at > 1000), "{at:?}: {text}");
+    server.shutdown().await;
+}

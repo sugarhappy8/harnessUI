@@ -2114,13 +2114,16 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
               title: created.title,
               modelRef: created.modelRef,
               systemPrompt: null,
-              leafMessageId: null,
+              leafMessageId: chatFor(id).chat.leafMessageId,
               createdAt: created.updatedAt,
               updatedAt: created.updatedAt,
               thinking: true,
               thinkingLevel: null,
             },
-            messages: [],
+            // Only what was written in it here (such ids start above 1000): a new chat is empty.
+            messages: chatFor(id)
+              .messages.filter((m) => m.id > 1000)
+              .map((m, i) => (i === 0 ? { ...m, parentId: null } : m)),
           }
         : chatFor(id);
       const modelRef = id in state.chatModel ? state.chatModel[id] : detail.chat.modelRef;
@@ -2914,8 +2917,29 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         inUse: false,
         modelCtx: 32768,
       };
+    // Settings → Git, Search and Skills; with `?empty=1` nothing is saved or installed yet.
     case "git_info":
-      return null;
+      return {
+        backend: empty ? "libgit2" : "system",
+        notice: empty ? "Git is not installed on this computer, so the built-in one is used. Push and commit work, hooks do not run." : null,
+        tokenHosts: empty ? [] : ["github.com", "git.example.org"],
+        identity: { name: empty ? "" : "Ada", email: empty ? "" : "ada@example.org" },
+      };
+    case "get_search_settings":
+      return { provider: "duckduckgo", searxngUrl: "", pages: 3, versionMatching: true, braveKeySet: false, tavilyKeySet: false };
+    case "list_skills":
+      return {
+        skills: empty
+          ? []
+          : [
+              { name: "release-notes", description: "Writes release notes from the commits since the last tag.", dir: "/data/skills/release-notes", enabled: true, shared: false, license: "MIT", compatibility: null, allowedTools: ["git", "file"], warnings: [] },
+              { name: "data-check", description: "Looks through a table for missing and doubled values.", dir: "/shared/skills/data-check", enabled: false, shared: true, license: null, compatibility: null, allowedTools: [], warnings: ["The description is longer than advised."] },
+            ],
+        problems: [],
+        sharedEnabled: !empty,
+        sharedPath: null,
+        folder: null,
+      };
     // [0.5.0 D1.1] Settings for this model, with `?modelsettings=1`: the facts for the saved choices, or
     // for the unsaved ones the panel asks about (`overrides`); Save keeps them, Reset forgets them.
     case "model_load_info":
@@ -3183,7 +3207,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const found = wave3State.savedPrompts.find((x) => x.id === id);
       const now = Date.now();
       const chatId = 9000 + state.createdChats.length + 1;
-      const modelRef = found?.modelRef ?? null;
+      const modelRef = found?.modelRef ?? (a.fallbackModelRef as string | null | undefined) ?? null;
       const created = { id: chatId, title: "New chat", updatedAt: now, modelRef };
       state.createdChats.unshift(created);
       state.chatModel[chatId] = modelRef;

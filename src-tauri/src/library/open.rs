@@ -229,15 +229,20 @@ pub async fn library_model_remove(
     only_main_window(window.label())?;
     let kind = ModelWhich::parse(&which)
         .ok_or_else(|| AppError::bad_request("which must be \"embed\" or \"rerank\"."))?;
-    match kind {
-        ModelWhich::Embed => runtime.engines.embed.stop().await,
-        ModelWhich::Rerank => runtime.engines.rerank.stop().await,
-    }
+    let engine = match kind {
+        ModelWhich::Embed => &runtime.engines.embed,
+        ModelWhich::Rerank => &runtime.engines.rerank,
+    };
+    // Held until the file is gone, so the indexing queue does not open it again.
+    let held = engine.hold_starts();
+    engine.stop().await;
     let catalog = crate::hub::current_catalog(&app).await;
     let models_dir = crate::hub::models_dir(&app).await;
-    models::remove_installed(&state.store, &models_dir, &catalog, kind).await?;
+    let removed = models::remove_installed(&state.store, &models_dir, &catalog, kind).await;
+    drop(held);
+    // Also when the file could not be removed: the queue stopped with the engine.
     runtime.queue.wake();
-    Ok(())
+    removed
 }
 
 /// Keeps `Path` referenced cleanly.

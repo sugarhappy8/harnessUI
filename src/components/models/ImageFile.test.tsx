@@ -101,11 +101,8 @@ const AVAILABLE: ImageFileOffer = { kind: "available", file: "mmproj-Model-F16.g
 
 // [0.5.0 B18.2] The one line under "Add picture reading" says what the button does.
 const LOOK_WHY = "Looks in the model's repository for the small file that lets it read pictures.";
-function expectLookWhyUnderButton() {
-  const button = screen.getByRole("button", { name: "Add picture reading" });
-  const why = screen.getByText(LOOK_WHY);
-  expect(button.contains(why)).toBe(false);
-  expect(button.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+function expectLookWhyWithButton() {
+  expect(screen.getByRole("button", { name: "Add picture reading" }).getAttribute("data-tip")).toBe(LOOK_WHY);
 }
 
 describe("Models → Installed: the image file", () => {
@@ -190,7 +187,7 @@ describe("Models → Installed: the image file", () => {
   it("says to reload, and reloads, when the model is the one loaded now", async () => {
     const m = model({ imageFileOffer: AVAILABLE });
     useApp.setState({ runtime: readyOn(m.path) });
-    await show(m);
+    const onChanged = await show(m);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Download the image file (850 MB)" }));
     });
@@ -200,14 +197,34 @@ describe("Models → Installed: the image file", () => {
       fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     });
     expect(ipcMock.reloadLocalModel).toHaveBeenCalledWith(true, true);
+    // Reloaded: the row no longer asks for it.
+    expect(screen.queryByText("Image file downloaded. Reload the model to use it.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+    expect(onChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps asking for the reload when it failed", async () => {
+    ipcMock.reloadLocalModel.mockRejectedValueOnce({ code: "load", message: "The model could not be loaded.", nextStep: "", details: "" });
+    const m = model({ imageFileOffer: AVAILABLE });
+    useApp.setState({ runtime: readyOn(m.path) });
+    await show(m);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Download the image file (850 MB)" }));
+    });
+    await send(group({ bytesDone: 850 * MB, status: "done" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    });
+    expect(screen.getByRole("alert").textContent).toBe("The model could not be loaded.");
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
   });
 
   it("offers to look for an image file when nothing is saved for the model, and asks only then (P2 review M2)", async () => {
     await show(model());
     expect(ipcMock.imageFileOffer).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
-    // [0.5.0 B18.2] The button is "Add picture reading", and one line under it says what it does.
-    expectLookWhyUnderButton();
+    // [0.5.0 B18.2] The button is "Add picture reading", and its tooltip says what it does.
+    expectLookWhyWithButton();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add picture reading" }));
     });
@@ -220,7 +237,7 @@ describe("Models → Installed: the image file", () => {
     // Its repository has none: said once, after the click.
     ipcMock.imageFileOffer.mockResolvedValueOnce({ kind: "none" });
     await show(model({ imageFileOffer: undefined }));
-    expectLookWhyUnderButton();
+    expectLookWhyWithButton();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add picture reading" }));
     });
@@ -230,7 +247,7 @@ describe("Models → Installed: the image file", () => {
     // Offline: said, and the link stays to try again.
     ipcMock.imageFileOffer.mockRejectedValueOnce({ code: "network", message: "Hugging Face could not be reached." });
     await show(model({ imageFileOffer: null }));
-    expectLookWhyUnderButton();
+    expectLookWhyWithButton();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add picture reading" }));
     });
@@ -285,6 +302,9 @@ describe("Models → Installed: the image file", () => {
       fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     });
     expect(ipcMock.reloadLocalModel).toHaveBeenCalledWith(true, true);
+    // It was tried: were it unreadable again, the row would say so.
+    expect(screen.queryByText("It will be tried again the next time the model loads.")).toBeNull();
+    expect(screen.getByText("The image file couldn't be read, so this model can't see images.")).toBeTruthy();
   });
 
   it("offers the same image file again when the copy here may differ from the repository's", async () => {

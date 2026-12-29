@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use agent::media::MediaKind;
+use agent::media::{MediaKind, ParamKind, ParamSpec};
 use async_trait::async_trait;
 use mcp_host::{BuiltinServer, CallContext, ChatContext, Content, Described, ToolDef, ToolOutput};
 use policy::{Action, Risk, Scope};
@@ -27,6 +27,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::dto::StartRequest;
 use crate::state::AppState;
+use crate::studio::local::{LocalMediaProvider, key as length_key};
 use crate::studio::manager::StudioManager;
 use crate::studio::prefs::{RunTarget, StudioPrefs};
 use crate::voice::clips::Clips;
@@ -171,6 +172,34 @@ pub(crate) fn match_saved_voice<'a>(
         "There is no saved voice called \"{trimmed}\". Saved voices: {}.",
         names.join(", ")
     ))
+}
+
+/// The longest clip, in seconds, among the lengths a model with these settings offers.
+fn longest_clip(params: &[ParamSpec]) -> Option<u64> {
+    let length = params.iter().find(|p| p.key == length_key::LENGTH)?;
+    let ParamKind::Enum { values } = &length.kind else {
+        return None;
+    };
+    values.iter().filter_map(|v| v.value.as_u64()).max()
+}
+
+/// `make_clip`'s length as the setting Studio reads. Refused above the model's `longest`: the
+/// card must not promise a length the clip will not have.
+fn clip_params(
+    seconds: Option<u64>,
+    longest: Option<u64>,
+) -> Result<BTreeMap<String, Value>, String> {
+    if let (Some(asked), Some(longest)) = (seconds, longest)
+        && asked > longest
+    {
+        return Err(format!(
+            "The video model on this computer makes clips of up to {longest} s, not {asked} s. Ask for a shorter one, or leave seconds out."
+        ));
+    }
+    Ok(seconds
+        .map(|s| (length_key::LENGTH.to_owned(), json!(s)))
+        .into_iter()
+        .collect())
 }
 
 /// Builds a fresh local `StartRequest` with a unique random `client_token`.
@@ -373,10 +402,16 @@ impl BuiltinServer for MediaServer {
                     Ok(m) => m,
                     Err(msg) => return Described::Invalid(msg),
                 };
-                let mut params = BTreeMap::new();
-                if let Some(secs) = seconds {
-                    params.insert("seconds".to_owned(), json!(secs));
-                }
+                let entry = match &studio.deps().local {
+                    Some(local) => local.provider.entry_of(&model).await,
+                    None => None,
+                };
+                let longest =
+                    entry.and_then(|(_, e)| longest_clip(&LocalMediaProvider::params_for(&e)));
+                let params = match clip_params(seconds, longest) {
+                    Ok(p) => p,
+                    Err(msg) => return Described::Invalid(msg),
+                };
                 let req = build_local_start_request(
                     MediaKind::Video,
                     model.clone(),
@@ -654,6 +689,32 @@ mod tests {
             local_choice_for(&prefs, MediaKind::Image).unwrap(),
             "flux2-klein-4b-q4"
         );
+    }
+
+    /// The length the card shows is the one Studio is asked for, under the name it reads.
+    #[test]
+    fn a_clip_is_asked_for_at_the_length_on_its_card() {
+        let entry = crate::studio::local::tests::catalog()
+            .entries
+            .values()
+            .find(|e| e.kind == models::gen_catalog::GenKind::Video)
+            .cloned()
+            .expect("a video model in the catalog");
+        let settings = LocalMediaProvider::params_for(&entry);
+        let longest = longest_clip(&settings).expect("its lengths");
+        let asked = 2.min(longest);
+        let params = clip_params(Some(asked), Some(longest)).unwrap();
+        let (key, value) = params.iter().next().expect("the length");
+        let spec = settings.iter().find(|p| &p.key == key).expect("a setting");
+        let ParamKind::Enum { values } = &spec.kind else {
+            panic!("the length is picked from a list");
+        };
+        assert!(values.iter().any(|v| &v.value == value));
+
+        let refused = clip_params(Some(longest + 1), Some(longest)).unwrap_err();
+        assert!(refused.contains(&format!("up to {longest} s")), "{refused}");
+        assert!(clip_params(None, Some(longest)).unwrap().is_empty());
+        assert_eq!(clip_params(Some(4), None).unwrap().len(), 1);
     }
 
     #[test]

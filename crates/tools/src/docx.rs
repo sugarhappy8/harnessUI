@@ -215,6 +215,8 @@ fn extract_document_xml<R: io::BufRead>(reader: R) -> Result<String, ParseError>
     let mut buf = Vec::with_capacity(4096);
     let mut out = String::new();
     let mut in_text = false;
+    // Inside `<w:tabs>`, a `<w:tab>` says where a tab stop is; it is not a tab in the text.
+    let mut in_tab_stops = false;
     let mut hit_cap = false;
 
     loop {
@@ -226,9 +228,11 @@ fn extract_document_xml<R: io::BufRead>(reader: R) -> Result<String, ParseError>
                 let name = local_name(qname.as_ref());
                 if name == "t" {
                     in_text = true;
+                } else if name == "tabs" {
+                    in_tab_stops = true;
                 } else if !hit_cap && (name == "br" || name == "cr") {
                     hit_cap = !push_capped(&mut out, "\n");
-                } else if !hit_cap && name == "tab" {
+                } else if !hit_cap && name == "tab" && !in_tab_stops {
                     hit_cap = !push_capped(&mut out, "\t");
                 }
             }
@@ -237,7 +241,7 @@ fn extract_document_xml<R: io::BufRead>(reader: R) -> Result<String, ParseError>
                 let name = local_name(qname.as_ref());
                 if !hit_cap && (name == "br" || name == "cr") {
                     hit_cap = !push_capped(&mut out, "\n");
-                } else if !hit_cap && name == "tab" {
+                } else if !hit_cap && name == "tab" && !in_tab_stops {
                     hit_cap = !push_capped(&mut out, "\t");
                 }
             }
@@ -246,6 +250,8 @@ fn extract_document_xml<R: io::BufRead>(reader: R) -> Result<String, ParseError>
                 let name = local_name(qname.as_ref());
                 if name == "t" {
                     in_text = false;
+                } else if name == "tabs" {
+                    in_tab_stops = false;
                 } else if !hit_cap && name == "p" && !out.is_empty() && !out.ends_with('\n') {
                     hit_cap = !push_capped(&mut out, "\n");
                 }
@@ -280,7 +286,7 @@ fn extract_document_xml<R: io::BufRead>(reader: R) -> Result<String, ParseError>
 
 /// Resolves only XML's 5 built-in named entities (`amp`, `lt`, `gt`, `quot`, `apos`) and
 /// valid numeric character references; refuses all custom entities.
-fn resolve_entity(name: &str) -> Result<String, ParseError> {
+pub(crate) fn resolve_entity(name: &str) -> Result<String, ParseError> {
     if let Some(ch) = resolve_xml_entity(name) {
         return Ok(ch.to_owned());
     }
@@ -402,6 +408,13 @@ mod tests {
         let bytes = make_zip(&[("word/document.xml", xml)]);
         let text = extract_from_bytes(&bytes).expect("extract");
         assert_eq!(text, "Hello & welcome\tWorld\nLine 1\nLine 2\n");
+    }
+
+    #[test]
+    fn tab_stop_definitions_are_not_tabs() {
+        let xml = br#"<w:document><w:body><w:p><w:pPr><w:tabs><w:tab w:val="center" w:pos="4680"/><w:tab w:val="right" w:pos="9360"></w:tab></w:tabs></w:pPr><w:r><w:t>Title</w:t><w:tab/><w:t>12</w:t></w:r></w:p></w:body></w:document>"#;
+        let bytes = make_zip(&[("word/document.xml", xml)]);
+        assert_eq!(extract_from_bytes(&bytes).unwrap(), "Title\t12\n");
     }
 
     #[test]

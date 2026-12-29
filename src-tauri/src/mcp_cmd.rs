@@ -1194,8 +1194,12 @@ pub async fn remove_mcp_server(
             "Built-in tools cannot be removed; switch them off per chat instead.",
         ));
     }
-    // [0.7.0 C19 M14] Sign out OAuth credentials before deleting the server.
+    // [0.7.0 C19 M14] Sign out OAuth credentials before deleting the server. A sign-in that
+    // still waits for the browser is stopped: it would save its token afterwards.
     if let Some(ref r) = row {
+        if let Some(flows) = app.try_state::<crate::mcp_oauth::McpOAuthFlows>() {
+            flows.cancel(r.id.0);
+        }
         let ua = format!("{}/{}", app.package_info().name, app.package_info().version);
         crate::mcp_oauth::sign_out_server(state.secrets.as_ref(), r.id.0, &ua).await;
     }
@@ -1303,7 +1307,9 @@ pub async fn set_mcp_server_enabled(
 pub async fn restart_mcp_server(state: State<'_, AppState>, name: String) -> AppResult<()> {
     let host = state.host.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = host.restart(&name).await;
+        if let Err(err) = host.restart(&name).await {
+            tracing::warn!(server = %name, "MCP server did not restart: {err}");
+        }
     });
     Ok(())
 }
@@ -1507,7 +1513,9 @@ async fn chat_tool_list(
     let context = if needs_defaults && no_browser.is_none() {
         match turn_context {
             Some(n) => Some(n),
-            None => context_for_defaults(state, chat).await.tokens(),
+            None => context_for_defaults(state, chat.model_ref.as_deref())
+                .await
+                .tokens(),
         }
     } else {
         None
@@ -1570,7 +1578,9 @@ async fn chat_tool_list(
     // counted as a turn counts them (`tool_select::roster::fitted`).
     let known_context = match turn_context {
         Some(n) => Some(n),
-        None => context_for_defaults(state, chat).await.tokens(),
+        None => context_for_defaults(state, chat.model_ref.as_deref())
+            .await
+            .tokens(),
     };
     let mut guide_tokens = 0;
     let room = match known_context {
@@ -1609,9 +1619,9 @@ async fn chat_tool_list(
     list
 }
 
-/// What is known about the context of the chat's model without starting a turn.
-async fn context_for_defaults(state: &AppState, chat: &store::Chat) -> KnownContext {
-    let Some(model) = chat.model_ref.as_deref() else {
+/// What is known about the context of a chat's model without starting a turn.
+async fn context_for_defaults(state: &AppState, model_ref: Option<&str>) -> KnownContext {
+    let Some(model) = model_ref else {
         return KnownContext::NoModel;
     };
     if let Some(path) = model.strip_prefix("local:") {
@@ -1991,27 +2001,44 @@ pub(crate) async fn set_new_chat_tools_in(
     Ok(())
 }
 
-/// [0.6.5 C3.3b] Writes a project's default `tool_prefs.enabled` under `PREFS_WRITES`.
+/// The tools of `before` (the choice being replaced) that belong to a saved outside server
+/// and are not registered now, because it is starting, failed or switched off. The user was
+/// not shown them, so a list that leaves them out did not switch them off.
+async fn unseen_tools(
+    store: &store::Store,
+    host: &mcp_host::Host,
+    before: &[String],
+) -> AppResult<Vec<String>> {
+    let registered = host.tools();
+    let saved = store.list_mcp_servers().await?;
+    Ok(before
+        .iter()
+        .filter(|name| registered.iter().all(|t| t.exposed != **name))
+        .filter(|name| saved.iter().any(|row| fits_server(name, &row.name, 0)))
+        .cloned()
+        .collect())
+}
+
+/// [0.6.5 C3.3b] Writes a project's default `tool_prefs.enabled`. The caller holds
+/// [`PREFS_WRITES`] since it read `project`.
 async fn write_project_enabled_tools(
-    state: &AppState,
-    project_id: store::ProjectId,
+    store: &store::Store,
+    project: &store::Project,
     enabled: Vec<String>,
 ) -> AppResult<()> {
-    let _one_at_a_time = PREFS_WRITES.lock().await;
-    let project = state
-        .store
-        .get_project(project_id)
-        .await?
-        .ok_or_else(|| AppError::not_found("project"))?;
     let mut prefs: crate::turns::ChatTools =
         serde_json::from_value(project.tool_prefs.clone()).unwrap_or_default();
     prefs.enabled = Some(enabled);
     let value = serde_json::to_value(&prefs).map_err(AppError::internal)?;
-    state
-        .store
-        .set_project_tool_prefs(project_id, value)
-        .await?;
+    store.set_project_tool_prefs(project.id, value).await?;
     Ok(())
+}
+
+/// The names in a project's saved default choice, if it has one.
+fn project_choice(project: &store::Project) -> Option<Vec<String>> {
+    serde_json::from_value::<crate::turns::ChatTools>(project.tool_prefs.clone())
+        .unwrap_or_default()
+        .enabled
 }
 
 /// [0.6.5 C3.3b] Tools list for a project's default tool choices (Edit project dialog).
@@ -2027,26 +2054,62 @@ pub async fn list_project_tools(
         .get_project(project_id)
         .await?
         .ok_or_else(|| AppError::not_found("project"))?;
-    let prefs: crate::turns::ChatTools =
-        serde_json::from_value(project.tool_prefs.clone()).unwrap_or_default();
+    let own = project_choice(&project);
     let last_choice: Option<Vec<String>> =
         state.store.get_setting(DEFAULT_TOOLS).await.ok().flatten();
     let no_browser = crate::browser_cmd::unavailable_reason();
+    // As in `chat_tool_list`: the context only decides the browser default. A new chat of
+    // the project gets its model or, without one, the model that is loaded.
+    let context = if own.is_none() && last_choice.is_none() && no_browser.is_none() {
+        let loaded = state.runtime.status().model_path;
+        let model = project
+            .default_model_ref
+            .or_else(|| loaded.map(|path| format!("local:{path}")));
+        context_for_defaults(&state, model.as_deref())
+            .await
+            .tokens()
+    } else {
+        None
+    };
     let selection = Selection::for_chat(
-        prefs.enabled.as_deref(),
+        own.as_deref(),
         last_choice.as_deref(),
         no_browser.is_none(),
-        None,
+        context,
     );
-    let mut list = tool_list(&state, &selection).await;
-    for (_, dto) in &mut list {
+    let mut list: Vec<ToolDto> = tool_list(&state, &selection)
+        .await
+        .into_iter()
+        .map(|(_, dto)| dto)
+        .collect();
+    mark_for_project(
+        &mut list,
+        no_browser.as_deref(),
+        reverse::handle().as_deref(),
+    );
+    Ok(list)
+}
+
+/// Marks a project's tools as [`chat_tool_list`] marks a chat's: what cannot work here says
+/// why, and the folder tools (they follow `write_file` in a chat with Full access) are no
+/// switches of their own.
+fn mark_for_project(
+    list: &mut [ToolDto],
+    no_browser: Option<&str>,
+    reverse: Option<&reverse::ReverseServer>,
+) {
+    for dto in list.iter_mut() {
         if dto.server == BROWSER_SERVER
-            && let Some(reason) = no_browser.as_deref()
+            && let Some(reason) = no_browser
         {
             dto.mark_unavailable(reason);
         }
+        if dto.server == "files" && tools::files::organize::is_tool(&dto.original) {
+            dto.companion = true;
+            dto.enabled_in_chat = false;
+        }
     }
-    Ok(list.into_iter().map(|(_, d)| d).collect())
+    mark_reverse(list, reverse);
 }
 
 /// [0.6.5 C3.3b] Sets a project's default tools for new chats; does not change `DEFAULT_TOOLS`
@@ -2059,12 +2122,31 @@ pub async fn set_project_tools(
     enabled: Vec<String>,
 ) -> AppResult<()> {
     crate::commands::only_main_window(window.label())?;
-    let filtered = user_switches(
+    set_project_tools_in(&state.store, &state.host, project_id, enabled).await
+}
+
+async fn set_project_tools_in(
+    store: &store::Store,
+    host: &mcp_host::Host,
+    project_id: store::ProjectId,
+    enabled: Vec<String>,
+) -> AppResult<()> {
+    let mut enabled = user_switches(
         enabled,
-        &state.host.tools(),
-        &crate::tool_catalog::builtin_servers(&state.host),
+        &host.tools(),
+        &crate::tool_catalog::builtin_servers(host),
     );
-    write_project_enabled_tools(&state, project_id, filtered).await
+    let _one_at_a_time = PREFS_WRITES.lock().await;
+    let project = store
+        .get_project(project_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("project"))?;
+    let before = match project_choice(&project) {
+        Some(own) => own,
+        None => store.get_setting(DEFAULT_TOOLS).await?.unwrap_or_default(),
+    };
+    enabled.extend(unseen_tools(store, host, &before).await?);
+    write_project_enabled_tools(store, &project, enabled).await
 }
 
 #[tauri::command]
@@ -2073,27 +2155,66 @@ pub async fn set_chat_tools(
     chat_id: store::ChatId,
     enabled: Vec<String>,
 ) -> AppResult<()> {
-    let enabled = user_switches(
-        enabled,
-        &state.host.tools(),
-        &crate::tool_catalog::builtin_servers(&state.host),
-    );
-    let chat = state
-        .store
+    set_chat_tools_in(&state.store, &state.host, chat_id, enabled).await
+}
+
+async fn set_chat_tools_in(
+    store: &store::Store,
+    host: &mcp_host::Host,
+    chat_id: store::ChatId,
+    enabled: Vec<String>,
+) -> AppResult<()> {
+    let registered = host.tools();
+    let builtin = crate::tool_catalog::builtin_servers(host);
+    let mut enabled = user_switches(enabled, &registered, &builtin);
+    // Every read-change-write of the stored choices takes this lock (`carry_added_tools`
+    // changes the last choice too).
+    let _one_at_a_time = PREFS_WRITES.lock().await;
+    let chat = store
         .get_chat(chat_id)
         .await?
         .ok_or_else(|| AppError::not_found("chat"))?;
+    let mut prefs: crate::turns::ChatTools =
+        serde_json::from_value(chat.tool_prefs.clone()).unwrap_or_default();
+    let before = match prefs.enabled.take() {
+        Some(own) => own,
+        None => store.get_setting(DEFAULT_TOOLS).await?.unwrap_or_default(),
+    };
+    enabled.extend(unseen_tools(store, host, &before).await?);
     // [0.6.5 C3.3b] In a project's chat, changing tools updates the project's default for its
     // new chats rather than the global DEFAULT_TOOLS used by chats outside projects.
     if let Some(project_id) = chat.project_id {
-        write_project_enabled_tools(&state, project_id, enabled.clone()).await?;
+        let project = store
+            .get_project(project_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("project"))?;
+        // A new chat takes the project's choice as its own, so a group that is switched on
+        // for one chat only is left out here, unless the project itself was given it.
+        let own = project_choice(&project).unwrap_or_default();
+        let one_chat_only = |name: &String| {
+            registered.iter().any(|t| {
+                t.exposed == *name
+                    && builtin.contains(&t.server)
+                    && PER_CHAT_ONLY.contains(&t.server.as_str())
+            })
+        };
+        let mut default = enabled.clone();
+        default.retain(|name| !one_chat_only(name) || own.contains(name));
+        write_project_enabled_tools(store, &project, default).await?;
     } else {
-        // The last choice becomes the default for new chats (9.3). Under the lock every
-        // read-change-write of the stored choices takes (`carry_added_tools` changes this one).
-        let _one_at_a_time = PREFS_WRITES.lock().await;
-        state.store.set_setting(DEFAULT_TOOLS, &enabled).await?;
+        // The last choice becomes the default for new chats (9.3).
+        store.set_setting(DEFAULT_TOOLS, &enabled).await?;
     }
-    change_chat_prefs(&state, chat_id, |prefs| prefs.enabled = Some(enabled)).await
+    prefs.enabled = Some(enabled);
+    let value = serde_json::to_value(&prefs).map_err(AppError::internal)?;
+    if value != chat.tool_prefs {
+        let patch = store::ChatPatch {
+            tool_prefs: Some(value),
+            ..Default::default()
+        };
+        store.update_chat(chat_id, patch).await?;
+    }
+    Ok(())
 }
 
 /// The user's switches for one external tool in its server's list. Turning a tool on
@@ -2482,6 +2603,136 @@ mod tests {
         list.into_iter()
             .map(|d| (d.exposed, d.enabled_in_chat))
             .collect()
+    }
+
+    async fn chat_choice(store: &store::Store, id: store::ChatId) -> Vec<String> {
+        let chat = store.get_chat(id).await.unwrap().unwrap();
+        let prefs: crate::turns::ChatTools = serde_json::from_value(chat.tool_prefs).unwrap();
+        prefs.enabled.expect("a choice")
+    }
+
+    /// Flipping a switch while an outside server is starting, failed or off keeps that
+    /// server's tools as they were, in the chat, for new chats and in a project. Tools of a
+    /// server that is no longer saved go.
+    #[tokio::test]
+    async fn a_switch_keeps_the_tools_of_a_server_that_is_not_running() {
+        let store = store::Store::open_in_memory().unwrap();
+        let host = crate::tool_catalog::tests::builtin_host();
+        store
+            .upsert_mcp_server(store::McpServerInput {
+                name: "gh".into(),
+                config: json!({"command": "gh"}),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let before = names(&["read_file", "gh__issues", "gone__x", "git_status"]);
+        let chat = store.create_chat(Default::default()).await.unwrap();
+        let mut prefs = crate::turns::ChatTools {
+            thinking_off: true,
+            ..Default::default()
+        };
+        prefs.enabled = Some(before.clone());
+        store
+            .update_chat(
+                chat,
+                store::ChatPatch {
+                    tool_prefs: Some(serde_json::to_value(&prefs).unwrap()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        // Git is switched off; the panel listed neither of the outside servers' tools.
+        set_chat_tools_in(&store, &host, chat, names(&["read_file"]))
+            .await
+            .unwrap();
+        let kept = names(&["read_file", "gh__issues"]);
+        assert_eq!(chat_choice(&store, chat).await, kept);
+        let last: Option<Vec<String>> = store.get_setting(DEFAULT_TOOLS).await.unwrap();
+        assert_eq!(last.as_ref(), Some(&kept));
+        let stored = store.get_chat(chat).await.unwrap().unwrap().tool_prefs;
+        assert_eq!(stored["thinkingOff"], json!(true), "the rest stays");
+
+        // A chat and a project without their own choice start from the last one.
+        let next = store.create_chat(Default::default()).await.unwrap();
+        set_chat_tools_in(&store, &host, next, names(&["list_dir"]))
+            .await
+            .unwrap();
+        assert_eq!(
+            chat_choice(&store, next).await,
+            names(&["list_dir", "gh__issues"])
+        );
+        let project = store.create_project("P".into()).await.unwrap().id;
+        set_project_tools_in(&store, &host, project, names(&["read_file"]))
+            .await
+            .unwrap();
+        let project = store.get_project(project).await.unwrap().unwrap();
+        assert_eq!(project_choice(&project), Some(kept));
+    }
+
+    /// Computer use, helpers and coding apps switched on in one chat of a project stay with
+    /// that chat; the project keeps one it was given in its own dialog.
+    #[tokio::test]
+    async fn a_project_does_not_take_what_is_for_one_chat() {
+        let store = store::Store::open_in_memory().unwrap();
+        let host = crate::tool_catalog::tests::builtin_host();
+        let one_of = |server: &str| {
+            let tool = host.tools().into_iter().find(|t| t.server == server);
+            tool.expect("registered").exposed
+        };
+        let [computer, helper, coding] = PER_CHAT_ONLY else {
+            panic!("three groups");
+        };
+        let (computer, helper, coding) = (one_of(computer), one_of(helper), one_of(coding));
+        let project = store.create_project("P".into()).await.unwrap().id;
+        let new = || store.create_chat_in_project(project, Default::default());
+        let chat = new().await.unwrap();
+        let on = vec![
+            "read_file".to_owned(),
+            computer.clone(),
+            helper.clone(),
+            coding,
+        ];
+        set_chat_tools_in(&store, &host, chat, on.clone())
+            .await
+            .unwrap();
+        assert_eq!(chat_choice(&store, chat).await, on);
+        let next = new().await.unwrap();
+        assert_eq!(chat_choice(&store, next).await, ["read_file"]);
+
+        let chosen = vec!["read_file".to_owned(), helper.clone()];
+        set_project_tools_in(&store, &host, project, chosen.clone())
+            .await
+            .unwrap();
+        set_chat_tools_in(&store, &host, chat, on).await.unwrap();
+        let next = new().await.unwrap();
+        assert_eq!(chat_choice(&store, next).await, chosen);
+    }
+
+    /// The project dialog lists tools as a chat does: what cannot work says why, and the
+    /// folder tools of Full access are not switches.
+    #[test]
+    fn a_projects_tools_are_marked_as_a_chats_are() {
+        let named = |server: &str, tool: &str| ToolDto {
+            exposed: tool.into(),
+            original: tool.into(),
+            ..dto(server, true)
+        };
+        let folder = "make_folder";
+        assert!(tools::files::organize::is_tool(folder));
+        let mut list = vec![
+            named("files", "write_file"),
+            named("files", folder),
+            named(BROWSER_SERVER, "browser_open"),
+            named(reverse::server::SERVER_NAME, "open_binary"),
+        ];
+        mark_for_project(&mut list, Some("No browser."), None);
+        assert!(list[0].available && list[0].enabled_in_chat && !list[0].companion);
+        assert!(list[1].companion && !list[1].enabled_in_chat);
+        assert!(!list[2].available && !list[3].available);
+        mark_for_project(&mut list[..1], None, None);
+        assert!(list[0].available);
     }
 
     /// The companion rule: the four come along exactly when another tool is offered.

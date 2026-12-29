@@ -938,6 +938,9 @@ impl MediaDoor {
         let mut keepalive = tokio::time::interval(self.times.keepalive);
         keepalive.tick().await;
         let mut throttle = tokio::time::interval(self.times.progress_min);
+        // Polled only while there is progress to send: without this, the ticks missed during a
+        // quiet stretch would all fire at once and let a burst of progress through.
+        throttle.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut dirty = false;
         let mut progress_open = true;
         let result = loop {

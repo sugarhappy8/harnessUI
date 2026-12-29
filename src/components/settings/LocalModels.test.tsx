@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { BackendInfo, LocalModelSettings } from "../../lib/types";
+import type { BackendInfo, EngineSpeedProgress, LocalModelSettings } from "../../lib/types";
 
 const ipcMock = vi.hoisted(() => ({
   isTauri: () => false,
@@ -24,12 +24,13 @@ const ipcMock = vi.hoisted(() => ({
   ]),
   testEngineSpeeds: vi.fn(),
   stopEngineSpeedTest: vi.fn(async () => undefined),
-  onEngineSpeedProgress: vi.fn(async () => () => undefined),
+  onEngineSpeedProgress: vi.fn<(h: (p: EngineSpeedProgress) => void) => Promise<() => void>>(async () => () => undefined),
 }));
 vi.mock("../../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 const { LocalModels } = await import("./LocalModels");
+const { ENGINE_SPEED } = await import("../../lib/words");
 
 const BACKENDS: BackendInfo[] = [
   {
@@ -204,6 +205,52 @@ describe("Settings → Local models: defaults for all models", () => {
       fireEvent.click(screen.getByRole("button", { name: "Use ROCm" }));
     });
     expect(ipcMock.setLocalModelSettings).toHaveBeenCalledWith(defaults({ backend: "rocm" }));
+  });
+
+  it("keeps showing a test that runs, with Stop, after the page was left, and then its report", async () => {
+    let tell: (p: EngineSpeedProgress) => void = () => undefined;
+    ipcMock.onEngineSpeedProgress.mockImplementationOnce(async (h) => {
+      tell = h;
+      return () => undefined;
+    });
+    let end: (report: unknown) => void = () => undefined;
+    ipcMock.testEngineSpeeds.mockImplementationOnce(() => new Promise((resolve) => (end = resolve)));
+    await show(defaults({ backend: "vulkan" }), TWO_GPU_BACKENDS);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Measure each engine" }));
+    });
+    cleanup();
+    act(() => tell({ backend: "rocm", step: 2, total: 2 }));
+    await show(defaults({ backend: "vulkan" }), TWO_GPU_BACKENDS);
+    expect(document.querySelector("[data-engine-speed-progress]")?.textContent).toContain("ROCm");
+    expect(screen.queryByRole("button", { name: "Measure each engine" })).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: ENGINE_SPEED.stop }));
+    });
+    expect(ipcMock.stopEngineSpeedTest).toHaveBeenCalledTimes(1);
+    cleanup();
+    await act(async () =>
+      end({
+        path: "/models/qwen.gguf",
+        results: [{ backend: "vulkan", replyTps: 48 }],
+        repliesVerdict: { kind: "none" },
+        readingVerdict: { kind: "none" },
+        stopped: true,
+      }),
+    );
+    await show(defaults({ backend: "vulkan" }), TWO_GPU_BACKENDS);
+    expect(document.querySelector("[data-engine-speed-report]")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Measure each engine" })).toBeTruthy();
+  });
+
+  it("goes back to what is saved when a change was refused", async () => {
+    ipcMock.setLocalModelSettings.mockRejectedValueOnce({ code: "store", message: "It could not be saved.", nextStep: "", details: "" });
+    await show(defaults());
+    await choose("Save memory", "on");
+    expect(screen.getByRole("alert").textContent).toContain("It could not be saved.");
+    expect(screen.getByRole("combobox", { name: "Save memory" }).getAttribute("data-value")).toBe("off");
+    await choose("Use the graphics card", "fit");
+    expect(ipcMock.setLocalModelSettings).toHaveBeenLastCalledWith(defaults({ gpu: "fit" }));
   });
 
   it("D3.2: renders Unload when not in use and saves the chosen idle minutes", async () => {

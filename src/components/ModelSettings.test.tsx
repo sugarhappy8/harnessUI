@@ -25,6 +25,7 @@ vi.mock("../lib/ipc", () => ipcMock);
 
 const { ModelSettings, QuestionHost } = await import("./ModelSettings");
 const { useApp } = await import("../store/app");
+const { fitCache } = await import("./models/fitCache");
 
 const DEFAULTS: ModelLoadSettings = {
   context: "default",
@@ -606,6 +607,27 @@ describe("ModelSettings: one model's load settings in plain words", () => {
     expect(ipcMock.setModelLoadSettings).toHaveBeenCalledWith("/models/model.gguf", {
       ...DEFAULTS,
       device: { named: "Vulkan1" },
+    });
+  });
+
+  it("lets the user leave a chosen graphics card that is gone, with one card or none left", async () => {
+    const info = sample();
+    info.devices = [];
+    info.overrides = { ...DEFAULTS, saveMemory: "on", device: { named: "Vulkan1" } };
+    await openPanel(info);
+    expect(optionTexts("Which graphics card")).toEqual([
+      "Same as default (Automatic)",
+      "Automatic",
+      "A graphics card that is not connected now",
+    ]);
+    await choose("Which graphics card", "auto");
+    // It stays there until the choice is saved.
+    expect(optionTexts("Which graphics card")).toEqual(["Same as default (Automatic)", "Automatic"]);
+    await click("Save");
+    expect(ipcMock.setModelLoadSettings).toHaveBeenCalledWith("/models/model.gguf", {
+      ...DEFAULTS,
+      saveMemory: "on",
+      device: "auto",
     });
   });
 
@@ -1209,6 +1231,36 @@ describe("ModelSettings: speed-up file for Faster replies (0.6.0 D1.5)", () => {
     expect(document.body.textContent).toContain("The speed-up file did not work last time, so this model now loads without it.");
     await click("Use the speed-up file again");
     expect(ipcMock.forgetUnreadableSpeedupFile).toHaveBeenCalledWith(42);
+  });
+
+  it("keeps the choices not saved yet when the speed-up file is to be used again", async () => {
+    const info: ModelLoadInfo = { ...sample(), modelId: 42, speedupUnreadable: true };
+    let unreadable = true;
+    ipcMock.previewModelLoadSettings.mockImplementation(async (path, overrides) => ({
+      ...info,
+      path,
+      overrides,
+      speedupUnreadable: unreadable,
+    }));
+    await openPanel(info);
+    await choose("Save memory", "on");
+    await vi.waitFor(() => expect(ipcMock.previewModelLoadSettings).toHaveBeenCalled());
+    unreadable = false;
+    ipcMock.modelLoadInfo.mockResolvedValue({ ...info, speedupUnreadable: false });
+    await click("Use the speed-up file again");
+    expect(selectedValue("Save memory")).toBe("on");
+    expect(document.body.textContent).not.toContain("The speed-up file did not work last time");
+    await click("Save");
+    expect(ipcMock.setModelLoadSettings).toHaveBeenLastCalledWith("/models/model.gguf", { ...DEFAULTS, saveMemory: "on" });
+  });
+
+  it("forgets the fits the model menu keeps once settings are saved", async () => {
+    fitCache.set("/models/model.gguf", { verdict: "red", at: Date.now() });
+    await openPanel(sample());
+    await choose("Save memory", "on");
+    expect(fitCache.size).toBe(1);
+    await click("Save");
+    expect(fitCache.size).toBe(0);
   });
 });
 

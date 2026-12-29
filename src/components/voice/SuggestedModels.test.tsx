@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useVoice } from "../../store/voice";
 import { VOICE_POLISH } from "../../lib/words";
 import { SuggestedModels } from "./SuggestedModels";
+import { QWEN, QWEN_READY, VOICES, models } from "./testing/fixtures";
 
 describe("SuggestedModels (FE-H10)", () => {
   beforeEach(() => {
@@ -78,5 +79,48 @@ describe("SuggestedModels (FE-H10)", () => {
       URL.createObjectURL = origCreate;
       URL.revokeObjectURL = origRevoke;
     }
+  });
+
+  it("speaks a model with no voice of its own in one of the person's, and offers no sample with none", async () => {
+    const speak = vi.spyOn(useVoice.getState(), "speak").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(useVoice.getState(), "cancelSpeak").mockResolvedValue(undefined);
+    useVoice.setState({ models: models([QWEN_READY]), voices: VOICES, voice: { kind: "own", voiceId: "voice-tom" } });
+    render(<SuggestedModels />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: VOICE_POLISH.hearSample })));
+    expect(speak.mock.calls[0]!.slice(2)).toEqual([QWEN_READY.id, { kind: "own", voiceId: "voice-tom" }]);
+    act(() => useVoice.setState({ voices: [], voice: { kind: "default" } }));
+    expect(screen.queryByRole("button", { name: VOICE_POLISH.stopSample })).toBeNull();
+    expect(screen.queryByRole("button", { name: VOICE_POLISH.hearSample })).toBeNull();
+  });
+
+  it("finds the voices of a cloning model never loaded before it speaks the sample", async () => {
+    const speak = vi.spyOn(useVoice.getState(), "speak").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(useVoice.getState(), "cancelSpeak").mockResolvedValue(undefined);
+    const prepare = vi.spyOn(useVoice.getState(), "prepareModel").mockResolvedValue(QWEN_READY);
+    useVoice.setState({ models: models([QWEN]), voices: VOICES, voice: { kind: "default" } });
+    render(<SuggestedModels />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: VOICE_POLISH.hearSample })));
+    expect(prepare).toHaveBeenCalledWith(QWEN.id);
+    expect(speak.mock.calls[0]![3]).toEqual({ kind: "own", voiceId: "voice-mira" });
+  });
+
+  it("a stopped sample's late refusal leaves the one asked for after it alone", async () => {
+    let refuse: (e: unknown) => void = () => undefined;
+    const speak = vi
+      .spyOn(useVoice.getState(), "speak")
+      .mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)))
+      .mockReturnValueOnce(new Promise(() => undefined));
+    const cancel = vi.spyOn(useVoice.getState(), "cancelSpeak").mockResolvedValue(undefined);
+    const fail = vi.spyOn(useVoice.getState(), "fail");
+    render(<SuggestedModels />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: VOICE_POLISH.hearSample })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: VOICE_POLISH.stopSample })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: VOICE_POLISH.hearSample })));
+    expect(speak).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await act(async () => refuse({ code: "voice_cancelled", message: "Cancelled.", nextStep: "", details: "" }));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fail).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: VOICE_POLISH.stopSample })).toBeTruthy();
   });
 });

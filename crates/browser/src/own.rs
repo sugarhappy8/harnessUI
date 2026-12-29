@@ -583,12 +583,47 @@ pub async fn install(
     });
     let (build, root, cancel) = (build.clone(), root.to_path_buf(), cancel.clone());
     let found = tokio::task::spawn_blocking(move || {
-        unpack_and_finish(&version, &build, &part, &root, &cancel)
+        let found = unpack_and_finish(&version, &build, &part, &root, &cancel)?;
+        remove_leftovers(&root);
+        Ok::<_, PackError>(found)
     })
     .await
     .map_err(|e| PackError::Io(e.to_string()))??;
     tracing::info!(version = %found.version, "the agent's own browser is installed");
     Ok(found)
+}
+
+/// Deletes what earlier attempts left once an install is complete: partial downloads of
+/// builds that are no longer pinned, and folders a crash left while unpacking. The caller runs
+/// one install at a time, so nothing here is in use. What cannot be removed is logged and left.
+fn remove_leftovers(root: &Path) {
+    let list = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .collect::<Vec<_>>()
+    };
+    let unpacked = list(root)
+        .into_iter()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".tmp-"));
+    let downloads = downloads_dir(root);
+    // Neither lookup follows a link.
+    let partial = if downloads.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        list(&downloads)
+    } else {
+        Vec::new()
+    };
+    for e in unpacked.chain(partial) {
+        let removed = if e.file_type().is_ok_and(|t| t.is_dir()) {
+            std::fs::remove_dir_all(e.path())
+        } else {
+            std::fs::remove_file(e.path())
+        };
+        if let Err(error) = removed {
+            tracing::warn!(name = %e.file_name().to_string_lossy(), "a leftover of the agent's browser download could not be removed: {error}");
+        }
+    }
 }
 
 /// Deletes every build, partial download and temporary folder under `root`. The caller
@@ -1233,6 +1268,26 @@ mod tests {
         assert_eq!(state(&root, Some(&build)), OwnState::NotInstalled);
         assert!(!root.join("1.2.3.4").exists());
         assert!(!downloads_dir(&root).exists());
+    }
+
+    #[test]
+    fn leftovers_of_earlier_attempts_go_and_builds_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        complete_build(root, "150.0.0.0");
+        complete_build(root, "157.0.8103.50");
+        std::fs::create_dir_all(root.join(".tmp-150.0.0.0/pkg")).unwrap();
+        std::fs::create_dir_all(downloads_dir(root).join("odd")).unwrap();
+        std::fs::write(downloads_dir(root).join("pkg.zip.0123.part"), b"half").unwrap();
+        std::fs::write(root.join("notes.txt"), b"mine").unwrap();
+        remove_leftovers(root);
+        assert!(!root.join(".tmp-150.0.0.0").exists());
+        assert_eq!(std::fs::read_dir(downloads_dir(root)).unwrap().count(), 0);
+        for kept in ["150.0.0.0/pkg/App", "157.0.8103.50/pkg/App", "notes.txt"] {
+            assert!(root.join(kept).is_file(), "{kept}");
+        }
+        // Nothing there at all is fine too.
+        remove_leftovers(&root.join("missing"));
     }
 
     #[cfg(unix)]

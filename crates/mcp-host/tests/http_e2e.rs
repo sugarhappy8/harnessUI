@@ -39,9 +39,34 @@ enum Mode {
     Silent,
 }
 
+/// What a test changes about a [`Mode::Mcp`] server while it runs.
+#[derive(Default)]
+struct Script {
+    /// The only bearer token accepted; anything else gets a 401 with a challenge.
+    token: Option<&'static str>,
+    /// The 401 comes without a challenge.
+    bare: bool,
+    /// `token` is asked for on `tools/call` only.
+    calls_only: bool,
+    /// The status (and an HTML page) for each `tools/call`, one per call.
+    call_failures: Vec<u16>,
+}
+
 struct FakeServer {
     base: String,
     seen: Arc<Mutex<Vec<Seen>>>,
+    script: Arc<Mutex<Script>>,
+}
+
+impl FakeServer {
+    fn count(&self, rpc_method: &str) -> usize {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.rpc_method.as_deref() == Some(rpc_method))
+            .count()
+    }
 }
 
 async fn start(mode: Mode, redirect_to: Option<String>) -> FakeServer {
@@ -49,14 +74,17 @@ async fn start(mode: Mode, redirect_to: Option<String>) -> FakeServer {
     let base = format!("http://{}", listener.local_addr().expect("addr"));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
+    let script = Arc::new(Mutex::new(Script::default()));
+    let shared = script.clone();
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             let log = log.clone();
             let redirect_to = redirect_to.clone();
-            tokio::spawn(async move { handle(socket, mode, redirect_to, log).await });
+            let script = shared.clone();
+            tokio::spawn(async move { handle(socket, mode, redirect_to, log, script).await });
         }
     });
-    FakeServer { base, seen }
+    FakeServer { base, seen, script }
 }
 
 async fn handle(
@@ -64,6 +92,7 @@ async fn handle(
     mode: Mode,
     redirect_to: Option<String>,
     log: Arc<Mutex<Vec<Seen>>>,
+    script: Arc<Mutex<Script>>,
 ) {
     let Some((method, path, headers, body)) = read_request(&mut socket).await else {
         return;
@@ -77,9 +106,13 @@ async fn handle(
     log.lock().unwrap().push(Seen {
         method: method.clone(),
         path: path.clone(),
-        headers,
+        headers: headers.clone(),
         rpc_method: rpc_method.clone(),
     });
+    if rpc_method.as_deref() == Some("prompts/get") {
+        // Hangs up without an answer.
+        return;
+    }
     let response = match mode {
         Mode::Silent => {
             tokio::time::sleep(Duration::from_secs(60)).await;
@@ -97,7 +130,8 @@ async fn handle(
             reply(307, "Temporary Redirect", &[("location", &location)], "")
         }
         Mode::Mcp => match (method.as_str(), rpc) {
-            ("POST", Some(rpc)) => mcp_reply(&rpc),
+            ("POST", Some(rpc)) => scripted_reply(&script, &headers, rpc_method.as_deref())
+                .unwrap_or_else(|| mcp_reply(&rpc)),
             ("POST", None) => reply(400, "Bad Request", &[], ""),
             ("DELETE", _) => reply(200, "OK", &[], ""),
             _ => reply(405, "Method Not Allowed", &[], ""),
@@ -105,6 +139,34 @@ async fn handle(
     };
     let _ = socket.write_all(response.as_bytes()).await;
     let _ = socket.shutdown().await;
+}
+
+/// The reply the script asks for, or `None` for the ordinary one.
+fn scripted_reply(
+    script: &Mutex<Script>,
+    headers: &HashMap<String, String>,
+    rpc_method: Option<&str>,
+) -> Option<String> {
+    let mut script = script.lock().unwrap();
+    let is_call = rpc_method == Some("tools/call");
+    if let Some(token) = script.token
+        && (is_call || !script.calls_only)
+        && headers.get("authorization") != Some(&format!("Bearer {token}"))
+    {
+        let challenge = [("www-authenticate", "Bearer error=\"invalid_token\"")];
+        let headers = if script.bare { &[] } else { &challenge[..] };
+        return Some(reply(401, "Unauthorized", headers, ""));
+    }
+    if is_call && !script.call_failures.is_empty() {
+        let status = script.call_failures.remove(0);
+        return Some(reply(
+            status,
+            "Failed",
+            &[("content-type", "text/html")],
+            "<h1>busy</h1>",
+        ));
+    }
+    None
 }
 
 fn mcp_reply(rpc: &Value) -> String {
@@ -119,7 +181,7 @@ fn mcp_reply(rpc: &Value) -> String {
     let body = match method {
         "initialize" => json!({"jsonrpc": "2.0", "id": id, "result": {
             "protocolVersion": "2025-11-25",
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "prompts": {}},
             "serverInfo": {"name": "http-fake", "version": "1.0"}
         }}),
         "tools/list" => json!({"jsonrpc": "2.0", "id": id, "result": {"tools": [{
@@ -404,4 +466,254 @@ async fn removing_a_server_that_is_still_connecting_stops_the_attempt() {
     );
     assert_eq!(result, Err(HostError::NotFound("hung".into())));
     assert!(host.servers().is_empty());
+}
+
+/// Hands out `token`, and `renewed` when the host asks for a renewed one.
+struct Tokens {
+    token: Option<&'static str>,
+    renewed: Option<&'static str>,
+    renewals: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl mcp_host::oauth::OAuthTokenProvider for Tokens {
+    async fn bearer_for(&self, _name: &str, _url: &str, force_refresh: bool) -> Option<String> {
+        if force_refresh {
+            self.renewals
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return self.renewed.map(str::to_owned);
+        }
+        self.token.map(str::to_owned)
+    }
+}
+
+fn tokens(token: Option<&'static str>, renewed: Option<&'static str>) -> Arc<Tokens> {
+    Arc::new(Tokens {
+        token,
+        renewed,
+        renewals: std::sync::atomic::AtomicUsize::new(0),
+    })
+}
+
+/// A host with one connected server called `web`.
+async fn connected(
+    server: &FakeServer,
+    headers: BTreeMap<String, String>,
+    tokens: Option<Arc<Tokens>>,
+) -> Host {
+    let mut opts = options();
+    if let Some(tokens) = tokens {
+        opts.oauth_token_provider = Some(tokens);
+    }
+    let host = Host::new(opts);
+    let url = format!("{}/mcp?key=${{secret:key}}", server.base);
+    host.add_external("web", ServerConfig::Http { url, headers })
+        .await
+        .expect("connects");
+    host
+}
+
+async fn greet(host: &Host) -> mcp_host::ToolOutput {
+    let args = json!({"name": "Ada"}).as_object().cloned().expect("object");
+    let chat = ChatContext::default();
+    let Described::Action(action) = host
+        .describe("web__greet", &args, &chat, ToolPrefs::default())
+        .await
+    else {
+        panic!("no action")
+    };
+    let ctx = CallContext {
+        chat,
+        cancel: CancellationToken::new(),
+        progress: None,
+    };
+    host.call("web__greet", &args, &action, ctx).await
+}
+
+fn state(host: &Host) -> ServerState {
+    host.servers().into_iter().next().expect("status").state
+}
+
+#[tokio::test]
+async fn one_failed_request_leaves_the_server_ready() {
+    let server = start(Mode::Mcp, None).await;
+    server.script.lock().unwrap().call_failures = vec![429, 503];
+    let host = connected(&server, BTreeMap::new(), None).await;
+    for status in ["HTTP 429", "HTTP 503"] {
+        let out = greet(&host).await;
+        assert!(out.is_error);
+        assert!(out.joined_text().contains(status), "{out:?}");
+        assert_eq!(state(&host), ServerState::Ready);
+        assert!(host.tool_ready("web__greet"));
+    }
+    assert_eq!(greet(&host).await.joined_text(), "hello Ada");
+    assert_eq!(server.count("initialize"), 1, "on the same connection");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_expired_token_is_renewed_in_the_middle_of_a_session() {
+    let server = start(Mode::Mcp, None).await;
+    server.script.lock().unwrap().token = Some("old");
+    let tokens = tokens(Some("old"), Some("new"));
+    let host = connected(&server, BTreeMap::new(), Some(tokens.clone())).await;
+    assert_eq!(greet(&host).await.joined_text(), "hello Ada");
+    // The server stops accepting the first token.
+    server.script.lock().unwrap().token = Some("new");
+    let out = greet(&host).await;
+    assert_eq!(out.joined_text(), "hello Ada", "{out:?}");
+    assert_eq!(state(&host), ServerState::Ready);
+    assert_eq!(server.count("initialize"), 2);
+    assert_eq!(
+        tokens.renewals.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "renewed once"
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_token_that_cannot_be_renewed_asks_for_a_sign_in() {
+    // One server refuses everything without a token, one only its tool calls.
+    for calls_only in [false, true] {
+        let server = start(Mode::Mcp, None).await;
+        {
+            let mut script = server.script.lock().unwrap();
+            script.token = Some("old");
+            script.calls_only = calls_only;
+        }
+        let host = connected(&server, BTreeMap::new(), Some(tokens(Some("old"), None))).await;
+        server.script.lock().unwrap().token = Some("new");
+        let out = greet(&host).await;
+        assert!(out.is_error);
+        assert!(out.joined_text().contains("sign"), "{out:?}");
+        assert_eq!(state(&host), ServerState::NeedsSignIn, "{calls_only}");
+        host.shutdown().await;
+    }
+}
+
+/// Some gateways answer an expired token with a 401 that has no `WWW-Authenticate` header.
+#[tokio::test]
+async fn a_401_without_a_challenge_renews_the_token_or_asks_for_a_sign_in() {
+    let server = start(Mode::Mcp, None).await;
+    {
+        let mut script = server.script.lock().unwrap();
+        script.token = Some("old");
+        script.bare = true;
+    }
+    let host = connected(
+        &server,
+        BTreeMap::new(),
+        Some(tokens(Some("old"), Some("new"))),
+    )
+    .await;
+    server.script.lock().unwrap().token = Some("new");
+    let out = greet(&host).await;
+    assert_eq!(out.joined_text(), "hello Ada", "{out:?}");
+    assert_eq!(state(&host), ServerState::Ready);
+    // Refused at a start: renewed as well.
+    let started = host.restart("web").await;
+    assert_eq!(
+        started,
+        Ok(()),
+        "the old token is refused, the new one is not"
+    );
+
+    // Nothing to renew it with.
+    for calls_only in [false, true] {
+        {
+            let mut script = server.script.lock().unwrap();
+            script.token = Some("old");
+            script.calls_only = calls_only;
+        }
+        let host = connected(&server, BTreeMap::new(), Some(tokens(Some("old"), None))).await;
+        server.script.lock().unwrap().token = Some("newer");
+        let out = greet(&host).await;
+        assert!(out.is_error);
+        assert_eq!(state(&host), ServerState::NeedsSignIn, "{calls_only}");
+        host.shutdown().await;
+    }
+    host.shutdown().await;
+}
+
+/// Without an OAuth token the 401 may be about anything, such as an API key: the server
+/// stays usable, is asked once, and no sign-in is offered.
+#[tokio::test]
+async fn a_401_without_a_challenge_or_a_token_is_an_ordinary_failure() {
+    let server = start(Mode::Mcp, None).await;
+    let host = connected(&server, BTreeMap::new(), Some(tokens(None, None))).await;
+    {
+        let mut script = server.script.lock().unwrap();
+        script.token = Some("other");
+        script.bare = true;
+    }
+    let out = greet(&host).await;
+    assert!(out.joined_text().contains("HTTP 401"), "{out:?}");
+    assert_eq!(server.count("tools/call"), 1);
+    assert_eq!(state(&host), ServerState::Ready);
+    assert!(host.restart("web").await.is_err());
+    assert!(matches!(state(&host), ServerState::Failed { .. }));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_refused_authorization_header_of_the_config_is_named() {
+    let server = start(Mode::Mcp, None).await;
+    let headers = BTreeMap::from([(
+        "authorization".to_owned(),
+        "Bearer ${secret:tok}".to_owned(),
+    )]);
+    server.script.lock().unwrap().token = Some("tok-123");
+    let host = connected(&server, headers, Some(tokens(None, Some("unused")))).await;
+    // Refused later: the server is asked once and stays usable.
+    server.script.lock().unwrap().token = Some("other");
+    assert!(greet(&host).await.is_error);
+    assert_eq!(server.count("tools/call"), 1);
+    assert_eq!(state(&host), ServerState::Ready);
+    // Refused at the start: signing in would not help, so it is not offered.
+    let error = host.restart("web").await.unwrap_err();
+    assert!(
+        error.to_string().contains("Authorization header"),
+        "{error}"
+    );
+    assert!(
+        matches!(state(&host), ServerState::Failed { reason } if reason.contains("Authorization header"))
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_legacy_sse_entry_that_cannot_be_reached_says_so() {
+    // A port nothing listens on any more.
+    let gone = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = gone.local_addr().expect("addr");
+    drop(gone);
+    let host = Host::new(options());
+    let cfg = ServerConfig::LegacySse {
+        url: format!("http://{addr}/sse"),
+        headers: BTreeMap::new(),
+    };
+    let error = host.add_external("old", cfg).await.unwrap_err();
+    assert!(
+        matches!(&error, HostError::Connect(m) if m.contains("connection error")),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_prompt_request_never_shows_the_secret_in_the_url() {
+    let server = start(Mode::Mcp, None).await;
+    let host = connected(&server, BTreeMap::new(), None).await;
+    let error = host
+        .get_prompt("web", "any", BTreeMap::new())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("Could not read prompt from \"web\""),
+        "{error}"
+    );
+    assert!(error.contains(&server.base), "{error}");
+    assert!(!error.contains("key-456"), "{error}");
+    host.shutdown().await;
 }

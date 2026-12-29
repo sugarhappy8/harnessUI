@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertDialog, Dialog } from "radix-ui";
-import { X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { SplitLoadSettingsCard } from "./connect/SplitLoadControl";
 import type {
@@ -58,9 +58,13 @@ import { ErrorBanner } from "./ErrorBanner";
 import { FINE_AUTO, FineControl, fineIsAuto, hasCustomPlacement } from "./FineControl";
 import { visiblePath } from "./FolderChip";
 import { OffloadPicture } from "./OffloadPicture";
+import { Skeleton } from "./light/Skeleton";
 import { CantOpenBox } from "./models/CantOpen";
+import { clearModelFitCache } from "./models/fitCache";
+import { CARD_BUTTON, DIALOG_CLOSE, LINK_BUTTON, PRIMARY_BUTTON } from "./studio/styles";
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
+import { FOCUS_RING } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
 // ---- Shared controls (also used by Settings → Local models) ------------------------------
@@ -227,6 +231,8 @@ export function ModelSettings(props: {
   const [info, setInfo] = useState<ModelLoadInfo | null>(null);
   const [draft, setDraft] = useState<ModelLoadSettings | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // The first read failed: nothing is on its way then, also once its message is dismissed.
+  const [unread, setUnread] = useState(false);
   // What the panel is doing while a command runs (they can take a while on a busy computer).
   const [working, setWorking] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -248,7 +254,11 @@ export function ModelSettings(props: {
         setInfo(i);
         setDraft(i.overrides);
       })
-      .catch((err) => alive && setError(toErrorInfo(err)));
+      .catch((err) => {
+        if (!alive) return;
+        setError(toErrorInfo(err));
+        setUnread(true);
+      });
     return () => {
       alive = false;
     };
@@ -302,7 +312,8 @@ export function ModelSettings(props: {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [path, draftKey, savedKey]);
+    // `info` too: read again while there are unsaved choices, their answer is out of date with it.
+  }, [path, draftKey, savedKey, info]);
   // What the controls show: the facts for the choices on screen when known, else the saved ones.
   const previewNow = info && dirty && preview && preview.key === draftKey ? preview.info : null;
   const facts = previewNow ?? info;
@@ -412,6 +423,7 @@ export function ModelSettings(props: {
   function took(next: ModelLoadInfo) {
     setInfo(next);
     setDraft(next.overrides);
+    clearModelFitCache();
     onSaved?.(next);
   }
 
@@ -473,7 +485,15 @@ export function ModelSettings(props: {
       if (!info || info.modelId == null) return;
       await ipc.forgetUnreadableSpeedupFile(info.modelId);
       const refreshed = await ipc.modelLoadInfo(path);
-      took(refreshed);
+      if (dirty) {
+        // Unsaved choices stay; their preview was read with the old speed-up state.
+        setInfo(refreshed);
+        setPreview(null);
+        clearModelFitCache();
+        onSaved?.(refreshed);
+      } else {
+        took(refreshed);
+      }
       if (loaded && toggleOn(refreshed.overrides.fasterReplies, refreshed.defaults.fasterReplies)) {
         const state = useApp.getState();
         void reloadModel(state.runtime, false).catch((err) => state.showError(toErrorInfo(err)));
@@ -513,9 +533,9 @@ export function ModelSettings(props: {
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content className="fixed top-1/2 left-1/2 flex max-h-[88vh] w-[34rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
-          <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-3">
+          <div className="dialog-bar flex items-start justify-between gap-3 rounded-t-2xl px-5 py-3">
             <div className="min-w-0">
-              <Dialog.Title className="font-semibold">Settings for this model</Dialog.Title>
+              <Dialog.Title className="text-title">Settings for this model</Dialog.Title>
               <Dialog.Description
                 className="truncate text-xs text-fg-muted"
                 title={visiblePath(path)} // title: shows the whole cut-off name
@@ -523,13 +543,24 @@ export function ModelSettings(props: {
                 <bdi dir="ltr">{visiblePath(name)}</bdi>
               </Dialog.Description>
             </div>
-            <Dialog.Close aria-label="Close" className="mt-0.5 text-fg-muted hover:text-fg">
+            <Dialog.Close aria-label="Close" className={`-mr-1.5 ${DIALOG_CLOSE}`}>
               <X size={16} aria-hidden />
             </Dialog.Close>
           </div>
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto fade-foot px-5 pt-4 pb-7">
             {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-            {!info && !error && <p className="text-sm text-fg-muted">Reading the model file…</p>}
+            {!info && !unread && (
+              <div className="space-y-5">
+                <p className="text-sm text-fg-muted">Reading the model file…</p>
+                {[0, 1, 2].map((k) => (
+                  <div key={k} aria-hidden className="space-y-2">
+                    <Skeleton className="h-3.5 w-40" />
+                    <Skeleton className="h-8 w-full" />
+                    <Skeleton className="h-3 w-4/5" />
+                  </div>
+                ))}
+              </div>
+            )}
             {cantOpen && info && <CantOpenBox architecture={info.architecture ?? null} why={info.cantOpenWhy} />}
             {facts && draft && !cantOpen && (
               <Controls
@@ -550,7 +581,7 @@ export function ModelSettings(props: {
             )}
           </div>
           {info && draft && !cantOpen && (
-            <div className="space-y-2 border-t border-border px-5 py-3">
+            <div className="groove space-y-2 px-5 py-3">
               {loaded && info.olderSettingsLoaded && (
                 <p className="text-xs text-warning">Settings changed. Restart the model to use them.</p>
               )}
@@ -574,7 +605,7 @@ export function ModelSettings(props: {
                   type="button"
                   onClick={() => void onReset()}
                   disabled={working !== null || (same(info.overrides, ALL_DEFAULT) && same(draft, ALL_DEFAULT))}
-                  className="text-xs text-fg-muted underline hover:text-fg disabled:no-underline disabled:opacity-40"
+                  className={`${LINK_BUTTON} -ml-2 disabled:no-underline`}
                 >
                   Reset to defaults
                 </button>
@@ -583,7 +614,7 @@ export function ModelSettings(props: {
                   type="button"
                   onClick={() => void onSave()}
                   disabled={working !== null || !dirty}
-                  className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-bg-muted disabled:opacity-40"
+                  className={`${CARD_BUTTON} py-1.5`}
                 >
                   Save
                 </button>
@@ -601,7 +632,7 @@ export function ModelSettings(props: {
                       type="button"
                       onClick={() => void onApply()}
                       disabled={working !== null || !needsRestart}
-                      className="btn-primary rounded-md px-3 py-1.5 text-sm font-medium disabled:opacity-40"
+                      className={`${PRIMARY_BUTTON} py-1.5`}
                     >
                       Apply and restart
                     </button>
@@ -611,7 +642,7 @@ export function ModelSettings(props: {
                     type="button"
                     onClick={() => void onLoad()}
                     disabled={working !== null}
-                    className="btn-primary rounded-md px-3 py-1.5 text-sm font-medium disabled:opacity-40"
+                    className={`${PRIMARY_BUTTON} py-1.5`}
                   >
                     Load with these settings
                   </button>
@@ -752,8 +783,9 @@ function Controls(props: {
   const fasterWith = info.measuredSpeed?.fasterRepliesWith ?? null;
   const fasterWithout = info.measuredSpeed?.fasterRepliesWithout ?? null;
 
-  // More options: which graphics card (more than one), how long it may think (thinking models).
-  const showDevice = info.devices.length > 1;
+  // More options: which graphics card (more than one, or one chosen that is gone now), how long it may think (thinking models).
+  const gone = (c: DeviceChoice) => typeof c === "object" && !info.devices.some((x) => x.name === c.named);
+  const showDevice = info.devices.length > 1 || gone(draft.device) || gone(info.overrides.device);
   const defaultDevice =
     d.device === null
       ? "Automatic"
@@ -793,7 +825,7 @@ function Controls(props: {
       {warning && (
         <p
           className={
-            "rounded-md border px-3 py-2 text-sm " +
+            "enter rounded-xl border px-3.5 py-2.5 text-sm " +
             (info.tooLarge || picture?.fits === "wontFitAtAll"
               ? "border-danger/40 bg-danger/5 text-danger"
               : "border-warning/40 bg-warning/5 text-warning")
@@ -910,8 +942,11 @@ function Controls(props: {
         />
       )}
       {more && (
-        <details className="rounded-md border border-border px-3 py-2">
-          <summary className="cursor-pointer text-sm font-medium">More options</summary>
+        <details className="group/fold slab rounded-xl px-4 py-3">
+          <summary className={`flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-md text-sm font-medium select-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
+            <ChevronRight size={14} aria-hidden className="shrink-0 text-fg-muted transition-transform group-open/fold:rotate-90" />
+            More options
+          </summary>
           <div className="mt-3 space-y-4">
             {showDevice && (
               <Field
@@ -956,7 +991,7 @@ function Controls(props: {
                     type="button"
                     disabled={disabled || !hasSamplingChoice}
                     onClick={() => onChange({ sampling: undefined })}
-                    className="text-xs text-fg-muted underline hover:text-fg disabled:no-underline disabled:opacity-40"
+                    className={`${LINK_BUTTON} -ml-2 disabled:no-underline`}
                   >
                     {ANSWER_STYLE.reset}
                   </button>
@@ -1075,11 +1110,11 @@ export function QuestionHost() {
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
         <AlertDialog.Content
           aria-describedby={undefined}
-          className="fixed top-1/2 left-1/2 w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-surface p-5 shadow-pop"
+          className="fixed top-1/2 left-1/2 w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop"
         >
           <AlertDialog.Title className="mb-4 text-sm font-medium">{question.text}</AlertDialog.Title>
           <div className="flex flex-wrap justify-end gap-2">
-            <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-bg-muted">
+            <AlertDialog.Cancel className={`${CARD_BUTTON} py-1.5`}>
               {question.cancel}
             </AlertDialog.Cancel>
             {question.choices.map((c, i) => (
@@ -1088,12 +1123,12 @@ export function QuestionHost() {
                 type="button"
                 onClick={() => answerQuestion(question.id, c.value)}
                 className={
-                  "rounded-md px-3 py-1.5 text-sm " +
+                  "rounded-lg px-3 py-1.5 text-sm " +
                   (c.tone === "danger"
                     ? "bg-danger text-danger-fg hover:bg-danger-hover"
                     : c.tone === "primary" || i === last
                       ? "btn-primary font-medium"
-                      : "border border-border hover:bg-bg-muted")
+                      : "raised")
                 }
               >
                 {c.label}

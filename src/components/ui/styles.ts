@@ -11,6 +11,11 @@
 export const FOCUS_RING =
   "outline-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring";
 
+/** The top bar of a section (the chat, Studio, Voice): one height in all three, so the sill, the
+ *  line under it that says what the model does, stays where it is when another is opened. It is
+ *  the container (`header`) its parts measure themselves by. */
+export const SECTION_BAR = "glass sill @container/header z-10 flex min-h-[3.25rem] items-center px-3 py-1.5";
+
 /** [0.3.0 C4] The box every control of the chat's header shares (Thinking, Tools, the folder
  *  chip, the approval mode, System prompt, Panel): 32 pixels high like the model chip beside
  *  them, Studio's top-bar radius, the small words at one weight, the one focus ring. It has no

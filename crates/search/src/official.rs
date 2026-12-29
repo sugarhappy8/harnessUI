@@ -791,7 +791,7 @@ impl Registry {
 
 /// A version named somewhere, as far as it was named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Named {
+pub(crate) struct Named {
     major: u64,
     minor: Option<u64>,
 }
@@ -901,7 +901,7 @@ fn docs_rs_version(url: &Url, library: &Library) -> Option<Option<Named>> {
 
 /// Versions that follow the library's name in `text`: "Django 4.2", "tokio v1.38.0",
 /// "NumPy version 2.1".
-fn versions_after_name(text: &str, name: &str) -> Vec<Named> {
+pub(crate) fn versions_after_name(text: &str, name: &str) -> Vec<Named> {
     let lower = text.to_lowercase();
     let name = name.to_lowercase();
     let mut found = Vec::new();

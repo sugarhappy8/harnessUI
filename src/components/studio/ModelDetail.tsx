@@ -1,17 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { RadioGroup } from "radix-ui";
-import {
-  AlertTriangle,
-  ArrowRight,
-  CircleCheck,
-  CircleSlash,
-  Download,
-  ExternalLink,
-  Layers,
-  Sparkles,
-} from "lucide-react";
+import { AlertTriangle, ArrowRight, CircleCheck, CircleSlash, Download, ExternalLink, Layers, ThumbsUp } from "lucide-react";
 import { formatBytes } from "../../lib/format";
-import type { DownloadGroup, ErrorInfo } from "../../lib/types";
+import type { DownloadGroup, ErrorInfo, Verdict as FitVerdict } from "../../lib/types";
 import {
   FILE_LABEL,
   FILES,
@@ -30,6 +21,7 @@ import { toErrorInfo } from "../../store/app";
 import { useDownloads } from "../../store/downloads";
 import { canPick, useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
+import { FitGauge } from "../FitBadge";
 import { visiblePath } from "../FolderChip";
 import { SelectField } from "../ui/SelectField";
 import { SlideOver } from "../ui/SlideOver";
@@ -37,11 +29,11 @@ import { FOCUS_RING } from "../ui/styles";
 import * as api from "./api";
 import { BrowserLink, modelPage } from "./BrowserLink";
 import { LocalNotice } from "./LocalNotice";
-import { DownloadState, pickNewModelAndFocus, useShownDownload } from "./DownloadState";
+import { DownloadState, isRunning, pickNewModelAndFocus, useShownDownload } from "./DownloadState";
 import { middleCut, unitCount } from "./middleCut";
 import { useRoom } from "./useRoom";
 import { Licences, nameOf, PlanParts, Section, verdict, warningsFor } from "./PlanParts";
-import { fitDotClass, GateLine, gateProblem, useTokenSaved, VerdictBadge, WarningLines } from "./ModelCard";
+import { fitVerdict, GateLine, gateProblem, useTokenSaved, VerdictBadge, WarningLines } from "./ModelCard";
 import { CARD_BUTTON } from "./styles";
 import { PanelBoundary } from "../CrashNotice";
 import type {
@@ -532,6 +524,8 @@ function ByHandSetup(props: { repo: LocalRepo; file: string; local: LocalModels;
       },
       (e: unknown) => {
         if (mine !== asked.current) return;
+        // The type shown is the one Download sends: the plan shown's.
+        setRecipe(made?.choice.recipe ?? null);
         setProblem(toErrorInfo(e));
         setPlanning(false);
       },
@@ -684,7 +678,7 @@ function EntryReview(props: { entry: LocalEntry; local: LocalModels }) {
         badge={
           entry.recommended ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2.5 py-0.5 text-sm font-medium text-accent">
-              <Sparkles size={14} aria-hidden />
+              <ThumbsUp size={14} aria-hidden />
               {GET_MODELS.topPick}
             </span>
           ) : null
@@ -752,9 +746,9 @@ export function Summary(props: { badge: ReactNode; by: string; summary: string |
   );
 }
 
-/** A choice's fit as its tile says it: Studio's fit (its word, in its colour), or a fit in
- *  another section's own words with its dot's colour (Voice's pairs of files, 0.3.0 Task W5). */
-export type ChoiceFit = LocalFit | { dot: string; words: string };
+/** A choice's fit as its tile says it: Studio's fit (its word beside its gauge), or a fit
+ *  in another section's own words (Voice's pairs of files, 0.3.0 Task W5); `null`, not known. */
+export type ChoiceFit = LocalFit | { verdict: FitVerdict | null; words: string };
 
 /** One main file to choose: its name on the choice (the backend's: its quantisation, or its
  *  file's name), what tells it from another file the page shows under that name, its own size,
@@ -916,7 +910,7 @@ function CutLine(props: { line: "name" | "under"; full: string; shown: string; t
 export function ChoiceBody(props: { choice: MainChoice; name: string; under: string; mark: ReactNode }) {
   const { choice: c } = props;
   const fit =
-    "word" in c.fit ? { dot: fitDotClass(c.fit), words: LOCAL_FIT_WORDS[c.fit.word] ?? LOCAL_FIT_WORDS.notHere } : c.fit;
+    "word" in c.fit ? { verdict: fitVerdict(c.fit), words: LOCAL_FIT_WORDS[c.fit.word] ?? LOCAL_FIT_WORDS.notHere } : c.fit;
   return (
     <>
       <span className="flex min-w-0 items-center gap-2">
@@ -936,13 +930,13 @@ export function ChoiceBody(props: { choice: MainChoice; name: string; under: str
       )}
       {c.fitKnown !== false && (
         <span className="flex items-start gap-1.5 pl-6 text-sm text-fg-muted">
-          <span className={`mt-1.5 inline-block size-2 shrink-0 rounded-full ${fit.dot}`} aria-hidden />
+          {fit.verdict !== null && <FitGauge verdict={fit.verdict} className="mt-1" />}
           {fit.words}
         </span>
       )}
       {c.best && (
         <span className="absolute -top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-px text-xs font-medium text-accent-fg shadow-soft">
-          <Sparkles size={11} aria-hidden />
+          <ThumbsUp size={11} aria-hidden />
           {MODEL_DETAIL.best}
         </span>
       )}
@@ -1117,19 +1111,29 @@ function UpscalerRow(props: { repo: LocalRepo; file: RepoFileView; run(action: (
   const { repo, file: f } = props;
   const nameId = useId();
   const downloadUpscaler = useStudio((s) => s.downloadUpscaler);
-  const installed = useStudio((s) => s.upscalers.some((u) => u.id === `hf:${repo.repo}:${f.path}`));
+  const upscalerId = `hf:${repo.repo}:${f.path}`;
+  // Only the installed list says it is here: a finished download stays listed after its file is deleted.
+  const installed = useStudio((s) => s.upscalers.some((u) => u.id === upscalerId));
   const [starting, setStarting] = useState(false);
+  // By its id, as two files of one name may be in different folders; by its name where the
+  // backend does not say the id.
+  const label = nameOf(f.path).replace(/\.[^.]+$/, "");
   const group = useDownloads(
-    (s) => s.groups.find((g) => g.repo === repo.repo && g.label === nameOf(f.path).replace(/\.[^.]+$/, "") && g.status !== "cancelled") ?? null,
+    (s) =>
+      s.groups.find(
+        (g) =>
+          isRunning(g) &&
+          (g.upscalerId !== undefined ? g.upscalerId === upscalerId : g.repo === repo.repo && g.label === label),
+      ) ?? null,
   );
   return (
     <li className="flex items-center gap-3 px-3 py-2.5">
       <FileWords file={f} nameId={nameId} />
-      {group && group.status !== "done" ? (
+      {group ? (
         <div className="w-52 shrink-0">
           <DownloadState group={group} name={visiblePath(nameOf(f.path))} />
         </div>
-      ) : installed || group?.status === "done" ? (
+      ) : installed ? (
         <span className="inline-flex shrink-0 items-center gap-1 text-sm text-success">
           <CircleCheck size={14} aria-hidden />
           {MODEL_DETAIL.installed}
@@ -1213,15 +1217,17 @@ function LoraRow(props: { repo: LocalRepo; file: RepoFileView; run(action: () =>
   const downloadLora = useStudio((s) => s.downloadLora);
   const [starting, setStarting] = useState(false);
   const loraId = `hf:${repo.repo}:${f.path}`;
-  const group = useDownloads((s) => s.groups.find((g) => g.loraId === loraId && g.status !== "cancelled") ?? null);
+  // Only the installed list says it is here: a finished download stays listed after its file is deleted.
+  const installed = useStudio((s) => s.loras.some((l) => l.id === loraId));
+  const group = useDownloads((s) => s.groups.find((g) => g.loraId === loraId && isRunning(g)) ?? null);
   return (
     <li className="flex items-center gap-3 px-3 py-2.5">
       <FileWords file={f} nameId={nameId} />
-      {group && group.status !== "done" ? (
+      {group ? (
         <div className="w-52 shrink-0">
           <DownloadState group={group} name={visiblePath(nameOf(f.path))} />
         </div>
-      ) : group ? (
+      ) : installed ? (
         <span className="inline-flex shrink-0 items-center gap-1 text-sm text-success">
           <CircleCheck size={14} aria-hidden />
           {MODEL_DETAIL.installed}

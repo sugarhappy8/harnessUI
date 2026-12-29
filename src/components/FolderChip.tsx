@@ -273,13 +273,14 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
             className={`${full ? `${HEADER_CONTROL_BOX} ${MODE_LOOK.fullAccess.button}` : HEADER_CONTROL} px-2`}
           >
             <Icon size={15} className="shrink-0" aria-hidden />
-            {/* [0.0.6 header-layout] "Whole computer" and "No folder · Choose" show in words at
-                every width (the header moves its buttons to a second row to keep room for them).
+            {/* [0.0.6 header-layout] "No folder · Choose" shows in words at every width, "Whole
+                computer" from 38rem: under it "Full access" beside it says it in words (under
+                27rem the sentence under the message box does), and the chip keeps its colour, its name and its tip.
                 Below @2xl (a header under 42rem: a window under about 950 pixels with the sidebar
                 open) only " more" waits, after the folder's name and the count. The accessible
                 name and the title always hold all of it. */}
           {full ? (
-            <span>{WHOLE_COMPUTER}</span>
+            <span className="@max-[38rem]:hidden">{WHOLE_COMPUTER}</span>
           ) : working ? (
             <>
               <bdi dir="ltr" className="max-w-[5rem] truncate @3xl:max-w-[8rem]">

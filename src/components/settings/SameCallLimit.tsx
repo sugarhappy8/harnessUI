@@ -92,7 +92,7 @@ export function SameCallLimit() {
           onKeyDown={(e) => {
             if (e.key === "Enter") void save();
           }}
-          className="w-20 rounded-md border border-border bg-bg px-2 py-1 text-sm"
+          className="w-20 niche rounded-lg px-2 py-1 text-sm"
         />
       </label>
       <p className="mt-1 text-xs text-fg-muted">{SETTINGS_PLAIN_WORDS.sameCall.help}</p>

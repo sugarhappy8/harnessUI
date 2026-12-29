@@ -17,6 +17,15 @@ use super::{
 use crate::overlay::OverlayStatePayload;
 
 async fn spawn_mock_vision(replies: Vec<String>) -> (String, tokio::task::JoinHandle<()>) {
+    spawn_mock_vision_with(replies, Arc::new(|_| {})).await
+}
+
+/// `on_call(n)` runs while the model works out its `n`th answer (from 1).
+async fn spawn_mock_vision_with(
+    replies: Vec<String>,
+    on_call: Arc<dyn Fn(usize) + Send + Sync>,
+) -> (String, tokio::task::JoinHandle<()>) {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
@@ -26,6 +35,7 @@ async fn spawn_mock_vision(replies: Vec<String>) -> (String, tokio::task::JoinHa
                 break;
             };
             let queue = queue.clone();
+            let (calls, on_call) = (calls.clone(), on_call.clone());
             tokio::spawn(async move {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 8192];
@@ -72,6 +82,7 @@ async fn spawn_mock_vision(replies: Vec<String>) -> (String, tokio::task::JoinHa
                         buf.extend_from_slice(&chunk[..n]);
                     }
                 }
+                on_call(calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
                 let reply = queue
                     .lock()
                     .unwrap()
@@ -957,7 +968,7 @@ async fn fatal_ready_check_error_fails_fast_on_step_one() {
         desktop.injector(),
         SelfProcess::new(999, Vec::new),
         ComputerConfig {
-            handsfree_ready_check: Some(Arc::new(|| Err("stop_hotkey_unavailable".into()))),
+            handsfree_ready_check: Some(Arc::new(|_| Err("stop_hotkey_unavailable".into()))),
             ..Default::default()
         },
     ));
@@ -1136,4 +1147,493 @@ async fn click_then_type_batch_executes_both_and_emits_acting_once() {
         "batched step must emit Acting status once so TTS is not spammed"
     );
     assert_eq!(manager.snapshot().phase, HandsFreePhase::Done);
+}
+
+/// A run in the background, for the tests of Stop, Pause and what a step still does after
+/// something went another way.
+struct Run {
+    manager: HandsFreeManager,
+    desktop: FakeDesktop,
+    task: tokio::task::JoinHandle<()>,
+    server: tokio::task::JoinHandle<()>,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+    overlays: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Run {
+    async fn start(
+        replies: &[&str],
+        mode: HandsFreeMode,
+        settings: HandsFreeSettingsDto,
+        prepare: impl FnOnce(&FakeDesktop),
+        on_call: impl Fn(usize, &HandsFreeManager) + Send + Sync + 'static,
+    ) -> Self {
+        let manager = HandsFreeManager::default();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (calls_in, manager_in) = (calls.clone(), manager.clone());
+        let (url, server) = spawn_mock_vision_with(
+            replies.iter().map(|r| (*r).to_string()).collect(),
+            Arc::new(move |n| {
+                on_call(n, &manager_in);
+                calls_in.store(n, std::sync::atomic::Ordering::SeqCst);
+            }),
+        )
+        .await;
+        let (computer, desktop) = fake_computer();
+        prepare(&desktop);
+        let (run_id, cancel, resume_notify, guide_next_notify) = manager.begin_run(begin(mode));
+        let overlays = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let shown = overlays.clone();
+        let task = tokio::spawn(run_loop(
+            LoopDeps {
+                client: crate::runtime_manager::local_client(url, "test-key".into()).unwrap(),
+                model_id: "qwen3-vl".into(),
+                profile: computer::ModelProfile {
+                    convention: computer::Convention::Grid1000,
+                    resize: computer::ResizeRule::Original,
+                },
+                computer: Some(computer),
+                manager: manager.clone(),
+                settings,
+                on_state: Arc::new(|_| {}),
+                on_overlay: Arc::new(|_| {}),
+                on_hide_overlay: Arc::new(|| {}),
+                on_show_overlay: Arc::new(move |_, _| {
+                    shown.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }),
+                on_request_permission: None,
+            },
+            RunSpec {
+                run_id,
+                goal: "Test".into(),
+                mode,
+                speed: HandsFreeSpeed::Turbo,
+                cancel,
+                resume_notify,
+                guide_next_notify,
+            },
+        ));
+        Self {
+            manager,
+            desktop,
+            task,
+            server,
+            calls,
+            overlays,
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits until the run has got to where `reached` holds.
+    async fn until(&self, what: &str, reached: impl Fn(&Self) -> bool) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !reached(self) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{what}: {:?}", self.manager.snapshot()));
+    }
+
+    /// Long enough for the loop to do what it must not do.
+    async fn settle(&self) {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+
+    /// Waits for the end of the run and returns the input it sent in all.
+    async fn finish(self) -> usize {
+        tokio::time::timeout(std::time::Duration::from_secs(10), self.task)
+            .await
+            .unwrap_or_else(|_| panic!("the run hangs: {:?}", self.manager.snapshot()))
+            .unwrap();
+        self.server.abort();
+        assert_eq!(self.manager.snapshot().phase, HandsFreePhase::Done);
+        self.desktop.events().len()
+    }
+}
+
+fn begin(mode: HandsFreeMode) -> BeginRunParams {
+    BeginRunParams {
+        goal: "Test".into(),
+        mode,
+        speed: HandsFreeSpeed::Turbo,
+        model_name: None,
+        supports_vision: true,
+        computer_available: true,
+        speak_status: false,
+    }
+}
+
+const CLICK: &str = r#"{"type":"click","coord":[500,500]}"#;
+const CLICK_THEN_TYPE: &str =
+    r#"{"actions":[{"type":"click","coord":[900,500]},{"type":"type","text":"secret"}]}"#;
+const DONE: &str = r#"{"type":"done","message":"Finished"}"#;
+
+/// Pause while the model is thinking: its answer is not carried out, and after Resume the
+/// screen is looked at again first.
+#[tokio::test]
+async fn nothing_is_clicked_while_paused_during_thinking_nor_from_the_old_answer() {
+    let run = Run::start(
+        &[CLICK, DONE],
+        HandsFreeMode::Act,
+        HandsFreeSettingsDto::default(),
+        |_| {},
+        |n, manager| {
+            if n == 1 {
+                manager.request_pause(None).expect("a run to pause");
+            }
+        },
+    )
+    .await;
+    run.until("the first answer", |r| r.calls() == 1).await;
+    run.settle().await;
+    assert!(run.desktop.events().is_empty());
+    // Resume has to be there to press.
+    assert_eq!(run.manager.snapshot().phase, HandsFreePhase::Paused);
+    assert_eq!(run.calls(), 1);
+    run.manager.resume().expect("resumed");
+    run.until("a fresh look", |r| r.calls() == 2).await;
+    assert_eq!(run.finish().await, 0);
+}
+
+#[tokio::test]
+async fn an_answer_from_before_a_short_pause_is_not_carried_out() {
+    let run = Run::start(
+        &[CLICK, DONE],
+        HandsFreeMode::Act,
+        HandsFreeSettingsDto::default(),
+        |_| {},
+        |n, manager| {
+            if n == 1 {
+                manager.request_pause(None).expect("a run to pause");
+                manager.resume().expect("resumed");
+            }
+        },
+    )
+    .await;
+    run.until("a fresh look", |r| r.calls() == 2).await;
+    assert_eq!(run.finish().await, 0);
+}
+
+/// Pause stops an action that is half done, and the actions after it.
+#[tokio::test]
+async fn pause_stops_the_typing_that_is_under_way() {
+    let text = "a".repeat(4_000);
+    let reply = format!(
+        r#"{{"actions":[{{"type":"type","text":"{text}"}},{{"type":"key","keys":"enter"}}]}}"#
+    );
+    let run = Run::start(
+        &[&reply, DONE],
+        HandsFreeMode::Act,
+        HandsFreeSettingsDto::default(),
+        |desktop| desktop.state().send_delay = Some(std::time::Duration::from_millis(20)),
+        |_, _| {},
+    )
+    .await;
+    run.until("typing", |r| !r.desktop.events().is_empty())
+        .await;
+    run.manager.request_pause(None).expect("a run to pause");
+    run.settle().await;
+    let typed = run.desktop.events().len();
+    assert!(typed < 4_000, "typed {typed}");
+    run.settle().await;
+    assert_eq!(run.desktop.events().len(), typed);
+    assert_eq!(run.manager.snapshot().phase, HandsFreePhase::Paused);
+    run.manager.resume().expect("resumed");
+    assert_eq!(run.finish().await, typed);
+}
+
+/// The click that was to give a field the keyboard is refused: what follows is not typed into
+/// the window that has it.
+#[tokio::test]
+async fn a_refused_click_ends_the_step() {
+    let run = Run::start(
+        &[CLICK_THEN_TYPE, DONE],
+        HandsFreeMode::Act,
+        HandsFreeSettingsDto::default(),
+        |desktop| {
+            let mut admin = FakeWindow::new(
+                2,
+                Rect::new(500.0, 0.0, 500.0, 800.0),
+                200,
+                computer::AppInfo::from_windows_path(r"C:\Apps\Admin.exe"),
+            );
+            admin.elevated = true;
+            desktop.push_front(admin);
+            desktop.state().foreground = Some(1);
+        },
+        |_, _| {},
+    )
+    .await;
+    assert_eq!(run.finish().await, 0);
+}
+
+#[tokio::test]
+async fn a_skipped_action_ends_the_step() {
+    let run = Run::start(
+        &[
+            r#"{"confirm":true,"actions":[{"type":"click","coord":[900,500]},{"type":"type","text":"secret"}]}"#,
+            DONE,
+        ],
+        HandsFreeMode::Act,
+        HandsFreeSettingsDto {
+            confirm_sensitive: true,
+            ..Default::default()
+        },
+        |_| {},
+        |_, _| {},
+    )
+    .await;
+    run.until("the question", |r| {
+        r.manager.snapshot().pending_confirmation.is_some()
+    })
+    .await;
+    let asked = run.manager.snapshot().pending_confirmation.unwrap();
+    run.manager
+        .resolve_confirm(&asked.id, ConfirmDecision::Skip);
+    assert_eq!(run.finish().await, 0);
+}
+
+/// The mouse moved to answer a question or to press Resume is not the user taking over.
+#[tokio::test]
+async fn moving_the_mouse_while_paused_pauses_nothing_again() {
+    let run = Run::start(
+        &[
+            CLICK,
+            r#"{"type":"ask_user","question":"Which one?"}"#,
+            DONE,
+        ],
+        HandsFreeMode::Act,
+        HandsFreeSettingsDto {
+            pause_on_mouse_move: true,
+            ..Default::default()
+        },
+        |_| {},
+        |_, _| {},
+    )
+    .await;
+    run.until("the question", |r| {
+        r.manager.snapshot().phase == HandsFreePhase::Paused
+    })
+    .await;
+    run.desktop.state().cursor = GlobalPoint { x: 5.0, y: 5.0 };
+    run.manager.push_steer("The first".into()).expect("sent");
+    assert!(run.finish().await > 0);
+}
+
+/// Steering sent while the next guide step was being worked out needs no Next step.
+#[tokio::test]
+async fn steering_a_guide_that_is_thinking_does_not_wait_for_next() {
+    let run = Run::start(
+        &[
+            r#"{"type":"annotate","coord":[200,100],"label":"Click Save","style":"ring"}"#,
+            DONE,
+        ],
+        HandsFreeMode::Guide,
+        HandsFreeSettingsDto::default(),
+        |_| {},
+        |n, manager| {
+            if n == 1 {
+                manager
+                    .push_steer("Not that one".into())
+                    .expect("a run to steer");
+            }
+        },
+    )
+    .await;
+    assert_eq!(run.finish().await, 0);
+}
+
+#[tokio::test]
+async fn a_guide_paused_at_a_step_goes_on_after_resume() {
+    let run = Run::start(
+        &[
+            r#"{"type":"annotate","coord":[200,100],"label":"Click Save","style":"ring"}"#,
+            DONE,
+        ],
+        HandsFreeMode::Guide,
+        HandsFreeSettingsDto::default(),
+        |_| {},
+        |_, _| {},
+    )
+    .await;
+    run.until("the step", |r| {
+        r.manager.snapshot().phase == HandsFreePhase::Guiding
+    })
+    .await;
+    run.manager.request_pause(None).expect("a run to pause");
+    run.settle().await;
+    assert_eq!(run.manager.snapshot().phase, HandsFreePhase::Paused);
+    assert_eq!(run.calls(), 1);
+    run.manager.resume().expect("resumed");
+    assert_eq!(run.finish().await, 0);
+}
+
+/// Stop while the screen is captured: the overlay it hid does not come back.
+#[tokio::test]
+async fn a_stopped_run_does_not_show_the_overlay_again() {
+    let run = Run::start(
+        &[CLICK],
+        HandsFreeMode::Act,
+        HandsFreeSettingsDto::default(),
+        |desktop| desktop.state().capture_delay = Some(std::time::Duration::from_millis(200)),
+        |_, _| {},
+    )
+    .await;
+    run.until("the capture", |r| r.desktop.state().captures_in_flight > 0)
+        .await;
+    run.manager.stop();
+    tokio::time::timeout(std::time::Duration::from_secs(10), run.task)
+        .await
+        .expect("the run hangs")
+        .unwrap();
+    run.server.abort();
+    assert_eq!(run.overlays.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(run.desktop.events().is_empty());
+}
+
+/// Stop while the model of a new task loads: the task does not begin once it has loaded.
+#[test]
+fn a_task_stopped_while_its_model_loads_never_begins() {
+    let mgr = HandsFreeManager::default();
+    let mark = mgr.run_mark();
+    let loading = mgr.begin_loading(mark, "Loading a model".into()).unwrap();
+    assert_eq!(loading.phase, HandsFreePhase::Thinking);
+    assert_eq!(mgr.stop().phase, HandsFreePhase::Idle);
+    assert!(
+        mgr.begin_run_since(mark, begin(HandsFreeMode::Act))
+            .is_none()
+    );
+    assert!(mgr.end_loading(mark).is_none());
+    assert_eq!(mgr.snapshot().phase, HandsFreePhase::Idle);
+    // The next task begins as ever.
+    let mark = mgr.run_mark();
+    assert!(
+        mgr.begin_run_since(mark, begin(HandsFreeMode::Act))
+            .is_some()
+    );
+}
+
+/// The pill hidden while the model of a new task loads: no run begins without its Stop button.
+#[test]
+fn hiding_the_pill_stops_a_task_that_waits_for_its_model() {
+    let mgr = HandsFreeManager::default();
+    let mark = mgr.run_mark();
+    mgr.begin_loading(mark, "Loading a model".into()).unwrap();
+    assert_eq!(
+        mgr.stop_hidden().map(|s| s.phase),
+        Some(HandsFreePhase::Idle)
+    );
+    assert!(
+        mgr.begin_run_since(mark, begin(HandsFreeMode::Act))
+            .is_none()
+    );
+
+    // Hidden before the load was even shown.
+    let mark = mgr.run_mark();
+    assert!(mgr.stop_hidden().is_none());
+    assert!(mgr.begin_loading(mark, "Loading a model".into()).is_none());
+    assert!(
+        mgr.begin_run_since(mark, begin(HandsFreeMode::Act))
+            .is_none()
+    );
+
+    // One that runs stops as well; one that has ended still shows how.
+    let (run_id, cancel, ..) = mgr.begin_run(begin(HandsFreeMode::Act));
+    let input = mgr
+        .begin_input(run_id, mgr.go_ahead(run_id).unwrap())
+        .unwrap();
+    assert!(mgr.stop_hidden().is_some());
+    assert!(cancel.is_cancelled() && input.is_cancelled());
+    let (run_id, ..) = mgr.begin_run(begin(HandsFreeMode::Act));
+    mgr.finish(run_id, HandsFreePhase::Done, "Finished".into(), None, None);
+    assert!(mgr.stop_hidden().is_none());
+    assert_eq!(mgr.snapshot().caption, "Finished");
+}
+
+/// Pause while the model loads: the task begins paused and sends nothing until Resume.
+#[test]
+fn a_task_paused_while_its_model_loads_begins_paused() {
+    let mgr = HandsFreeManager::default();
+    let mark = mgr.run_mark();
+    mgr.begin_loading(mark, "Loading a model".into()).unwrap();
+    assert_eq!(
+        mgr.request_pause(None).map(|s| s.phase),
+        Some(HandsFreePhase::Paused)
+    );
+    let (run_id, ..) = mgr
+        .begin_run_since(mark, begin(HandsFreeMode::Act))
+        .expect("not stopped");
+    assert_eq!(mgr.snapshot().phase, HandsFreePhase::Paused);
+    assert_eq!(mgr.go_ahead(run_id), None);
+    assert!(mgr.begin_input(run_id, 1).is_none());
+    mgr.resume();
+    let pauses = mgr.go_ahead(run_id).expect("resumed");
+    assert!(mgr.begin_input(run_id, pauses).is_some());
+
+    // A load that failed leaves nothing paused behind.
+    let mgr = HandsFreeManager::default();
+    let mark = mgr.run_mark();
+    mgr.begin_loading(mark, "Loading a model".into()).unwrap();
+    mgr.request_pause(None).unwrap();
+    assert_eq!(
+        mgr.end_loading(mark).map(|s| s.phase),
+        Some(HandsFreePhase::Idle)
+    );
+    assert!(mgr.request_pause(None).is_none());
+}
+
+/// Pause and Stop both end the action being sent, and refuse the next one.
+#[test]
+fn pause_and_stop_cancel_the_input_under_way() {
+    let mgr = HandsFreeManager::default();
+    let (run_id, cancel, ..) = mgr.begin_run(begin(HandsFreeMode::Act));
+    let pauses = mgr.go_ahead(run_id).unwrap();
+    let input = mgr.begin_input(run_id, pauses).unwrap();
+    mgr.request_pause(None).unwrap();
+    assert!(input.is_cancelled() && !cancel.is_cancelled());
+    mgr.resume();
+    assert!(mgr.begin_input(run_id, pauses).is_none());
+    let input = mgr
+        .begin_input(run_id, mgr.go_ahead(run_id).unwrap())
+        .unwrap();
+    mgr.stop();
+    assert!(input.is_cancelled());
+    assert!(mgr.begin_input(run_id, pauses + 1).is_none());
+}
+
+/// Loading a model in the pill after an error: the error goes away.
+#[test]
+fn a_loaded_model_ends_the_error_before_it() {
+    let mgr = HandsFreeManager::default();
+    let (run_id, ..) = mgr.begin_run(begin(HandsFreeMode::Act));
+    mgr.finish(
+        run_id,
+        HandsFreePhase::Error,
+        "Model error".into(),
+        Some("gone".into()),
+        Some("model_error".into()),
+    );
+    let st = mgr.model_loaded(Some("Qwen3-VL".into()), true);
+    assert_eq!(st.phase, HandsFreePhase::Idle);
+    assert_eq!(
+        (st.caption.as_str(), st.error, st.error_code),
+        ("", None, None)
+    );
+    // One that is running goes on as it was.
+    mgr.begin_run(begin(HandsFreeMode::Act));
+    let phase = mgr.snapshot().phase;
+    assert_eq!(mgr.model_loaded(None, true).phase, phase);
+}
+
+/// `shortcutError` is told to Settings, never needed from it.
+#[test]
+fn settings_without_a_shortcut_error_read_and_write_as_before() {
+    let saved = serde_json::to_value(HandsFreeSettingsDto::default()).unwrap();
+    assert!(saved.get("shortcutError").is_none());
+    let read: HandsFreeSettingsDto = serde_json::from_value(saved).unwrap();
+    assert_eq!(read.shortcut_error, None);
 }

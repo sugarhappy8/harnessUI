@@ -54,8 +54,8 @@ export function RadioField<const T extends string>(props: {
                 props.card ? "w-full" : "w-full rounded-md px-2 py-1.5 hover:bg-bg-muted"
               } ${FOCUS_RING}`}
             >
-              <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border-strong">
-                <RadioGroup.Indicator className="h-2 w-2 rounded-full bg-accent" />
+              <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border bg-surface transition-colors ${selected ? "border-accent" : "border-switch-off"}`}>
+                <RadioGroup.Indicator className="pop-on h-2 w-2 rounded-full bg-accent" />
               </span>
               <span className="min-w-0 flex-1">
                 <span className={selected && opt.activeClassName ? `font-medium ${opt.activeClassName}` : "font-medium"}>
@@ -69,7 +69,7 @@ export function RadioField<const T extends string>(props: {
             return (
               <div
                 key={opt.value}
-                className={`rounded-md border px-3 py-2 text-sm ${selected ? "border-accent" : "border-border"}`}
+                className={`choice rounded-xl px-3.5 py-2.5 text-sm ${selected ? "choice-lit" : ""}`}
               >
                 {opt.trailing ? (
                   <div className="flex items-start gap-2">

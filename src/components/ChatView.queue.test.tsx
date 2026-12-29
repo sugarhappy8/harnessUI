@@ -31,7 +31,10 @@ const ipcMock = vi.hoisted(() => ({
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
-vi.mock("./RuntimeIndicator", () => ({ RuntimeIndicator: () => null }));
+vi.mock("./RuntimeIndicator", async (original) => ({
+  ...(await original<typeof import("./RuntimeIndicator")>()),
+  RuntimeIndicator: () => null,
+}));
 vi.mock("./ToolsPanel", () => ({ ToolsPanel: () => null }));
 vi.mock("./AllowAllButton", () => ({ ApprovalModeMenu: () => null, ApprovalHint: () => null }));
 vi.mock("./SystemPromptDialog", () => ({ SystemPromptDialog: () => null }));

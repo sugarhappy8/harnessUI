@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXPORT_WORDS } from "../lib/words";
+import { useApp } from "../store/app";
 import { ExportChatDialog } from "./ExportChatDialog";
 
 const saveMock = vi.fn();
@@ -266,5 +267,41 @@ describe("[0.5.0 C2.2] ExportChatDialog", () => {
       screen.getByText("Turn off Include attached files and artifacts, then export again."),
     ).toBeTruthy();
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it("a double click opens one save dialog", async () => {
+    saveMock.mockReturnValue(new Promise(() => undefined));
+    render(<ExportChatDialog mode="single" open onOpenChange={() => {}} chatId={1} chatTitle="T" />);
+    const button = screen.getByRole("button", { name: EXPORT_WORDS.export }) as HTMLButtonElement;
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(button.disabled).toBe(true);
+  });
+
+  it("an export that ends after the dialog was closed says nothing in the dialog opened next", async () => {
+    let choose: (path: string) => void = () => undefined;
+    saveMock.mockReturnValueOnce(new Promise((resolve) => (choose = resolve)));
+    const why = { code: "io", message: "The disk is full.", nextStep: "", details: "" };
+    exportChatMock.mockRejectedValue(why);
+    const ui = (open: boolean) => (
+      <ExportChatDialog mode="single" open={open} onOpenChange={() => {}} chatId={1} chatTitle="T" />
+    );
+    const view = render(ui(true));
+    fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.export }));
+    view.rerender(ui(false));
+    view.rerender(ui(true));
+    await act(async () => choose("/x/T.md"));
+    // The save the person confirmed is still made; why it failed is the app's to say.
+    expect(exportChatMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("The disk is full.")).toBeNull();
+    expect(useApp.getState().error).toMatchObject(why);
+    useApp.setState({ error: null });
+    // The dialog shown now works on its own.
+    saveMock.mockResolvedValue(null);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.export })));
+    expect(saveMock).toHaveBeenCalledTimes(2);
   });
 });

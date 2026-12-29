@@ -213,11 +213,15 @@ export function ProjectDialog() {
       <Dialog.Portal>
         <Dialog.Overlay className={DIALOG_OVERLAY} />
         <Dialog.Content
+          // Escape in a pin being edited drops that edit; it does not close the dialog.
+          onEscapeKeyDown={(e) => {
+            if (e.target instanceof Element && e.target.closest("[data-pin-edit]")) e.preventDefault();
+          }}
           className={`${DIALOG_PANEL} flex max-h-[85vh] w-full ${isNew ? "max-w-md" : "max-w-xl"} flex-col`}
           aria-describedby={undefined}
         >
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-5 py-3.5">
-            <Dialog.Title className="truncate text-base font-semibold">
+          <div className="dialog-bar flex shrink-0 items-center justify-between gap-2 rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="truncate text-title">
               {isNew ? PROJECT_WORDS.newProject : project ? visiblePath(project.name) : PROJECT_WORDS.editProject}
             </Dialog.Title>
             <button
@@ -250,7 +254,7 @@ export function ProjectDialog() {
                   />
                 </div>
               </div>
-              <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-3">
+              <div className="flex shrink-0 justify-end gap-2 groove px-5 py-3">
                 <button type="button" onClick={closeDialog} disabled={busy} className={SECONDARY_BUTTON}>
                   {PROJECT_WORDS.cancel}
                 </button>
@@ -294,7 +298,7 @@ export function ProjectDialog() {
                 <section className="space-y-1.5" aria-label={PROJECT_WORDS.folderLabel}>
                   <h3 className="font-medium">{PROJECT_WORDS.folderLabel}</h3>
                   {project.folder ? (
-                    <div className="flex items-center gap-2 rounded-lg border border-border bg-bg px-3 py-2">
+                    <div className="flex items-center gap-2 niche rounded-lg px-3 py-2">
                       <FolderOpen size={14} className="shrink-0 text-fg-muted" aria-hidden />
                       <bdi
                         dir="ltr"
@@ -322,7 +326,7 @@ export function ProjectDialog() {
                       </button>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-bg-subtle px-3 py-2">
+                    <div className="niche flex items-center justify-between gap-2 rounded-lg px-3 py-2">
                       <span className="text-xs text-fg-muted">{PROJECT_WORDS.noFolder}</span>
                       <button
                         type="button"
@@ -377,12 +381,7 @@ export function ProjectDialog() {
                       onClick={() => {
                         if (project.libraryId != null) setConfirmSharedLibrary(true);
                       }}
-                      className={
-                        "rounded-md border px-3 py-1.5 text-xs " +
-                        (project.libraryId == null
-                          ? "border-accent bg-accent text-accent-fg"
-                          : "border-border hover:bg-bg-muted")
-                      }
+                      className={`choice rounded-lg px-3 py-1.5 text-xs ${project.libraryId == null ? "choice-lit font-medium" : ""}`}
                     >
                       {PROJECT_WORDS.libraryShared}
                     </button>
@@ -392,12 +391,7 @@ export function ProjectDialog() {
                       aria-checked={project.libraryId != null}
                       disabled={busy}
                       onClick={() => void handleUseOwnLibrary()}
-                      className={
-                        "rounded-md border px-3 py-1.5 text-xs " +
-                        (project.libraryId != null
-                          ? "border-accent bg-accent text-accent-fg"
-                          : "border-border hover:bg-bg-muted")
-                      }
+                      className={`choice rounded-lg px-3 py-1.5 text-xs ${project.libraryId != null ? "choice-lit font-medium" : ""}`}
                     >
                       {PROJECT_WORDS.libraryOwn}
                     </button>
@@ -405,7 +399,7 @@ export function ProjectDialog() {
                   <p className="text-xs text-fg-muted">{PROJECT_WORDS.libraryOwnHint}</p>
 
                   {confirmSharedLibrary && project.libraryId != null && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-bg-subtle p-2.5 text-xs">
+                    <div className="slab enter flex flex-wrap items-center justify-between gap-2 rounded-xl p-2.5 text-xs">
                       <p className="min-w-0 flex-1 text-fg">{PROJECT_WORDS.libraryOwnHint}</p>
                       <div className="flex shrink-0 gap-1.5">
                         <button
@@ -440,7 +434,7 @@ export function ProjectDialog() {
 
                 <p className="text-xs text-fg-muted">{PROJECT_WORDS.newChatsOnlyNote}</p>
               </div>
-              <div className="flex shrink-0 justify-end border-t border-border px-5 py-3">
+              <div className="flex shrink-0 justify-end groove px-5 py-3">
                 <button type="button" onClick={closeDialog} className={PRIMARY_BUTTON}>
                   Done
                 </button>

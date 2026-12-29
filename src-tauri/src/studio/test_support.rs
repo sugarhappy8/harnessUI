@@ -30,6 +30,41 @@ impl Drop for Scratch {
     }
 }
 
+/// Makes the file at `path` `size` bytes long, keeping what it holds (made when missing),
+/// without taking that room on the disk. Windows gives a longer file its room at once unless
+/// it is told that the file is sparse.
+pub(crate) fn sparse_file(path: &Path, size: u64) {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::IO::DeviceIoControl;
+        use windows::Win32::System::Ioctl::FSCTL_SET_SPARSE;
+        // SAFETY: the handle is `file`'s, open for the whole call, which is given no buffer.
+        unsafe {
+            DeviceIoControl(
+                HANDLE(file.as_raw_handle()),
+                FSCTL_SET_SPARSE,
+                None,
+                0,
+                None,
+                0,
+                Some(&mut 0),
+                None,
+            )
+        }
+        .unwrap();
+    }
+    file.set_len(size).unwrap();
+}
+
 /// A valid PNG picture of one colour, `w` x `h` pixels.
 pub(crate) fn png(w: u32, h: u32) -> Vec<u8> {
     let picture = image::RgbImage::from_pixel(w, h, image::Rgb([200, 120, 40]));

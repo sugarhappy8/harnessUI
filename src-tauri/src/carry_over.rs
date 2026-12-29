@@ -108,6 +108,11 @@ async fn fill(
     new: store::ChatId,
     summary: String,
 ) -> AppResult<()> {
+    // The person starts the new chat, whatever started the old one (a schedule, Quick ask).
+    let mut tool_prefs = old.tool_prefs.clone();
+    if let Some(prefs) = tool_prefs.as_object_mut() {
+        prefs.remove("startedBy");
+    }
     store
         .update_chat(
             new,
@@ -115,7 +120,7 @@ async fn fill(
                 // [0.6.5 C3.3b] Keep the model that wrote the summary even if the project's
                 // default model is different.
                 model_ref: Some(old.model_ref.clone()),
-                tool_prefs: Some(old.tool_prefs.clone()),
+                tool_prefs: Some(tool_prefs),
                 working_folder: Some(old.working_folder.clone()),
                 ..Default::default()
             },
@@ -185,6 +190,13 @@ pub async fn continue_in_new_chat(
         .ok_or_else(|| AppError::not_found("chat"))?;
     let target = crate::chat::target_for(&state, chat.model_ref.as_deref(), false).await?;
     let (caps, template) = crate::chat::turn_settings(&state, &target);
+    // The summary is written with the model of this chat: it counts as using it, like a reply.
+    let _busy = crate::runtime_manager::use_local_model(
+        &state,
+        &target.model_ref,
+        crate::state::BusyKind::ChatTurn,
+        &slot.cancel,
+    );
     let req = TurnRequest {
         reply_to: chat.leaf_message_id.unwrap_or(store::MessageId(0)),
         chat,

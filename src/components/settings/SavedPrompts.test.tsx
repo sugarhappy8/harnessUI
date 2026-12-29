@@ -84,4 +84,21 @@ describe("SavedPrompts settings page (0.6.5 C5.3a)", () => {
     fireEvent.click(screen.getByRole("button", { name: SAVED_PROMPT_WORDS.restoreStarters }));
     await waitFor(() => expect(ipcMock.restoreStarterPrompts).toHaveBeenCalledTimes(1));
   });
+
+  it("keeps a persona's empty tools list when something else about it is changed", async () => {
+    const persona: SavedPrompt = { id: "sp_3", name: "Reviewr", text: "Review this:", tools: [] } as unknown as SavedPrompt;
+    ipcMock.listSavedPrompts.mockResolvedValue([persona, STARTERS[0]!]);
+    render(<SavedPrompts />);
+    await screen.findByText("Reviewr");
+    async function rename(n: number, name: string) {
+      fireEvent.click(screen.getAllByRole("button", { name: new RegExp(`^${SAVED_PROMPT_WORDS.edit}`) })[n]!);
+      fireEvent.change(await screen.findByLabelText(SAVED_PROMPT_WORDS.nameLabel), { target: { value: name } });
+      fireEvent.click(screen.getByRole("button", { name: SAVED_PROMPT_WORDS.save }));
+    }
+    await rename(0, "Reviewer");
+    await waitFor(() => expect(ipcMock.saveSavedPrompt).toHaveBeenCalledWith(expect.objectContaining({ name: "Reviewer", tools: [] })));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await rename(1, "Shorten");
+    await waitFor(() => expect(ipcMock.saveSavedPrompt).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Shorten", tools: null })));
+  });
 });

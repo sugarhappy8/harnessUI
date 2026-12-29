@@ -1,10 +1,10 @@
 // [0.7.0 C14] Settings -> Scheduled tasks: list, run now, pause/resume, edit, delete, and run history.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarClock, ChevronDown, ChevronRight, ExternalLink, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import { CalendarClock, TriangleAlert, ChevronRight, ExternalLink, Pause, Pencil, Play, Trash2 } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import { listenInEffect } from "../../lib/listen";
 import type { ErrorInfo, ScheduleRule, ScheduleRun, ScheduleSummary } from "../../lib/types";
-import { SCHEDULES } from "../../lib/words";
+import { SCHEDULES, scheduleRunWords } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ConfirmDialog } from "../studio/ConfirmDialog";
@@ -12,29 +12,41 @@ import { ErrorBanner } from "../ErrorBanner";
 import { RepeatDialog } from "../RepeatDialog";
 import { SECONDARY_BUTTON } from "../studio/styles";
 import { SettingsCard } from "./SettingsPage";
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
+import { IconTile } from "../light/IconTile";
+import { Reveal } from "../light/Reveal";
+import { EmptyPanel } from "../light/Scene";
+import { SkeletonLines } from "../light/Skeleton";
+import { FOCUS_RING } from "../ui/styles";
+import { StatusPill } from "./parts";
+import { LINE_BUTTON } from "./styles";
 
 function describeRule(rule: ScheduleRule): string {
-  const time = `${pad2(rule.hour)}:${pad2(rule.minute)}`;
+  const time = rule.time;
   if (rule.kind === "daily") return `${SCHEDULES.kinds.daily} at ${time}`;
   if (rule.kind === "weekdays") return `${SCHEDULES.kinds.weekdays} at ${time}`;
   const day = SCHEDULES.weekdays[rule.weekday ?? 0] ?? SCHEDULES.weekdays[0];
   return `Every ${day} at ${time}`;
 }
 
+function describeRun(run: ScheduleRun): string {
+  const { state, why } = scheduleRunWords(run);
+  return `${run.dueAt.replace("T", " ")} · ${state}${why ? ` (${why})` : ""}`;
+}
+
 export function ScheduleSettings() {
   const [items, setItems] = useState<ScheduleSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // Apart from `error`: a list read again clears only its own failure, not why a task did not run.
+  const [loadError, setLoadError] = useState<ErrorInfo | null>(null);
   const [editing, setEditing] = useState<ScheduleSummary | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ScheduleSummary | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [openHistoryId, setOpenHistoryId] = useState<number | null>(null);
   const [runsById, setRunsById] = useState<Record<number, ScheduleRun[]>>({});
   const historySeqRef = useRef(0);
+  /** `openHistoryId`, for the refresh a changed schedule starts. */
+  const openHistoryRef = useRef<number | null>(null);
   const aliveRef = useRef(true);
 
   useEffect(() => {
@@ -44,17 +56,33 @@ export function ScheduleSettings() {
     };
   }, []);
 
+  const loadRuns = useCallback(async (id: number) => {
+    const seq = ++historySeqRef.current;
+    try {
+      const runs = await ipc.scheduleRuns(id, 20);
+      if (aliveRef.current && seq === historySeqRef.current) {
+        setRunsById((prev) => ({ ...prev, [id]: runs }));
+      }
+    } catch (err) {
+      if (aliveRef.current && seq === historySeqRef.current) {
+        setLoadError(toErrorInfo(err));
+      }
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       const list = await ipc.schedulesList();
       setItems(list);
-      setError(null);
+      setLoadError(null);
+      const open = openHistoryRef.current;
+      if (open !== null && list.some((s) => s.id === open)) void loadRuns(open);
     } catch (err) {
-      setError(toErrorInfo(err));
+      setLoadError(toErrorInfo(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadRuns]);
 
   useEffect(() => {
     let active = true;
@@ -63,10 +91,10 @@ export function ScheduleSettings() {
       .then((list) => {
         if (!active) return;
         setItems(list);
-        setError(null);
+        setLoadError(null);
       })
       .catch((err) => {
-        if (active) setError(toErrorInfo(err));
+        if (active) setLoadError(toErrorInfo(err));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -88,22 +116,15 @@ export function ScheduleSettings() {
   }, [refresh]);
 
   async function toggleHistory(id: number) {
-    const seq = ++historySeqRef.current;
     if (openHistoryId === id) {
+      historySeqRef.current += 1;
+      openHistoryRef.current = null;
       setOpenHistoryId(null);
       return;
     }
+    openHistoryRef.current = id;
     setOpenHistoryId(id);
-    try {
-      const runs = await ipc.scheduleRuns(id, 20);
-      if (aliveRef.current && seq === historySeqRef.current) {
-        setRunsById((prev) => ({ ...prev, [id]: runs }));
-      }
-    } catch (err) {
-      if (aliveRef.current && seq === historySeqRef.current) {
-        setError(toErrorInfo(err));
-      }
-    }
+    await loadRuns(id);
   }
 
   async function runNow(id: number) {
@@ -162,34 +183,34 @@ export function ScheduleSettings() {
   return (
     <div className="space-y-4 text-sm">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {loadError && <ErrorBanner error={loadError} onDismiss={() => setLoadError(null)} />}
 
       <SettingsCard
         title="Scheduled tasks"
         description={`${SCHEDULES.onlyWhileOpen} ${SCHEDULES.readOnlyNote}`}
       >
         {loading ? (
-          <p className="text-xs text-fg-muted">Loading scheduled tasks…</p>
-        ) : items.length === 0 ? (
-          <div className="rounded-lg border border-border bg-surface p-4 text-xs text-fg-muted">
-            {SCHEDULES.empty}
+          <div className="space-y-4">
+            <p className="text-xs text-fg-muted">Loading scheduled tasks…</p>
+            <SkeletonLines />
           </div>
+        ) : items.length === 0 ? (
+          <EmptyPanel scene="schedule">{SCHEDULES.empty}</EmptyPanel>
         ) : (
           <ul className="space-y-3">
             {items.map((s) => {
               const busy = busyId === s.id;
               const expanded = openHistoryId === s.id;
-              const runs = runsById[s.id] ?? [];
+              const runs = runsById[s.id];
               return (
-                <li key={s.id} className="space-y-2 rounded-xl border border-border bg-surface p-3.5">
+                <li key={s.id} className="slab space-y-2.5 rounded-xl p-3.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
+                  <IconTile icon={CalendarClock} size="sm" tone={s.paused ? "plain" : "accent"} />
+                  <div className="min-w-48 flex-1">
                     <div className="flex items-center gap-2">
-                      <CalendarClock size={14} className="shrink-0 text-accent" aria-hidden />
                       <span className="truncate font-medium">{s.name}</span>
                       {s.paused && (
-                        <span className="rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted">
-                          {SCHEDULES.paused}
-                        </span>
+                        <StatusPill>{SCHEDULES.paused}</StatusPill>
                       )}
                     </div>
                     <p className="mt-0.5 text-xs text-fg-muted">{describeRule(s.rule)}</p>
@@ -237,14 +258,10 @@ export function ScheduleSettings() {
                 </div>
 
                 {s.missedRun && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
-                    <span>{SCHEDULES.missed(s.missedRun.dueAt)}</span>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void runNow(s.id)}
-                      className="font-medium underline"
-                    >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 px-3 py-2 text-xs">
+                    <TriangleAlert size={14} className="shrink-0 text-warning" aria-hidden />
+                    <span className="min-w-0 flex-1">{SCHEDULES.missed(s.missedRun.dueAt)}</span>
+                    <button type="button" disabled={busy} onClick={() => void runNow(s.id)} className={LINE_BUTTON}>
                       {SCHEDULES.runMissedNow}
                     </button>
                   </div>
@@ -254,7 +271,7 @@ export function ScheduleSettings() {
                   <div className="flex items-center gap-2">
                     {s.lastRun && (
                       <span>
-                        {SCHEDULES.lastRun}: {SCHEDULES.states[s.lastRun.state]} ({s.lastRun.dueAt.replace("T", " ")})
+                        {SCHEDULES.lastRun}: {scheduleRunWords(s.lastRun).state} ({s.lastRun.dueAt.replace("T", " ")})
                       </span>
                     )}
                     {s.lastRun?.chatId != null && (
@@ -271,25 +288,27 @@ export function ScheduleSettings() {
                   <button
                     type="button"
                     onClick={() => void toggleHistory(s.id)}
-                    className="inline-flex items-center gap-1 hover:text-fg"
+                    aria-expanded={expanded}
+                    className={`inline-flex items-center gap-1 rounded-md px-1 hover:text-fg ${FOCUS_RING}`}
                   >
-                    {expanded ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+                    <ChevronRight
+                      size={12}
+                      className={`transition-transform ${expanded ? "rotate-90" : ""}`}
+                      aria-hidden
+                    />
                     {SCHEDULES.historyTitle}
                   </button>
                 </div>
 
-                {expanded && (
+                <Reveal open={expanded}>
                   <div className="border-t border-border/70 pt-2 text-xs">
-                    {runs.length === 0 ? (
+                    {runs === undefined ? null : runs.length === 0 ? (
                       <p className="text-fg-muted">{SCHEDULES.noRuns}</p>
                     ) : (
                       <ul className="space-y-1">
                         {runs.map((r) => (
                           <li key={r.id} className="flex items-center justify-between gap-2 text-fg-muted">
-                            <span>
-                              {r.dueAt.replace("T", " ")} · {SCHEDULES.states[r.state]}
-                              {r.reason ? ` (${r.reason})` : ""}
-                            </span>
+                            <span>{describeRun(r)}</span>
                             {r.chatId != null && (
                               <button
                                 type="button"
@@ -304,7 +323,7 @@ export function ScheduleSettings() {
                       </ul>
                     )}
                   </div>
-                )}
+                </Reveal>
               </li>
             );
           })}

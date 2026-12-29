@@ -558,6 +558,28 @@ describe("the price line (moved from the model picker, Task U4)", () => {
   });
 });
 
+describe("another tab", () => {
+  it("a size typed on one tab that cannot be sent does not come along to the other", async () => {
+    await load({ prefs: prefs({ advancedOpen: true }) });
+    useStudio.getState().chooseModel("image", "thisComputer", klein.id);
+    useStudio.getState().chooseModel("video", "thisComputer", wan.id);
+    let view: RenderResult | null = null;
+    await act(async () => {
+      view = render(<SettingsPanel tab="image" />);
+    });
+    await flush();
+    const width = () => screen.getByRole<HTMLInputElement>("spinbutton", { name: "Width" });
+    fireEvent.change(width(), { target: { value: "7" } });
+    expect(Object.keys(useStudio.getState().invalid.image)).toEqual(["size"]);
+    await act(async () => {
+      view!.rerender(<SettingsPanel tab="video" />);
+    });
+    await flush();
+    expect(width().value).toBe("");
+    expect(Object.values(useStudio.getState().invalid.video ?? {}).filter(Boolean)).toEqual([]);
+  });
+});
+
 describe("localClipSize", () => {
   it("follows the shape and resolution on the model's multiple and longest side", () => {
     expect(localClipSize(wan, { resolution: "480p" })).toEqual({ w: 832, h: 480 });

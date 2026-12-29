@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::{RepoFile, bits_per_weight, quant_label};
 use crate::sd::FileFacts;
+use crate::sd::candidates::{group_key, packed_by_name};
 use crate::sd::companions::{Companion, CompanionTable};
 use crate::sd::detect::SdVersion;
 use crate::sd::inspect::{FileKind, Layout};
@@ -412,18 +413,6 @@ fn takes_second_file(version: SdVersion) -> bool {
         .into_iter()
         .filter_map(recipe_by_id)
         .any(|r| r.slot(SlotId::UncondDiffusionModel).is_some())
-}
-
-/// Bits per weight of a quantisation label, for ranking an offer by precision: the table's
-/// ([`bits_per_weight`]), and for the plain `Q3_K`, `Q4_K` and `Q5_K` a repository may name
-/// its files by (the table holds their `_M` forms) those of the `_M` label.
-fn offer_bits(label: &str) -> Option<f32> {
-    bits_per_weight(label).or_else(|| match label {
-        "Q3_K" => bits_per_weight("Q3_K_M"),
-        "Q4_K" => bits_per_weight("Q4_K_M"),
-        "Q5_K" => bits_per_weight("Q5_K_M"),
-        _ => None,
-    })
 }
 
 /// The folders a repository path is in, outermost first.
@@ -827,11 +816,26 @@ impl Planner<'_, '_> {
     }
 
     /// Rule 3's repo source: a listed file whose facts, or else whose name, say it fills the
-    /// slot, with a SHA-256, not a shard; the smallest, then the main file's quant label.
-    /// A file the table knows by its SHA-256 as a companion that does not suit the version
-    /// is left out: a repo can hold another version's VAE.
+    /// slot, with a SHA-256, not a shard; the table's default for the slot in any precision
+    /// first (by SHA-256 or by file name: Comfy-Org's Wan 2.1 repo also holds two smaller VAEs
+    /// for transparent video), then the smallest, then the main file's quant label. A file the
+    /// table knows by its SHA-256 as a companion that does not suit the version is left out: a
+    /// repo can hold another version's VAE. So is a file known by its name alone that the name
+    /// says is packed for another program, which a read header would have refused.
     fn repo_pick(&self, slot: SlotId) -> Option<&RepoFile> {
         let main_quant = self.main_quant();
+        let name_key = |path: &str| group_key(path.rsplit('/').next().unwrap_or(path));
+        let default = self
+            .default_companion(slot)
+            .map(|c| (c.sha256.as_str(), name_key(&c.path)));
+        let is_default = |f: &RepoFile| {
+            default.as_ref().is_some_and(|(sha, key)| {
+                f.sha256
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(sha))
+                    || name_key(&f.path) == *key
+            })
+        };
         self.input
             .listing
             .iter()
@@ -841,14 +845,21 @@ impl Planner<'_, '_> {
                 };
                 let says = match self.input.listing_facts.get(&f.path) {
                     Some(facts) => facts.kind == FileKind::Extra { slot },
-                    None => companion_of(f) == Some(slot),
+                    None => companion_of(f) == Some(slot) && !packed_by_name(&f.path),
                 };
                 let other_versions = self.companion_version.is_some()
                     && self.rows_with_sha(sha).next().is_some()
                     && !self.rows_with_sha(sha).any(|c| self.suits(c, slot));
                 says && !other_versions && !self.is_own(&f.path) && !is_shard(&f.path)
             })
-            .min_by_key(|f| (f.size, quant_label(&f.path) != main_quant, &f.path))
+            .min_by_key(|f| {
+                (
+                    !is_default(f),
+                    f.size,
+                    quant_label(&f.path) != main_quant,
+                    &f.path,
+                )
+            })
     }
 
     /// What the main file's repository offers for the missing `slot` (D9.2): for Ideogram 4's
@@ -879,7 +890,7 @@ impl Planner<'_, '_> {
             return None;
         }
         let main_label = quant_label(&main.path);
-        let main_bits = main_label.as_deref().and_then(offer_bits);
+        let main_bits = main_label.as_deref().and_then(bits_per_weight);
         let hundredths = |bits: f32| (bits * 100.0).round() as i64;
         self.input
             .listing
@@ -900,7 +911,7 @@ impl Planner<'_, '_> {
                 let label = quant_label(&f.path);
                 // How far its bits per weight are from the main file's, and its own (the
                 // better one wins a tie): both unknown where a label gives none.
-                let (away, better) = match (main_bits, label.as_deref().and_then(offer_bits)) {
+                let (away, better) = match (main_bits, label.as_deref().and_then(bits_per_weight)) {
                     (Some(main), Some(own)) => (
                         (hundredths(own) - hundredths(main)).abs(),
                         std::cmp::Reverse(hundredths(own)),
@@ -2753,6 +2764,141 @@ mod tests {
             (hub_path(&p, SlotId::T5xxl), source(&p, SlotId::Vae)),
             ("enc.gguf", PartSource::Companion)
         );
+    }
+
+    /// A recorded Hub listing's files.
+    fn recorded(json: &str) -> Vec<RepoFile> {
+        let v: serde_json::Value = serde_json::from_str(json).unwrap();
+        v["siblings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| RepoFile {
+                path: f["rfilename"].as_str().unwrap().into(),
+                size: f["size"].as_u64().unwrap_or_default(),
+                sha256: f["lfs"]["sha256"].as_str().map(str::to_string),
+            })
+            .collect()
+    }
+
+    /// Comfy-Org's Wan 2.1 repo holds Wan's VAE and two slightly smaller ones that decode a
+    /// transparent video's colour and mask: the table's default is taken, not the smallest.
+    #[test]
+    fn the_repos_copy_of_the_default_companion_beats_a_smaller_file() {
+        let p = plan(
+            main_hub(
+                "Comfy-Org/Wan-2.1",
+                "split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors",
+                "wan21-t2v-1.3b",
+            ),
+            "wan21-t2v",
+            &recorded(include_str!(
+                "../../tests/fixtures/hf/repo-comfy-wan-2.1.json"
+            )),
+            &[],
+        );
+        assert_eq!(
+            (source(&p, SlotId::Vae), hub_path(&p, SlotId::Vae)),
+            (PartSource::Repo, "split_files/vae/wan_2.1_vae.safetensors")
+        );
+        // Not the table's default: the smallest.
+        assert_eq!(
+            hub_path(&p, SlotId::T5xxl),
+            "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+        );
+
+        // LLaDA-Image's repo holds two connectors, of which editing needs the larger; its text
+        // encoder's precisions are one file, and the smallest is taken.
+        let known = |id: &str| {
+            let c = companion(id);
+            rf_sha(&c.path, c.size, &c.sha256)
+        };
+        let listing = [
+            known("llada-image-connectors"),
+            known("llada-image-connectors-edit"),
+            known("llada-image-te-q8"),
+            known("llada-image-te-q4k"),
+        ];
+        let extra = |slot| FileFacts {
+            kind: FileKind::Extra { slot },
+            facts: MatchFacts::default(),
+            parameters: 1,
+            format: FileFormat::Safetensors,
+        };
+        let listing_facts = listing
+            .iter()
+            .map(|f| {
+                let slot = if f.path.contains("connectors") {
+                    SlotId::EmbeddingsConnectors
+                } else {
+                    SlotId::Llm
+                };
+                (f.path.clone(), extra(slot))
+            })
+            .collect();
+        let p = plan_given(
+            &lone(SdVersion::LladaImage, "llada-image-Q4_K.gguf"),
+            "llada-image",
+            With {
+                listing: &listing,
+                listing_facts,
+                ..With::default()
+            },
+        );
+        assert_eq!(
+            (
+                hub_path(&p, SlotId::EmbeddingsConnectors),
+                hub_path(&p, SlotId::Llm)
+            ),
+            (
+                "llada-image-connectors-edit.safetensors",
+                "llada-image-text_encoder-q4_K.gguf"
+            )
+        );
+    }
+
+    /// The smallest encoder of these repos is packed in ComfyUI's 4-bit blocks, which the engine
+    /// does not read, and no header is read for a companion its name says.
+    #[test]
+    fn an_encoder_packed_for_another_program_is_never_taken_by_name() {
+        let z_image = plan(
+            main_hub(
+                "Comfy-Org/z_image_turbo",
+                "split_files/diffusion_models/z_image_turbo_bf16.safetensors",
+                "z-image-turbo",
+            ),
+            "z-image-turbo",
+            &recorded(include_str!(
+                "../../tests/fixtures/hf/repo-comfy-z-image-turbo.json"
+            )),
+            &[],
+        );
+        assert_eq!(
+            hub_path(&z_image, SlotId::Llm),
+            "split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors"
+        );
+        let klein = |listing: &[RepoFile]| {
+            plan(
+                main_hub(
+                    "Comfy-Org/flux2-klein-4B",
+                    "split_files/diffusion_models/flux-2-klein-4b.safetensors",
+                    "flux2-klein-4b",
+                ),
+                "flux2-klein-4b",
+                listing,
+                &[],
+            )
+        };
+        let mut listing = recorded(include_str!(
+            "../../tests/fixtures/hf/repo-comfy-flux-2-klein-4b.json"
+        ));
+        assert_eq!(
+            hub_path(&klein(&listing), SlotId::Llm),
+            "split_files/text_encoders/qwen_3_4b.safetensors"
+        );
+        // Nothing but the packed one: the table's.
+        listing.retain(|f| !f.path.ends_with("/qwen_3_4b.safetensors"));
+        assert_eq!(source(&klein(&listing), SlotId::Llm), PartSource::Companion);
     }
 
     /// Comfy-Org's Wan 2.2 repo holds both VAEs: a known companion that does not suit the

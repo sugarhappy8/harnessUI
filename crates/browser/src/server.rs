@@ -219,6 +219,20 @@ fn element_words(info: &ElementInfo) -> String {
     }
 }
 
+/// The card's line for what a control says besides its label (an `aria-label` may hide the
+/// words on it), or nothing.
+fn also_says(info: &ElementInfo) -> String {
+    let beyond = info.beyond_label();
+    if beyond.is_empty() {
+        return String::new();
+    }
+    let texts: Vec<String> = beyond
+        .iter()
+        .map(|t| format!("\"{}\"", crate::snapshot::clean_text(t, 300)))
+        .collect();
+    format!("\nIt also says: {}", texts.join(", "))
+}
+
 /// The submit intent for an action with `reason` on an element described by `info`, in
 /// a frame of `origin`: a form's action and method when there is a form, else the frame's
 /// own origin with any method.
@@ -265,6 +279,18 @@ fn fill_kind(info: &ElementInfo) -> Option<&'static str> {
 /// Whether an element is still the kind of field a fill was approved for.
 fn still_fillable_as(kind: Option<&str>, info: &ElementInfo) -> bool {
     kind.is_some() && fill_kind(info) == kind
+}
+
+/// What became of a checkbox or radio button that was to be `want`, read back after the
+/// click (`None`: it could not be).
+fn check_words(want: bool, now: Option<bool>) -> &'static str {
+    match (want, now) {
+        (true, Some(true)) => "checked",
+        (false, Some(false)) => "unchecked",
+        (true, Some(false)) => "clicked, but it is still unchecked",
+        (false, Some(true)) => "clicked, but it is still checked",
+        (_, None) => "clicked, but whether it is checked now could not be read",
+    }
 }
 
 /// Told to the model when it asks for a clipboard shortcut.
@@ -549,6 +575,28 @@ impl BrowserServer {
         }
     }
 
+    /// Tests only: crashes the renderers of the active tab's cross-site frames.
+    #[cfg(feature = "test-hooks")]
+    pub async fn crash_frames(&self) {
+        let Some(b) = self.running().await else {
+            return;
+        };
+        let sessions: Vec<String> = {
+            let s = b.lock();
+            let tab = s.active_for(s.chat_id);
+            s.sessions
+                .iter()
+                .filter(|(_, i)| {
+                    i.kind == crate::session::TargetKind::Frame && Some(&i.tab) == tab.as_ref()
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for session in sessions {
+            b.cdp.send_nowait("Page.crash", json!({}), Some(&session));
+        }
+    }
+
     /// Tests only: how many tabs are open.
     #[cfg(feature = "test-hooks")]
     pub async fn tab_count(&self) -> usize {
@@ -761,7 +809,8 @@ impl BrowserServer {
         let what = element_words(&info);
         let host = host_of(&origin);
         let mut preview = format!(
-            "Click the {what}\nPage: {}\nSite: {origin}",
+            "Click the {what}{}\nPage: {}\nSite: {origin}",
+            also_says(&info),
             one_line(&href, 500)
         );
         if let Some((x, y)) = point {
@@ -1017,7 +1066,8 @@ impl BrowserServer {
             .map(element_words)
             .unwrap_or_else(|| "page".into());
         let mut preview = format!(
-            "Press {shown_key} on the {target_words}\nPage: {}\nSite: {origin}",
+            "Press {shown_key} on the {target_words}{}\nPage: {}\nSite: {origin}",
+            info.map(also_says).unwrap_or_default(),
             one_line(&href, 500)
         );
         if frame != tab {
@@ -1667,7 +1717,23 @@ impl BrowserServer {
                         }
                         _ => {
                             let (x, y) = b.point_of(&target).await?;
-                            b.check_not_covered(tab, &target, x, y).await?;
+                            let hit = b.check_not_covered(tab, &target, x, y).await?;
+                            if hit != target {
+                                // Something inside the element takes the click. It may be a
+                                // control of its own, which the card said nothing about.
+                                let (inner, _) = b.element_info(&hit).await?;
+                                let typed = b.lock().typed_on(tab);
+                                if (action.risk == Risk::Normal
+                                    && intent::click_intent(&inner, typed).is_some())
+                                    || (action.keep_asking.is_none()
+                                        && intent::click_keeps_asking(&inner).is_some())
+                                {
+                                    return Err(format!(
+                                        "Refused: a click there presses the {} inside that element, which has to be approved as such. Click that one instead.",
+                                        element_words(&inner)
+                                    ));
+                                }
+                            }
                             (x, y)
                         }
                     };
@@ -1698,8 +1764,9 @@ impl BrowserServer {
                     {
                         return Err(LABEL_CHANGED.into());
                     }
-                    b.type_into(tab, &target, text, clear).await?;
+                    // Marked first: a call that fails or is stopped may have typed already.
                     mark_typed(b, tab);
+                    b.type_into(tab, &target, text, clear).await?;
                     let mut msg = format!(
                         "Typed {} character(s) into the {}.",
                         text.chars().count(),
@@ -1716,43 +1783,91 @@ impl BrowserServer {
                 }
                 "browser_fill_form" => {
                     let fields = p.get("fields").and_then(Value::as_array).cloned().unwrap_or_default();
-                    let mut done = Vec::new();
-                    for f in &fields {
-                        let target = target_from(f).ok_or("internal error: a field was not approved")?;
-                        check_origin(target.session.clone(), target.frame_id.clone()).await?;
-                        let value = f.get("value").and_then(Value::as_str).unwrap_or("");
-                        let r = f.get("ref").and_then(Value::as_str).unwrap_or("?");
-                        let kind = f.get("kind").and_then(Value::as_str);
-                        // The page may have turned the field into something else since the
-                        // card was shown (a checkbox into a submit button, say).
-                        let (info, checked) = b.element_info(&target).await?;
-                        if !still_fillable_as(kind, &info) {
-                            return Err(format!(
-                                "Refused: {r} is now a {}, not the field that was approved. Take a new snapshot.",
-                                element_words(&info)
-                            ));
-                        }
-                        match kind {
-                            Some("check") => {
-                                let want = matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "on" | "yes" | "1" | "checked");
-                                if checked != Some(want) {
-                                    let (x, y) = b.point_of(&target).await?;
-                                    b.check_not_covered(tab, &target, x, y).await?;
-                                    b.click_element(tab, &target, x, y).await?;
+                    let mut done: Vec<String> = Vec::new();
+                    // Radio buttons to clear, and their place in `done`: only choosing another
+                    // one of the group does that, which a later field may do.
+                    let mut to_clear: Vec<(usize, &str, RefTarget)> = Vec::new();
+                    let filled: Result<(), String> = async {
+                        for f in &fields {
+                            let target = target_from(f).ok_or("internal error: a field was not approved")?;
+                            check_origin(target.session.clone(), target.frame_id.clone()).await?;
+                            let value = f.get("value").and_then(Value::as_str).unwrap_or("");
+                            let r = f.get("ref").and_then(Value::as_str).unwrap_or("?");
+                            let kind = f.get("kind").and_then(Value::as_str);
+                            // The page may have turned the field into something else since the
+                            // card was shown (a checkbox into a submit button, say).
+                            let (info, checked) = b.element_info(&target).await?;
+                            if !still_fillable_as(kind, &info) {
+                                return Err(format!(
+                                    "Refused: {r} is now a {}, not the field that was approved. Take a new snapshot.",
+                                    element_words(&info)
+                                ));
+                            }
+                            let want = kind == Some("check")
+                                && matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "on" | "yes" | "1" | "checked");
+                            if kind == Some("check") && !want && checked == Some(true) && info.input_type == "radio" {
+                                to_clear.push((done.len(), r, target));
+                                done.push(format!("{r}: still checked"));
+                                continue;
+                            }
+                            // Marked before each field changes: a fill that fails or is stopped
+                            // later leaves what it filled on the page.
+                            mark_typed(b, tab);
+                            match kind {
+                                Some("check") => {
+                                    let mut now = checked;
+                                    if checked != Some(want) {
+                                        let (x, y) = b.point_of(&target).await?;
+                                        b.check_not_covered(tab, &target, x, y).await?;
+                                        b.click_element(tab, &target, x, y).await?;
+                                        // The page may undo the click, or react by replacing
+                                        // the field.
+                                        now = b.element_info(&target).await.ok().and_then(|(_, c)| c);
+                                    }
+                                    done.push(format!("{r}: {}", check_words(want, now)));
                                 }
-                                done.push(format!("{r}: {}", if want { "checked" } else { "unchecked" }));
+                                Some("select") => {
+                                    b.select_option(&target, value).await?;
+                                    done.push(format!("{r}: chose \"{}\"", crate::snapshot::clean_text(value, 60)));
+                                }
+                                _ => {
+                                    b.type_into(tab, &target, value, true).await?;
+                                    done.push(format!("{r}: typed {} character(s)", value.chars().count()));
+                                }
                             }
-                            Some("select") => {
-                                b.select_option(&target, value).await?;
-                                done.push(format!("{r}: chose \"{}\"", crate::snapshot::clean_text(value, 60)));
-                            }
-                            _ => {
-                                b.type_into(tab, &target, value, true).await?;
-                                done.push(format!("{r}: typed {} character(s)", value.chars().count()));
-                            }
+                        }
+                        Ok(())
+                    }
+                    .await;
+                    if let Err(e) = filled {
+                        for (at, ..) in to_clear.iter().rev() {
+                            done.remove(*at);
+                        }
+                        if done.is_empty() {
+                            return Err(e);
+                        }
+                        return Err(format!(
+                            "{e}\nThe {} field(s) before it were already filled:\n{}",
+                            done.len(),
+                            done.join("\n")
+                        ));
+                    }
+                    let mut stuck: Vec<&str> = Vec::new();
+                    for (at, r, target) in to_clear {
+                        let now = b.element_info(&target).await.ok().and_then(|(_, c)| c);
+                        match now {
+                            Some(true) => stuck.push(r),
+                            Some(false) => done[at] = format!("{r}: unchecked"),
+                            None => done[at] = format!("{r}: whether it is checked now could not be read"),
                         }
                     }
-                    mark_typed(b, tab);
+                    if !stuck.is_empty() {
+                        let errors: Vec<String> = stuck
+                            .iter()
+                            .map(|r| format!("{r} is a radio button, which a click cannot clear. Choose another option of its group instead."))
+                            .collect();
+                        return Err(format!("{}\nThe fields are now:\n{}", errors.join("\n"), done.join("\n")));
+                    }
                     Ok(ToolOutput::text(format!("Filled {} field(s):\n{}", done.len(), done.join("\n"))))
                 }
                 "browser_press_key" => {
@@ -1784,12 +1899,13 @@ impl BrowserServer {
                         return Err(LABEL_CHANGED.into());
                     }
                     let (nav, stop) = seqs(b, tab);
-                    b.press(tab, &press).await?;
                     // A character typed into a field is typing (D8: a button or Enter
-                    // after typing on the page asks).
+                    // after typing on the page asks). Marked first: a call that fails or is
+                    // stopped may have typed already.
                     if press.text.is_some() && info.is_some_and(|i| i.is_editable || i.opaque_frame) {
                         mark_typed(b, tab);
                     }
+                    b.press(tab, &press).await?;
                     let navigated = b.settle_after_action(tab, nav, stop, cancel).await?;
                     self.after_action(
                         b,

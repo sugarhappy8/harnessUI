@@ -50,11 +50,13 @@ export const useBooks = create<BooksState>()((set) => ({
       const books = await voiceApi.voiceBooks();
       set((s) => ({
         loaded: true,
+        error: null,
         books,
         selectedId: s.selectedId && books.some((b) => b.id === s.selectedId) ? s.selectedId : (books[0]?.id ?? null),
       }));
     } catch (e) {
-      set({ error: toErrorInfo(e), loaded: true });
+      // Not loaded: read again on Try again, or the next time the view opens.
+      set({ error: toErrorInfo(e) });
     }
   },
 

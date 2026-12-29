@@ -44,6 +44,9 @@ pub const IDLE_CHECK_EVERY: Duration = Duration::from_secs(10);
 /// Maximum context passed to an embedding or reranking server.
 pub const MAX_LIBRARY_CTX: u32 = 8192;
 const STOP_WAIT: Duration = Duration::from_secs(10);
+/// How often one request may lose its place on the card before it runs on the processor.
+const GIVE_WAY_RETRIES: u32 = 3;
+const GAVE_WAY: &str = "the library engine gave way to the chat model";
 
 /// Which role a [`LibraryEngine`] instance serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -132,8 +135,9 @@ struct Slot {
     on_card: bool,
     stop: CancellationToken,
     ended: watch::Receiver<bool>,
-    base_url: String,
-    api_key: String,
+    /// Its address and key, once it answers. A slot is taken before its server starts, so a
+    /// stop finds one that is still starting.
+    running: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -142,6 +146,21 @@ struct State {
     busy: u32,
     last_use_ms: i64,
     slot: Option<Slot>,
+    /// How many [`StartsHeld`] live: while any does, nothing new starts.
+    starts_held: u32,
+    /// How often the engine was stopped ([`LibraryEngine::stop`]): a request that came before
+    /// a stop starts nothing after it.
+    stops: u64,
+    /// How often the engine was asked to leave the card, on it or not: a start that read the
+    /// card before the last time reads it again.
+    gave_way: u64,
+}
+
+impl State {
+    /// Whether a request that came when `stops` was `stops_seen` may no longer start a server.
+    fn refuses(&self, stops_seen: u64) -> bool {
+        self.stops != stops_seen || self.starts_held > 0
+    }
 }
 
 struct Shared {
@@ -180,6 +199,33 @@ impl Shared {
             st.slot = None;
         }
     }
+}
+
+/// While it lives, the engine starts nothing new ([`LibraryEngine::hold_starts`]).
+#[must_use = "new starts are refused only while this lives"]
+pub struct StartsHeld(Arc<Shared>);
+
+impl Drop for StartsHeld {
+    fn drop(&mut self) {
+        let mut st = self.0.state();
+        st.starts_held = st.starts_held.saturating_sub(1);
+    }
+}
+
+/// A running server as one request uses it.
+struct Live {
+    base_url: String,
+    api_key: String,
+    stop: CancellationToken,
+}
+
+/// Why a request got no server.
+enum NoServer {
+    /// The engine was stopped, or its starts are held.
+    Stopped,
+    /// It left the card for a chat model or a Studio job: placed afresh, it may start again.
+    GaveWay,
+    Failed(AppError),
 }
 
 /// One managed library engine (either embed or rerank).
@@ -221,92 +267,180 @@ impl LibraryEngine {
         )
     }
 
-    /// Stops the server if it is currently running on the graphics card.
+    /// Stops the server if it is running, or starting, on the graphics card.
     pub async fn stop_if_on_card(&self) {
         let ended = {
-            let st = self.shared.state();
+            let mut st = self.shared.state();
+            st.gave_way = st.gave_way.wrapping_add(1);
             st.slot.as_ref().filter(|s| s.on_card).map(|s| {
                 s.stop.cancel();
                 s.ended.clone()
             })
         };
-        if let Some(mut rx) = ended {
-            let _ = tokio::time::timeout(STOP_WAIT, rx.wait_for(|done| *done)).await;
-        }
+        wait_ended(ended).await;
     }
 
-    /// Stops the server unconditionally.
+    /// Stops the server unconditionally. A request on its way ends as stopped; the engine
+    /// starts again at its next use.
     pub async fn stop(&self) {
         let ended = {
-            let st = self.shared.state();
+            let mut st = self.shared.state();
+            st.stops = st.stops.wrapping_add(1);
             st.slot.as_ref().map(|s| {
                 s.stop.cancel();
                 s.ended.clone()
             })
         };
-        if let Some(mut rx) = ended {
-            let _ = tokio::time::timeout(STOP_WAIT, rx.wait_for(|done| *done)).await;
+        wait_ended(ended).await;
+    }
+
+    /// Refuses new starts while the returned guard lives (an update, a restore, or a model
+    /// being removed). It stops nothing itself.
+    pub fn hold_starts(&self) -> StartsHeld {
+        self.shared.state().starts_held += 1;
+        StartsHeld(Arc::clone(&self.shared))
+    }
+
+    /// Refuses new starts from now on (the app quits).
+    pub fn hold_starts_for_good(&self) {
+        self.shared.state().starts_held += 1;
+    }
+
+    /// The server for `launch`: the one that runs, or a new one. One that gave way while it
+    /// started is placed afresh, in the end on the processor (`give_ways` counts them).
+    async fn ensure_running(
+        &self,
+        launch: &LibraryLaunch,
+        stops_seen: u64,
+        give_ways: &mut u32,
+    ) -> Result<Live, NoServer> {
+        loop {
+            let may_use_card = *give_ways < GIVE_WAY_RETRIES;
+            match self.find_or_start(launch, stops_seen, may_use_card).await {
+                Err(NoServer::GaveWay) if may_use_card => *give_ways += 1,
+                other => return other,
+            }
         }
     }
 
-    /// Ensures a server for `launch` is running and returns `(base_url, api_key)`.
-    async fn ensure_running(&self, launch: &LibraryLaunch) -> AppResult<(String, String)> {
-        // Reuse if already running with the same model key.
-        {
+    async fn find_or_start(
+        &self,
+        launch: &LibraryLaunch,
+        stops_seen: u64,
+        may_use_card: bool,
+    ) -> Result<Live, NoServer> {
+        let old_ended = {
             let mut st = self.shared.state();
-            if let Some(res) = st
+            if st.refuses(stops_seen) {
+                return Err(NoServer::Stopped);
+            }
+            // Reuse if already running with the same model key.
+            let live = st
                 .slot
                 .as_ref()
                 .filter(|slot| slot.model_key == launch.key && !slot.stop.is_cancelled())
-                .map(|slot| (slot.base_url.clone(), slot.api_key.clone()))
-            {
+                .and_then(|slot| {
+                    let (base_url, api_key) = slot.running.clone()?;
+                    Some(Live {
+                        base_url,
+                        api_key,
+                        stop: slot.stop.clone(),
+                    })
+                });
+            if let Some(live) = live {
                 st.last_use_ms = self.shared.clock.now_ms();
-                return Ok(res);
+                return Ok(live);
             }
-        }
-
-        // Different model or dead slot: stop old server first.
-        self.stop().await;
-
-        let card_info = self.card.now().await;
-        let on_card = matches!(
-            place(&card_info, launch.bytes, RunOn::Auto),
-            Placement::Card
-        );
-
-        let mut try_launch = launch.clone();
-        try_launch.on_card = on_card;
-        let server = match self.servers.start(&try_launch).await {
-            Ok(s) => s,
-            Err(_) if on_card => {
-                // Retry once on CPU if GPU launch failed.
-                try_launch.on_card = false;
-                self.servers.start(&try_launch).await?
-            }
-            Err(e) => return Err(e),
+            // Different model or dead slot: stop old server first.
+            st.slot.as_ref().map(|slot| {
+                slot.stop.cancel();
+                slot.ended.clone()
+            })
         };
+        wait_ended(old_ended).await;
 
-        let base_url = server.base_url();
-        let api_key = server.api_key();
+        let gave_way_seen = self.shared.state().gave_way;
+        let on_card = may_use_card && {
+            let card_info = self.card.now().await;
+            matches!(
+                place(&card_info, launch.bytes, RunOn::Auto),
+                Placement::Card
+            )
+        };
+        match self.start(launch, on_card, stops_seen, gave_way_seen).await {
+            // Retry once on CPU if GPU launch failed.
+            Err(NoServer::Failed(_)) if on_card => {
+                self.start(launch, false, stops_seen, gave_way_seen).await
+            }
+            other => other,
+        }
+    }
+
+    /// Starts `launch` in a new slot, with its watcher.
+    async fn start(
+        &self,
+        launch: &LibraryLaunch,
+        on_card: bool,
+        stops_seen: u64,
+        gave_way_seen: u64,
+    ) -> Result<Live, NoServer> {
         let stop = CancellationToken::new();
         let (ended_tx, ended_rx) = watch::channel(false);
         let seq = {
             let mut st = self.shared.state();
+            if st.refuses(stops_seen) {
+                return Err(NoServer::Stopped);
+            }
+            if on_card && st.gave_way != gave_way_seen {
+                return Err(NoServer::GaveWay);
+            }
             st.seq += 1;
-            let seq = st.seq;
-            st.last_use_ms = self.shared.clock.now_ms();
             st.slot = Some(Slot {
-                seq,
+                seq: st.seq,
                 model_key: launch.key.clone(),
-                on_card: try_launch.on_card,
+                on_card,
                 stop: stop.clone(),
                 ended: ended_rx,
-                base_url: base_url.clone(),
-                api_key: api_key.clone(),
+                running: None,
             });
-            seq
+            st.seq
         };
 
+        let launch = LibraryLaunch {
+            on_card,
+            ..launch.clone()
+        };
+        let started = tokio::select! {
+            biased;
+            () = stop.cancelled() => None,
+            started = self.servers.start(&launch) => Some(started),
+        };
+        let server = match started {
+            Some(Ok(server)) => server,
+            not_started => {
+                self.shared.ended(seq);
+                let _ = ended_tx.send(true);
+                return Err(match not_started {
+                    Some(Err(e)) => NoServer::Failed(e),
+                    _ if self.shared.state().refuses(stops_seen) => NoServer::Stopped,
+                    _ => NoServer::GaveWay,
+                });
+            }
+        };
+
+        let live = Live {
+            base_url: server.base_url(),
+            api_key: server.api_key(),
+            stop: stop.clone(),
+        };
+        {
+            let mut st = self.shared.state();
+            st.last_use_ms = self.shared.clock.now_ms();
+            if let Some(slot) = st.slot.as_mut().filter(|s| s.seq == seq) {
+                slot.running = Some((live.base_url.clone(), live.api_key.clone()));
+            }
+        }
+        // It stops the server at once if it was told to stop meanwhile.
         tokio::spawn(watch_server(
             Arc::downgrade(&self.shared),
             server,
@@ -314,10 +448,11 @@ impl LibraryEngine {
             stop,
             ended_tx,
         ));
-        Ok((base_url, api_key))
+        Ok(live)
     }
 
-    /// Runs one embeddings batch against `model`. Retries once if the server crashed mid-call.
+    /// Runs one embeddings batch against `model`. Retries once if the server crashed mid-call,
+    /// and again when it gave way to a chat model or a Studio job, but not after a stop.
     pub async fn embed_batch(
         &self,
         model: &InstalledEmbedModel,
@@ -326,6 +461,7 @@ impl LibraryEngine {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
+        let stops_seen = self.shared.state().stops;
         let _guard = self.gate.lock().await;
         let launch = LibraryLaunch {
             role: self.role,
@@ -337,32 +473,43 @@ impl LibraryEngine {
             on_card: false,
         };
         let _busy = BusyMark::enter(&self.shared);
-        for attempt in 0..2 {
-            let (base_url, api_key) = self
-                .ensure_running(&launch)
+        let mut give_ways = 0;
+        let mut restarted = false;
+        loop {
+            let live = self
+                .ensure_running(&launch, stops_seen, &mut give_ways)
                 .await
-                .map_err(|e| EmbedCallError::Failed(e.message))?;
-            match self
-                .servers
-                .embed(&base_url, &api_key, texts, DEFAULT_TIMEOUT)
-                .await
-            {
-                Ok(vecs) => {
+                .map_err(|e| match e {
+                    NoServer::Stopped => EmbedCallError::Stopped,
+                    NoServer::GaveWay => EmbedCallError::CannotStart(GAVE_WAY.into()),
+                    NoServer::Failed(e) => EmbedCallError::CannotStart(e.message),
+                })?;
+            let asked = tokio::select! {
+                biased;
+                () = live.stop.cancelled() => None,
+                asked = self.servers.embed(
+                    &live.base_url,
+                    &live.api_key,
+                    texts,
+                    DEFAULT_TIMEOUT,
+                ) => Some(asked),
+            };
+            match asked {
+                Some(Ok(vecs)) => {
                     self.shared.state().last_use_ms = self.shared.clock.now_ms();
                     return Ok(vecs);
                 }
-                Err(EmbedError::InputTooLong) => return Err(EmbedCallError::InputTooLong),
-                Err(EmbedError::Transport(_)) if attempt == 0 => {
-                    // Server may have exited or given way; restart once.
-                    self.stop().await;
-                    continue;
+                Some(Err(EmbedError::InputTooLong)) => return Err(EmbedCallError::InputTooLong),
+                // Told to stop: `ensure_running` tells a stop from giving way.
+                None => give_ways += 1,
+                Some(Err(EmbedError::Transport(_))) if !restarted => {
+                    // Server may have exited; restart once.
+                    live.stop.cancel();
+                    restarted = true;
                 }
-                Err(e) => return Err(EmbedCallError::Failed(e.to_string())),
+                Some(Err(e)) => return Err(EmbedCallError::Failed(e.to_string())),
             }
         }
-        Err(EmbedCallError::Failed(
-            "the library engine could not finish the request".into(),
-        ))
     }
 
     /// Scores `docs` against `query` using `model`.
@@ -375,6 +522,7 @@ impl LibraryEngine {
         if docs.is_empty() {
             return Ok(Vec::new());
         }
+        let stops_seen = self.shared.state().stops;
         let _guard = self.gate.lock().await;
         let launch = LibraryLaunch {
             role: self.role,
@@ -386,10 +534,17 @@ impl LibraryEngine {
             on_card: false,
         };
         let _busy = BusyMark::enter(&self.shared);
-        let (base_url, api_key) = self.ensure_running(&launch).await.map_err(|e| e.message)?;
+        let live = self
+            .ensure_running(&launch, stops_seen, &mut 0)
+            .await
+            .map_err(|e| match e {
+                NoServer::Stopped => "the library engine was stopped".to_owned(),
+                NoServer::GaveWay => GAVE_WAY.to_owned(),
+                NoServer::Failed(e) => e.message,
+            })?;
         let res = self
             .servers
-            .rerank(&base_url, &api_key, query, docs, DEFAULT_TIMEOUT)
+            .rerank(&live.base_url, &live.api_key, query, docs, DEFAULT_TIMEOUT)
             .await
             .map_err(|e| e.to_string())?;
         self.shared.state().last_use_ms = self.shared.clock.now_ms();
@@ -413,6 +568,14 @@ impl Drop for BusyMark<'_> {
         let mut st = self.0.state();
         st.busy = st.busy.saturating_sub(1);
         st.last_use_ms = self.0.clock.now_ms();
+    }
+}
+
+/// Waits for a server's end, at most [`STOP_WAIT`]. An error is the sender gone: its process
+/// is gone too.
+async fn wait_ended(ended: Option<watch::Receiver<bool>>) {
+    if let Some(mut ended) = ended {
+        let _ = tokio::time::timeout(STOP_WAIT, ended.wait_for(|done| *done)).await;
     }
 }
 
@@ -463,6 +626,15 @@ impl LibraryEngines {
     pub async fn stop_if_on_card(&self) {
         self.embed.stop_if_on_card().await;
         self.rerank.stop_if_on_card().await;
+    }
+
+    pub fn hold_starts(&self) -> [StartsHeld; 2] {
+        [self.embed.hold_starts(), self.rerank.hold_starts()]
+    }
+
+    pub fn hold_starts_for_good(&self) {
+        self.embed.hold_starts_for_good();
+        self.rerank.hold_starts_for_good();
     }
 
     pub async fn stop_all(&self) {
@@ -688,3 +860,7 @@ pub(crate) fn safe_file_label(path: &Path) -> String {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "model.gguf".into())
 }
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

@@ -20,6 +20,9 @@ vi.mock("../lib/ipc", async (importOriginal) => {
     setSetting: vi.fn(async () => undefined),
     firstRunInfo: vi.fn(async () => ({ catalogDate: null, catalogBuiltIn: true, catalogStale: false })),
     updateState: vi.fn(async () => ({ kind: "idle" })),
+    hubTokenStatus: vi.fn(async () => ({ saved: false })),
+    hubClearToken: vi.fn(async () => undefined),
+    getHfEndpoint: vi.fn(async () => null),
     onUpdateState: vi.fn(async () => () => {}),
     exportAllChats: (...args: unknown[]) => exportAllChatsMock(...args),
     onExportProgress: vi.fn(async (cb: (p: ExportProgress) => void) => {
@@ -100,8 +103,8 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
     // window it shrinks, leaving 4.5rem above and below: nothing is drawn past its bottom
     // edge. (The chat's header bar is drawn under every dialog: `#root` is its own stacking
     // layer in styles.css, checked by the settings-pages end-to-end scenario.)
-    expect(classes(dialog)).toContain("max-h-[calc(100vh-9rem)]");
-    expect(classes(dialog)).toContain("h-[41rem]");
+    expect(classes(dialog)).toContain("max-h-[86vh]");
+    expect(classes(dialog)).toContain("h-[48rem]");
     expect(classes(dialog)).not.toContain("h-[40rem]");
     expect(classes(dialog)).not.toContain("h-[34rem]");
   });
@@ -526,5 +529,75 @@ describe("[0.5.0 C2.2] General → Your chats and data", () => {
     await open("general");
     expect(screen.getByRole("button", { name: EXPORT_WORDS.backup })).toBeTruthy();
     expect(screen.getByRole("button", { name: EXPORT_WORDS.restore })).toBeTruthy();
+  });
+});
+
+describe("Settings: links that open another page, or leave Settings", () => {
+  afterEach(() => cleanup());
+  const link = (name: string, detail?: string) =>
+    act(async () => {
+      window.dispatchEvent(new CustomEvent(name, { detail }));
+    });
+
+  it("a link to the page Settings was opened on shows it again, with the whole list", async () => {
+    const dialog = await open("library");
+    await act(async () => {
+      fireEvent.change(within(dialog).getByRole("searchbox"), { target: { value: "voice" } });
+    });
+    await act(async () => {
+      fireEvent.mouseDown(within(dialog).getByRole("tab", { name: "Voice" }), { button: 0 });
+    });
+    expect(screen.getByText("voice page")).toBeTruthy();
+    // The app asks for the page it already has: nothing changes in `initialTab`.
+    await link("app:open-settings", "library");
+    expect(screen.getByText("library page")).toBeTruthy();
+    expect(screen.queryByText("voice page")).toBeNull();
+    expect(within(dialog).getAllByRole("tab")).toHaveLength(SECTIONS.length);
+  });
+
+  it("closes when a page opens Voice, so the views read their settings again", async () => {
+    const onOpenChange = vi.fn();
+    await open("voice", onOpenChange);
+    await link("app:open-voice");
+    expect(onOpenChange).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("opens again with the whole list after a link closed it", async () => {
+    let shown = true;
+    const change = (next: boolean) => {
+      shown = next;
+    };
+    const view = render(<SettingsDialog open onOpenChange={change} initialTab="library" />);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "studio" } });
+    expect(screen.getAllByRole("tab").length).toBeLessThan(SECTIONS.length);
+    await link("app:open-studio");
+    expect(shown).toBe(false);
+    await act(async () => view.rerender(<SettingsDialog open={false} onOpenChange={change} initialTab="library" />));
+    await act(async () => view.rerender(<SettingsDialog open onOpenChange={change} initialTab="library" />));
+    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+    expect(screen.getAllByRole("tab")).toHaveLength(SECTIONS.length);
+  });
+
+  it("says so when the Hugging Face token could not be removed, and keeps saying it is saved", async () => {
+    const ipc = await import("../lib/ipc");
+    vi.mocked(ipc.hubTokenStatus).mockResolvedValue({ saved: true } as never);
+    vi.mocked(ipc.hubClearToken).mockRejectedValueOnce({
+      code: "keychain",
+      message: "The token could not be removed from the system keychain.",
+      nextStep: "Unlock the keychain and try again.",
+      details: "",
+    });
+    await open("huggingface");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    });
+    expect(screen.getByRole("alert").textContent).toContain("The token could not be removed from the system keychain.");
+    expect(screen.getByText("A token is saved.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("A token is saved.")).toBeNull();
   });
 });

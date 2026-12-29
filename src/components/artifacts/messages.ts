@@ -30,8 +30,11 @@ export function cleanText(value: unknown): string {
   if (typeof value !== "string") return "";
   // Cut before anything else: a page can post megabytes.
   const head = value.slice(0, MAX_MESSAGE_CHARS * 8);
-  const oneLine = head.replace(/\s+/g, " ").trim();
-  return oneLine.length > MAX_MESSAGE_CHARS ? `${oneLine.slice(0, MAX_MESSAGE_CHARS - 1)}…` : oneLine;
+  // Half of an emoji (a cut one, or one the page sent) is refused on its way to the app, and the
+  // whole report with it.
+  const oneLine = head.replace(/\p{Surrogate}/gu, "\ufffd").replace(/\s+/g, " ").trim();
+  if (oneLine.length <= MAX_MESSAGE_CHARS) return oneLine;
+  return `${oneLine.slice(0, MAX_MESSAGE_CHARS - 1).replace(/[\ud800-\udbff]$/, "")}…`;
 }
 
 /**

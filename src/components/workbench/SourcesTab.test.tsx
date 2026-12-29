@@ -163,13 +163,13 @@ describe("SourcesTab", () => {
     await act(async () => {
       useSources.getState().requestFocus(7, 2);
     });
-    expect(screen.getByRole("article", { name: "Source 2" }).className).toContain("border-accent");
-    expect(screen.getByRole("article", { name: "Source 1" }).className).not.toContain("border-accent");
+    expect(screen.getByRole("article", { name: "Source 2" }).className).toContain("slab-lit");
+    expect(screen.getByRole("article", { name: "Source 1" }).className).not.toContain("slab-lit");
     // A request for another chat's source changes nothing here.
     await act(async () => {
       useSources.getState().requestFocus(8, 1);
     });
-    expect(screen.getByRole("article", { name: "Source 1" }).className).not.toContain("border-accent");
+    expect(screen.getByRole("article", { name: "Source 1" }).className).not.toContain("slab-lit");
   });
 
   it("renders a library source with Open file and Show in folder and no address or Open in browser (0.6.5 C1.7b)", async () => {

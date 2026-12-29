@@ -9,6 +9,10 @@ import type { ErrorInfo, TurnStreamEvent } from "../lib/types";
 import { useWindowAppearance } from "../lib/useWindowAppearance";
 import { QUICK_ASK } from "../lib/words";
 import { Markdown } from "../components/Markdown";
+import { Changing } from "../components/light/Changing";
+import { WorkingRing } from "../components/light/Marks";
+import { RoomLight } from "../components/light/RoomLight";
+import { Scene } from "../components/light/Scene";
 import { SwitchField } from "../components/ui/SwitchField";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../components/studio/styles";
 
@@ -35,6 +39,9 @@ function toQuickError(err: unknown): ErrorInfo {
   }
   return { code: "error", message: String(err), nextStep: "", details: "" };
 }
+
+/** Send and Stop: as high as the box beside them. */
+const SEND_SIZE = "grid size-[38px] shrink-0 place-items-center rounded-full! p-0!";
 
 /** Floating Quick ask box (560x380) shown over any app. */
 export function QuickAsk() {
@@ -87,8 +94,26 @@ export function QuickAsk() {
 
   useEffect(() => {
     let alive = true;
+    let opened = false;
+    const focusBox = () => requestAnimationFrame(() => inputRef.current?.focus());
+    const applyDefaults = (p: QuickAskOpenedPayload) => {
+      setModelReady(p.modelReady);
+      setModelName(p.modelName);
+      setIncludeCopied(p.includeCopied);
+      if (p.includeCopied) {
+        void refreshClipboard();
+      } else {
+        setCopied(null);
+      }
+    };
     const unlistenPromise = listen<QuickAskOpenedPayload>("quickask-opened", (e) => {
       if (!alive) return;
+      opened = true;
+      // An answer still being written stays, with its Stop button.
+      if (runningRef.current) {
+        focusBox();
+        return;
+      }
       runTokenRef.current += 1;
       clipTokenRef.current += 1;
       const p = e.payload;
@@ -99,18 +124,27 @@ export function QuickAsk() {
       setRunning(false);
       setCopiedAnswer(false);
       window.clearTimeout(copiedTimerRef.current);
-      setModelReady(p.modelReady);
-      setModelName(p.modelName);
-      setIncludeCopied(p.includeCopied);
-      if (p.includeCopied) {
-        void refreshClipboard();
-      } else {
-        setCopied(null);
-      }
-      requestAnimationFrame(() => inputRef.current?.focus());
+      applyDefaults(p);
+      focusBox();
     });
 
+    // The box is made on its first use, and its first `quickask-opened` is sent before this page
+    // listens: it takes the focus by itself and asks for what that event said.
+    focusBox();
+    void (async () => {
+      try {
+        await unlistenPromise;
+        if (!alive || opened) return;
+        const p = await invoke<QuickAskOpenedPayload | undefined>("quickask_opened_state");
+        if (alive && !opened && p) applyDefaults(p);
+      } catch {
+        // The box still works with its own defaults.
+      }
+    })();
+
     const onKeyDown = (ev: KeyboardEvent) => {
+      // Escape that drops an unfinished word of an input method is not for the box.
+      if (ev.isComposing || ev.keyCode === 229) return;
       if (ev.key === "Escape") {
         ev.preventDefault();
         if (runningRef.current) {
@@ -236,11 +270,19 @@ export function QuickAsk() {
     }
   }
 
+  // The app's own light, for the model this box asks.
+  const light = !modelReady ? "asleep" : !running ? "awake" : answer ? "speaking" : "thinking";
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-2xl border border-border bg-surface p-3.5 text-sm text-fg">
+    <div
+      data-light={light}
+      className="stage flex h-screen w-screen flex-col overflow-hidden rounded-2xl border border-border p-3.5 text-sm text-fg"
+    >
+      <RoomLight room="chat" />
       {!modelReady ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
-          <p className="font-medium">{QUICK_ASK.noModel}</p>
+          <Scene name="chat" size="md" />
+          <p className="text-title">{QUICK_ASK.noModel}</p>
           <button
             type="button"
             onClick={() => void invoke("quickask_hide", { openMain: true })}
@@ -251,69 +293,74 @@ export function QuickAsk() {
         </div>
       ) : (
         <>
-          <form
-            className="flex items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit();
-            }}
-          >
-            <textarea
-              ref={inputRef}
-              rows={1}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                  if (chatIdRef.current !== null && !runningRef.current) {
-                    e.preventDefault();
-                    void continueInChat(chatIdRef.current);
-                  }
-                  return;
-                }
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void submit();
-                }
+          <div className="sill -mx-3.5 px-3.5 pb-2.5">
+            <form
+              className="flex items-end gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submit();
               }}
-              placeholder={QUICK_ASK.placeholder}
-              aria-label={QUICK_ASK.placeholder}
-              className="max-h-[120px] min-h-[38px] min-w-0 flex-1 resize-none rounded-xl border border-border bg-bg px-3 py-2 text-sm focus:border-accent focus:outline-none"
-            />
-            {running ? (
-              <button
-                type="button"
-                onClick={() => void stop()}
-                aria-label={QUICK_ASK.stop}
-                className={SECONDARY_BUTTON}
-              >
-                <Square size={14} aria-hidden />
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!question.trim()}
-                aria-label={QUICK_ASK.send}
-                className={`${PRIMARY_BUTTON} disabled:opacity-50`}
-              >
-                <ArrowUp size={15} aria-hidden />
-              </button>
-            )}
-          </form>
+            >
+              <textarea
+                ref={inputRef}
+                rows={1}
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter that takes an input method's word does not send.
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    if (chatIdRef.current !== null && !runningRef.current) {
+                      e.preventDefault();
+                      void continueInChat(chatIdRef.current);
+                    }
+                    return;
+                  }
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void submit();
+                  }
+                }}
+                placeholder={QUICK_ASK.placeholder}
+                aria-label={QUICK_ASK.placeholder}
+                className="max-h-[120px] min-h-[38px] min-w-0 flex-1 resize-none niche rounded-xl px-3 py-2 text-sm"
+              />
+              {running ? (
+                <button
+                  type="button"
+                  onClick={() => void stop()}
+                  aria-label={QUICK_ASK.stop}
+                  className={`${SECONDARY_BUTTON} ${SEND_SIZE} relative`}
+                >
+                  <WorkingRing />
+                  <Square size={14} aria-hidden className="swap-in" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!question.trim()}
+                  aria-label={QUICK_ASK.send}
+                  className={`${PRIMARY_BUTTON} ${SEND_SIZE} disabled:opacity-50`}
+                >
+                  <ArrowUp size={16} aria-hidden className="swap-in" />
+                </button>
+              )}
+            </form>
 
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <SwitchField
-              checked={includeCopied}
-              onChange={(next) => void toggleIncludeCopied(next)}
-              label={QUICK_ASK.includeCopied}
-            />
-            {modelName && <span className="truncate text-fg-muted">{modelName}</span>}
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <SwitchField
+                checked={includeCopied}
+                onChange={(next) => void toggleIncludeCopied(next)}
+                label={QUICK_ASK.includeCopied}
+              />
+              {modelName && <span className="truncate text-fg-muted">{modelName}</span>}
+            </div>
           </div>
 
           {includeCopied && copied && copied.chars > 0 && (
             <div
               data-copied-preview
-              className="mt-1.5 rounded-lg border border-border bg-bg-subtle/70 px-2.5 py-1.5 text-xs text-fg-muted"
+              className="enter-fade niche mt-2 rounded-lg px-2.5 py-1.5 text-xs text-fg-muted"
             >
               <span className="font-medium text-fg">{QUICK_ASK.copiedChip(copied.chars)}</span>{" "}
               <span>
@@ -323,16 +370,20 @@ export function QuickAsk() {
           )}
 
           {error && (
-            <p role="alert" className="mt-2 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
-              {error.message}
+            <p role="alert" className="enter mt-2 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
+              {error.nextStep ? `${error.message} ${error.nextStep}` : error.message}
             </p>
           )}
 
-          <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-border/70 bg-bg/60 p-3">
+          <div className="slab mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl p-3">
             {answer ? (
-              <Markdown text={answer} />
+              <div className={running ? "chat-live" : undefined}>
+                <Markdown text={answer} />
+              </div>
             ) : (
-              <p className="text-xs text-fg-muted">{running ? QUICK_ASK.answering : QUICK_ASK.hint}</p>
+              <p className="text-xs text-fg-muted">
+                <Changing value={running ? QUICK_ASK.answering : QUICK_ASK.hint} />
+              </p>
             )}
           </div>
 
@@ -344,9 +395,9 @@ export function QuickAsk() {
                   type="button"
                   onClick={() => void copyAnswer()}
                   aria-label={copiedAnswer ? QUICK_ASK.copied : QUICK_ASK.copy}
-                  className={`${SECONDARY_BUTTON} flex items-center gap-1`}
+                  className={`${SECONDARY_BUTTON} enter-fade flex items-center gap-1`}
                 >
-                  {copiedAnswer ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                  {copiedAnswer ? <Check size={12} aria-hidden className="swap-in text-success" /> : <Copy size={12} aria-hidden />}
                   {copiedAnswer ? QUICK_ASK.copied : QUICK_ASK.copy}
                 </button>
               )}
@@ -354,7 +405,7 @@ export function QuickAsk() {
                 <button
                   type="button"
                   onClick={() => void continueInChat(chatId)}
-                  className={`${SECONDARY_BUTTON} flex items-center gap-1`}
+                  className={`${SECONDARY_BUTTON} enter-fade flex items-center gap-1`}
                 >
                   <ExternalLink size={12} aria-hidden />
                   {QUICK_ASK.continueInChat}

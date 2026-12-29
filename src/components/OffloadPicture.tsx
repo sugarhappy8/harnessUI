@@ -14,13 +14,13 @@ import { visiblePath } from "./FolderChip";
 
 /** The colour of each part of a bar; every part also has its word and number in the legend. */
 const PART_CLASS: Record<ReturnType<typeof barLegend>[number]["part"], string> = {
-  model: "bg-accent",
-  context: "bg-accent-2",
-  compute: "bg-accent/45",
+  model: "bg-lit-ink",
+  context: "bg-accent",
+  compute: "bg-accent/50",
   imageReader: "bg-success/70",
   other: "bg-fg-muted/35",
   // What long chats may take later: drawn in the free part, lighter than what loading takes.
-  copies: "bg-accent-2/30",
+  copies: "bg-accent/25",
   free: "bg-transparent",
 };
 
@@ -44,7 +44,9 @@ function Bar(props: {
     legend.reduce((a, i) => a + (i.bytes > 0 ? i.bytes : 0), 0),
     1,
   );
-  const share = (bytes: number) => `${Math.min(100, Math.max(0, (bytes / whole) * 100)).toFixed(2)}%`;
+  const part = (bytes: number) => Math.min(1, Math.max(0, bytes / whole));
+  const drawn = legend.filter((i) => i.part !== "free" && i.bytes > 0);
+  const before = (at: number) => drawn.slice(0, at).reduce((sum, i) => sum + part(i.bytes), 0);
   const sentence = `${title}: ${legend
     .map((i) =>
       i.part === "copies"
@@ -56,18 +58,20 @@ function Bar(props: {
   return (
     <div className="space-y-1" data-bar={kind}>
       <p className="text-xs font-medium">{title}</p>
-      <div className="relative h-3 w-full overflow-hidden rounded-full bg-bg-muted" role="img" aria-label={sentence}>
-        <div className="flex h-full w-full">
-          {legend
-            .filter((i) => i.part !== "free" && i.bytes > 0)
-            .map((i) => (
-              <div key={i.part} className={`h-full ${PART_CLASS[i.part]}`} style={{ width: share(i.bytes) }} />
-            ))}
-        </div>
+      <div className="relative h-3 w-full overflow-hidden rounded-full bg-(--groove)" role="img" aria-label={sentence}>
+        {/* Each part lies over the whole bar and is moved and drawn together to its place, so a
+            choice shows what goes where. */}
+        {drawn.map((i, at) => (
+          <div
+            key={i.part}
+            className={`absolute inset-0 origin-left transition-transform duration-200 ease-out ${PART_CLASS[i.part]}`}
+            style={{ transform: `translateX(${(before(at) * 100).toFixed(2)}%) scaleX(${part(i.bytes).toFixed(4)})` }}
+          />
+        ))}
         {marker !== null && (
           <div
             className="absolute top-0 h-full w-0.5 bg-fg"
-            style={{ left: share(marker) }}
+            style={{ left: `${(part(marker) * 100).toFixed(2)}%` }}
             data-marker="apple-limit"
             aria-hidden
           />
@@ -110,8 +114,8 @@ export function OffloadPicture(props: {
   const { picture, measuring, fineOpen, apple, mac } = props;
   const layers = pictureLayerWords(picture, apple);
   return (
-    <section className="space-y-3 rounded-md border border-border px-3 py-2" aria-labelledby="offload-picture-title">
-      <h3 id="offload-picture-title" className="text-sm font-medium">
+    <section className="slab space-y-3 rounded-xl px-4 py-3" aria-labelledby="offload-picture-title">
+      <h3 id="offload-picture-title" className="text-section">
         Where the model goes
       </h3>
       {picture.unified ? (

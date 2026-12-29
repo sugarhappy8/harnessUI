@@ -239,6 +239,26 @@ describe("useHandsFreeSpeech", () => {
     expect(ipc.handsfreeSpeakCancel).toHaveBeenCalledTimes(1);
   });
 
+  it("does not read the last result out again when the pill is closed and reopened", async () => {
+    vi.mocked(ipc.handsfreeSpeak).mockResolvedValue(wavBuffer());
+    const done = { ...baseStatus, phase: "done", caption: "Found your invoice!" } as HandsFreeStatus;
+    const { result, rerender } = renderHook(
+      ({ status }: { status: HandsFreeStatus }) => useHandsFreeSpeech(status),
+      { initialProps: { status: done } },
+    );
+    await waitFor(() => expect(result.current.speaking).toBe(true));
+
+    // Closing silences it; reopening brings the same result as a new object.
+    act(() => result.current.stopSpeaking());
+    rerender({ status: { ...done } });
+    expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(1);
+
+    // The same goal asked for once more is a new result.
+    act(() => result.current.forgetSpoken());
+    rerender({ status: { ...done } });
+    expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(2);
+  });
+
   it("speaks All done again for a new task with a different goal", async () => {
     vi.mocked(ipc.handsfreeSpeak).mockResolvedValue(wavBuffer());
     const { rerender } = renderHook(

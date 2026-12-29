@@ -83,6 +83,18 @@ describe("messages from a preview frame", () => {
     expect(cleanText(null)).toBe("");
     expect(cleanText("  a \n b  ")).toBe("a b");
   });
+
+  // The app refuses text with half of an emoji in it, and the report it was part of.
+  it("keeps no half of an emoji, cut here or sent by the page", () => {
+    const lone = /\p{Surrogate}/u;
+    for (const at of [MAX_MESSAGE_CHARS - 2, MAX_MESSAGE_CHARS - 1, MAX_MESSAGE_CHARS * 8 - 1]) {
+      const text = cleanText(`${"x".repeat(at)}😀${"y".repeat(400)}`);
+      expect(lone.test(text), String(at)).toBe(false);
+      expect(text.endsWith("…")).toBe(true);
+    }
+    expect(cleanText("bad \ud83d text")).toBe("bad \ufffd text");
+    expect(cleanText("fine 😀 text")).toBe("fine 😀 text");
+  });
 });
 
 describe("the list of problems", () => {

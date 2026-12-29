@@ -15,6 +15,11 @@ import { ConfirmDialog } from "../studio/ConfirmDialog";
 import { dictateRemove } from "../../lib/dictate/api";
 import { Tip } from "../ui/Tip";
 import { SettingsCard } from "./SettingsPage";
+import { Meter } from "../light/Meter";
+import { EmptyPanel } from "../light/Scene";
+import { SkeletonLines } from "../light/Skeleton";
+import { StatusPill } from "./parts";
+import { LINE_BUTTON } from "./styles";
 
 interface PendingRemove {
   kind: DiskKind;
@@ -163,10 +168,15 @@ export function DiskSettings() {
           {note}
         </p>
       )}
-      {loading && !overview && <p className="text-xs text-fg-muted">{DISK_WORDS.loading}</p>}
+      {loading && !overview && (
+        <div className="space-y-4">
+          <p className="text-xs text-fg-muted">{DISK_WORDS.loading}</p>
+          <SkeletonLines lines={4} />
+        </div>
+      )}
       {overview && (
         <>
-          <div className="rounded-xl border border-border/80 bg-bg-muted/30 px-4 py-3">
+          <div className="slab enter space-y-3 rounded-xl px-4 py-3.5">
             <p className="font-medium break-words">
               {DISK_WORDS.total(
                 formatBytes(overview.totalBytes),
@@ -174,10 +184,14 @@ export function DiskSettings() {
                 overview.freeBytes === null ? null : formatBytes(overview.freeBytes),
               )}
             </p>
+            {/* What the models take of the room they could have. */}
+            {overview.freeBytes !== null && overview.totalBytes + overview.freeBytes > 0 && (
+              <Meter value={overview.totalBytes / (overview.totalBytes + overview.freeBytes)} className="meter-wide" />
+            )}
           </div>
 
           {totalItems === 0 && overview.otherBytes === 0 ? (
-            <p className="text-xs text-fg-muted">{DISK_WORDS.empty}</p>
+            <EmptyPanel scene="downloads">{DISK_WORDS.empty}</EmptyPanel>
           ) : (
             <div className="space-y-4">
               {overview.groups.map((group) => (
@@ -185,7 +199,8 @@ export function DiskSettings() {
                   key={group.kind}
                   title={DISK_WORDS.groups[group.kind]}
                   action={
-                    <span className="rounded-full bg-bg-muted px-2.5 py-0.5 text-xs text-fg-muted tabular-nums">
+                    <span className="flex items-center gap-2 text-xs text-fg-muted tabular-nums">
+                      <Meter value={overview.totalBytes > 0 ? group.bytes / overview.totalBytes : 0} />
                       {formatBytes(group.bytes)}
                     </span>
                   }
@@ -200,27 +215,25 @@ export function DiskSettings() {
                         return (
                           <li
                             key={rowKey}
-                            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border border-border bg-surface px-3 py-2"
+                            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 slab rounded-lg px-3 py-2"
                           >
                             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                               <bdi dir="ltr" className="min-w-0 truncate font-medium">
                                 {visiblePath(itemLabel(item))}
                               </bdi>
                               {item.inUse && (
-                                <span className="rounded-full bg-accent/15 px-2 py-0.5 text-xs text-accent">
-                                  {DISK_WORDS.inUse}
-                                </span>
+                                <StatusPill tone="accent">{DISK_WORDS.inUse}</StatusPill>
                               )}
                               {item.shared && (
                                 <Tip content={DISK_WORDS.sharedTip}>
-                                  <span className="rounded-full border border-border bg-bg-subtle px-2 py-0.5 text-xs text-fg-muted">
+                                  <span className="tint rounded-full px-2 py-0.5 text-xs text-fg-muted">
                                     {DISK_WORDS.shared}
                                   </span>
                                 </Tip>
                               )}
                               {item.outside && (
                                 <Tip content={DISK_WORDS.elsewhereTip}>
-                                  <span className="rounded-full border border-border bg-bg-subtle px-2 py-0.5 text-xs text-fg-muted">
+                                  <span className="tint rounded-full px-2 py-0.5 text-xs text-fg-muted">
                                     {DISK_WORDS.elsewhere}
                                   </span>
                                 </Tip>
@@ -235,7 +248,7 @@ export function DiskSettings() {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void onRemoveClick(group.kind, item)}
-                                className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-fg hover:border-danger/60 hover:text-danger disabled:opacity-50"
+                                className={`${LINE_BUTTON} text-fg hover:text-danger`}
                               >
                                 <Trash2 size={12} aria-hidden />
                                 {DISK_WORDS.remove}
@@ -250,7 +263,7 @@ export function DiskSettings() {
               ))}
 
               {overview.otherBytes > 0 && (
-                <div className="flex items-baseline justify-between gap-2 rounded-xl border border-border/80 bg-bg-muted/20 px-4 py-2.5 text-xs text-fg-muted">
+                <div className="groove flex items-baseline justify-between gap-2 pt-4 text-xs text-fg-muted">
                   <span>{DISK_WORDS.other}</span>
                   <span className="tabular-nums">{formatBytes(overview.otherBytes)}</span>
                 </div>

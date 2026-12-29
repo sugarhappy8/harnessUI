@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ChatDetail, ErrorInfo, MessageDto, ModelOption, RuntimeStatus, ToolCallDto } from "../lib/types";
 import { CHAT_WORDS, TOOLS_REFUSED } from "../lib/words";
 import { stubMeasure } from "../lib/testing/measure";
-import { HEADER_CONTROL } from "./ui/styles";
+import { HEADER_CONTROL, SECTION_BAR } from "./ui/styles";
 
 // The header's own components talk to the backend; the chat's layout is what is tested here.
 // [0.5.0 A7] The one command the chat itself sends: *Try tools again*.
@@ -325,25 +325,22 @@ describe("the header (header-layout)", () => {
   } as RuntimeStatus;
 
   // [0.5.0 B2.1] Thinking moved to data-header-controls; System prompt and Panel moved into More.
-  it("keeps the model and its lines in one group and the chat's buttons in another that wraps under it", () => {
+  it("keeps the model and its lines in one group and the chat's buttons in another, on one row of one height", () => {
     useApp.setState({ runtime: READY });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
     const header = document.querySelector("main header") as HTMLElement;
-    // jsdom has no layout: the classes are checked here, the real widths (720 to 1,440 pixels)
-    // in the e2e scenario header-layout.
-    expect(header.className.split(" ")).toContain("flex-wrap");
+    // jsdom has no layout: the classes are checked here. The bar's height is every section's
+    // (SECTION_BAR), and nothing in it wraps, so what the model does never moves the page.
+    for (const c of SECTION_BAR.split(" ")) expect(header.className.split(" "), c).toContain(c);
+    expect(header.className.split(" ")).toContain("flex-nowrap");
     const model = header.querySelector("[data-header-model]") as HTMLElement;
     const controls = header.querySelector("[data-header-controls]") as HTMLElement;
     expect([...header.children]).toEqual([model, controls]);
-    // The model's group asks for its parts at their shortest and takes the rest of the row, so
-    // the buttons beside it sit at the row's right end; they keep their width and wrap among
-    // themselves only when a row of their own is too narrow.
-    for (const c of ["w-min", "grow", "min-w-0"]) expect(model.className.split(" ")).toContain(c);
-    for (const c of ["flex-wrap", "max-w-full"]) expect(controls.className.split(" ")).toContain(c);
-    // [0.3.0 C4 fix 1] On rows of their own (a narrow window) they start at the left edge, in line
-    // with the model's name, not right-aligned with a ragged left edge.
-    for (const c of ["ml-auto", "justify-end"]) expect(controls.className.split(" ")).not.toContain(c);
+    // The model's group takes the rest of the row and gives way; the buttons keep their width.
+    for (const c of ["grow", "min-w-0"]) expect(model.className.split(" ")).toContain(c);
+    expect(controls.className.split(" ")).toContain("shrink-0");
+    expect(controls.className).not.toContain("wrap");
     // The meter stays with the model; Thinking, the folder chip and More sit in the buttons.
     expect(model.contains(document.querySelector("[data-context-meter]"))).toBe(true);
     expect(controls.contains(screen.getByRole("button", { name: "Thinking: Model's setting" }))).toBe(true);
@@ -354,7 +351,7 @@ describe("the header (header-layout)", () => {
   });
 
   // [0.5.0 B2.1, 0.6.0 C18] Thinking and More share the header's ghost look; System prompt and Panel are in More.
-  it("draws Thinking and More in the header's one ghost look, only Thinking boxed", () => {
+  it("draws Thinking and More in the header's one ghost look, Thinking boxed only with a level picked", () => {
     useApp.setState({ runtime: READY, workbench: { open: true, tab: "artifacts" } });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
@@ -365,8 +362,9 @@ describe("the header (header-layout)", () => {
       for (const c of HEADER_CONTROL.split(" ")) expect(classes(b), `${b.getAttribute("aria-label")}: ${c}`).toContain(c);
       expect(b.className).not.toMatch(/(^| )text-accent( |$)/);
     }
-    // Thinking keeps its box: the border, the surface and the soft shadow.
-    for (const c of ["border", "border-border", "bg-surface", "shadow-soft", "hover:border-border-strong"]) {
+    // Nobody picked a level: quiet as the others. A picked one is a state, so it gets the box.
+    expect(thinking.hasAttribute("data-picked")).toBe(false);
+    for (const c of ["border", "border-transparent", "data-picked:border-border", "data-picked:bg-surface", "data-picked:shadow-soft"]) {
       expect(classes(thinking), c).toContain(c);
     }
     // More is a bare icon button: w-7, no border, ground, shadow, or aria-pressed.
@@ -374,28 +372,20 @@ describe("the header (header-layout)", () => {
     expect(more.className).not.toMatch(/(^| )(border|border-border|bg-surface|shadow-soft)( |$)/);
     expect(more.hasAttribute("aria-pressed")).toBe(false);
     expect(thinking.getAttribute("aria-label")).toBe("Thinking: Model's setting");
-    // The buttons' group starts level with the model's name, and ends with More.
+    // The buttons' group ends with More.
     const controls = document.querySelector("[data-header-controls]") as HTMLElement;
-    expect(controls.className.split(" ")).toContain("self-start");
     expect([...controls.querySelectorAll("button")].at(-1)).toBe(more);
   });
 
-  // [0.3.0 C4 fix 1] A failed load's words (or a note under the ready line) take two or three
-  // lines in a crowded header, and the model's name was centred against them, half a line below
-  // the buttons. While the model's state has lines under its first line (`data-lines-below`), the
-  // name, the meter beside it and the buttons all keep to the top row's 32 pixels, and the state
-  // puts its first line on that row's centre (RuntimeIndicator.test.tsx).
-  it("keeps the name, the meter and the buttons on one line while the state's lines run under it", () => {
+  // A note under the ready line takes a second line of small words: the name, the meter and the
+  // buttons are centred against both, and the bar is no higher for it.
+  it("centres the name, the meter and the buttons on the bar, whatever stands beside the name", () => {
     useApp.setState({ runtime: READY });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
-    const classes = (selector: string) => (document.querySelector(selector) as HTMLElement).className.split(" ");
-    expect(classes("[data-model-line]")).toContain("items-center");
-    expect(classes("[data-model-line]")).toContain("has-[[data-lines-below]]:items-start");
-    expect(classes("[data-header-model]")).toContain("@2xl:has-[[data-lines-below]]:items-start");
-    // The meter's group is as high as that row, so it stays on the row's centre at the top.
-    expect(classes("[data-model-status]")).toContain("@2xl:min-h-8");
-    expect(classes("[data-header-controls]")).toContain("self-start");
+    for (const part of ["[data-model-line]", "[data-header-model]", "[data-model-status]", "[data-header-controls]"]) {
+      expect((document.querySelector(part) as HTMLElement).className.split(" "), part).toContain("items-center");
+    }
   });
 
   it("says Thinking level in the same words at every width, never by its colour alone (header-layout r2)", () => {
@@ -407,8 +397,11 @@ describe("the header (header-layout)", () => {
         show({ ...d, chat: { ...d.chat, thinking: on } });
         const want = on ? "Thinking: Model's setting" : "Thinking: Off";
         const button = screen.getByRole("button", { name: want });
-        // [0.4.0, 0.6.0 C18] The same words at every width, in one piece: no short form, no class hides it.
+        // Its name has every word at every width; ": Model's setting", which nobody changed, is
+        // drawn only where there is room. A level that was picked is never shortened.
         expect(button.textContent).toBe(want);
+        expect(button.hasAttribute("data-picked")).toBe(!on);
+        expect([...button.querySelectorAll(".hidden")].map((e) => e.textContent)).toEqual(on ? [": Model's setting"] : []);
         expect(button.querySelector("[data-thinking]")).toBeNull();
         const meter = document.querySelector("[data-context-meter]");
         expect(!!meter).toBe(messages.length > 0);
@@ -441,47 +434,30 @@ describe("the header (header-layout)", () => {
     const header = document.querySelector("main header") as HTMLElement;
     const model = header.querySelector("[data-header-model]") as HTMLElement;
     const classes = (e: Element | null) => (e as HTMLElement).className.split(" ");
-    // Below @2xl a column: the name's row, then the usage line's row with the meter, speed and
-    // Thinking at its right. From @2xl a grid: the name's row (`auto`, the rest of the row) with
-    // the meter, speed and Thinking (`min-content`) on the first row, the usage line under both.
-    // No `fr` column and no part across both that widens one.
-    for (const c of ["flex", "flex-col", "@2xl:grid", "@2xl:grid-cols-[auto_min-content]"]) {
-      expect(classes(model)).toContain(c);
-    }
+    // From left to right: the name with its state, the usage line, the reply's figures. The usage
+    // line gives way first; the figures' place is kept from the start and only filled later.
     const line = model.querySelector("[data-model-line]") as HTMLElement;
-    const below = model.querySelector("[data-model-below]") as HTMLElement;
-    expect([...model.children]).toEqual([line, below]);
-    const usage = below.firstElementChild as HTMLElement;
-    const status = below.querySelector("[data-model-status]") as HTMLElement;
-    expect([...below.children]).toEqual([usage, status]);
+    const usage = model.querySelector("[data-model-usage]") as HTMLElement;
+    const status = model.querySelector("[data-model-status]") as HTMLElement;
+    expect([...model.children]).toEqual([line, usage, status]);
     // (The usage line keeps its row's height while its first reading is on its way.)
     expect(usage.querySelector("[data-usage]")).toBeTruthy();
-    // The name and the model's state on the first row; under 22.25rem the state goes under the
-    // name.
-    for (const c of ["@2xl:col-start-1", "@2xl:row-start-1", "@max-[22.25rem]:flex-wrap"]) {
-      expect(classes(line)).toContain(c);
-    }
-    // The usage line's row: a flex row below @2xl (the meter, speed and Thinking go under the
-    // usage line only under @2xs), its parts the grid's own from @2xl.
-    for (const c of ["flex", "@max-2xs:flex-wrap", "@2xl:contents"]) expect(classes(below)).toContain(c);
-    // The usage line takes the row's room, and from @2xl spans both columns without widening one.
-    for (const c of ["grow", "min-w-0", "@2xl:col-span-2", "@2xl:row-start-2", "@2xl:w-0", "@2xl:min-w-full"]) {
-      expect(classes(usage)).toContain(c);
-    }
-    // The meter and speed stay in status; Thinking sits in data-header-controls (B2.1).
-    for (const c of ["ml-auto", "shrink-0", "@2xl:col-start-2", "@2xl:row-start-1"]) expect(classes(status)).toContain(c);
+    // It never gives up its icon and number, and its form follows its own room (`usage`).
+    for (const c of ["@container/usage", "min-w-[3.75rem]", "flex-1"]) expect(classes(usage)).toContain(c);
+    for (const c of ["shrink-0", "min-w-[5rem]", "@min-[62rem]/header:min-w-[8.5rem]"]) expect(classes(status)).toContain(c);
     expect(status.querySelector("[data-context-meter]")).toBeTruthy();
     expect(status.contains(screen.getByRole("button", { name: "Thinking: Model's setting" }))).toBe(false);
-    expect(
-      (header.querySelector("[data-header-controls]") as HTMLElement).contains(
-        screen.getByRole("button", { name: "Thinking: Model's setting" }),
-      ),
-    ).toBe(true);
-    // The reply's speed, left out under 22.25rem (the reply shows it when it ends).
     const speed = status.querySelector("[data-speed]") as HTMLElement;
     expect(speed.textContent).toBe("12.5 tokens/s");
-    expect(classes(speed)).toContain("hidden");
-    expect(classes(speed)).toContain("@min-[22.25rem]:inline");
+    expect(classes(speed)).toContain("tabular-nums");
+  });
+
+  it("keeps the place of a reply's figures before there are any", () => {
+    useApp.setState({ runtime: READY });
+    show(detail("local:/models/a.gguf", null, []));
+    const status = document.querySelector("[data-model-status]") as HTMLElement;
+    expect(status.children).toHaveLength(0);
+    for (const c of ["min-w-[5rem]", "@min-[62rem]/header:min-w-[8.5rem]"]) expect(status.className.split(" ")).toContain(c);
   });
 
   it("shows the meter's numbers by the header's width, every one of them in its tooltip", () => {
@@ -493,8 +469,8 @@ describe("the header (header-layout)", () => {
     expect(full.textContent).toBe("3.0k / 4.1k tokens (73%)");
     expect(short.textContent).toBe("73%");
     // All numbers in a wide header, the share in a middle one, the bar alone in the narrowest.
-    expect(full.className).toBe("hidden @6xl:inline");
-    expect(short.className).toBe("hidden @md:inline @6xl:hidden");
+    expect(full.className).toBe("hidden @min-[92rem]:inline");
+    expect(short.className).toBe("hidden @md:inline @min-[92rem]:hidden");
   });
 });
 
@@ -729,11 +705,18 @@ describe("who wrote a reply (0.3.0 C2)", () => {
   const lines = () => [...document.querySelectorAll<HTMLElement>("[data-reply-author]")];
   const rowOf = (id: number) => document.querySelector(`[data-message="${id}"]`)!.closest(".message-row") as HTMLElement;
   /** The app's mark in a line: the brand mark at 18 px, not read aloud. */
-  const markOf = (line: HTMLElement) => line.querySelector<HTMLElement>(".brand-gradient[aria-hidden]");
+  const markOf = (line: HTMLElement) => line.querySelector<HTMLElement>(".brand-tile[aria-hidden]");
   /** [WW2 R2-23] What a line says only to a screen reader: who wrote the reply. */
   const said = (line: HTMLElement) => line.querySelector<HTMLElement>(".sr-only")!;
   /** What a line shows: the model's name, if any. */
   const shown = (line: HTMLElement) => line.querySelector("bdi")?.textContent ?? "";
+
+  // A row that takes the place of the live reply must have its real height at once: the guessed one
+  // made the page slip up at the end of a reply.
+  it("always lays out the newest rows, and leaves the older ones to the browser", () => {
+    show(detail(QWEN, null, [1, 2, 3, 4, 5].map((id) => (id % 2 ? message(id, "user", "hi") : reply(id, "yes", QWEN)))));
+    expect([1, 2, 3, 4, 5].map((id) => rowOf(id).style.contentVisibility || "auto")).toEqual(["auto", "auto", "visible", "visible", "visible"]);
+  });
 
   it("shows a catalog model's name, with its file name as the tooltip (0.4.0)", () => {
     useApp.setState({ modelOptions: [{ ...LISTED[0]!, friendlyName: "Qwen3 8B" }, LISTED[1]!] });
@@ -755,8 +738,8 @@ describe("who wrote a reply (0.3.0 C2)", () => {
     expect(rowOf(2).firstElementChild).toBe(lines()[0]);
     expect(rowOf(4).firstElementChild).toBe(lines()[1]);
     for (const line of lines()) {
-      expect(markOf(line)?.style.width).toBe("18px");
-      expect(markOf(line)?.style.height).toBe("18px");
+      expect(markOf(line)?.style.width).toBe("1.25rem");
+      expect(markOf(line)?.style.height).toBe("1.25rem");
     }
     // My own messages have none.
     expect(rowOf(1).querySelector("[data-reply-author]")).toBeNull();
@@ -912,10 +895,9 @@ describe("Show chats, while the chat list is folded (Task WW5, Q-1)", () => {
     const { rerender } = render(view(true, onShow));
     const header = document.querySelector("main header") as HTMLElement;
     const button = screen.getByRole("button", { name: NAME });
-    // At the start of the bar, before the model's group, level with the model's name.
+    // At the start of the bar, before the model's group.
     expect(header.firstElementChild).toBe(button);
     expect(header.querySelector("button")).toBe(button);
-    expect(button.className.split(" ")).toContain("self-start");
     // The header's quiet look and the app's one focus ring; the keyboard reaches it.
     for (const c of HEADER_CONTROL.split(" ")) expect(button.className.split(" ")).toContain(c);
     expect(button.className).toContain("focus-visible:ring-2");
@@ -948,31 +930,7 @@ describe("Show chats, while the chat list is folded (Task WW5, Q-1)", () => {
     expect((await screen.findByRole("tooltip")).textContent).toBe("Show chats (⌘B)");
   });
 
-  // Task WW6 (R-2): at 720 px with the list folded, Show chats (28 px and its gap) pushed the
-  // chat's buttons onto a second row by 12 px: the row held Show chats, the model's chip at its
-  // narrowest (9.75rem), a "Not loaded · Load" state and the five buttons. jsdom has no layout:
-  // the spacing that makes room is checked here, the real widths in the preview harness and the
-  // e2e scenario header-layout.
-  it("leaves room for the chat's buttons on its row at 720 px: no gap kept for a status that is not there, and narrower gaps in a header under 48rem", () => {
-    useApp.setState({ activeChatId: 1, detail: detail("remote:1:m", null, [message(1, "user", "hi")]), generation: null, turnNotes: null, error: null, approvals: [] });
-    render(view(true, () => undefined));
-    const header = document.querySelector("main header") as HTMLElement;
-    const classes = (e: Element) => e.className.split(" ");
-    // The header's parts (Show chats, the model's group, the buttons) 4 px apart.
-    expect(classes(header)).toContain("gap-x-1");
-    expect(classes(header)).not.toContain("gap-x-1.5");
-    // The model's group keeps a column for the meter, the speed and Thinking from @2xl, and its
-    // gap only while they are there (6 px wasted on an empty column).
-    const model = header.querySelector("[data-header-model]") as HTMLElement;
-    expect(document.querySelector("[data-model-status]")).toBeNull();
-    expect(classes(model)).toContain("@2xl:has-[[data-model-status]]:gap-x-1.5");
-    expect(classes(model)).not.toContain("@2xl:gap-x-1.5");
-    // The chat's five buttons 4 px apart in a header under 48rem, 6 px from there.
-    const controls = header.querySelector("[data-header-controls]") as HTMLElement;
-    expect(classes(controls)).toContain("gap-1");
-    expect(classes(controls)).toContain("@3xl:gap-1.5");
-    expect(classes(controls)).not.toContain("@md:gap-1.5");
-  });
+
 });
 
 // [0.5.0 A5] ChatView stays mounted when another chat is opened, so a message list that was a live
@@ -1836,3 +1794,28 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
   });
 });
 
+
+describe("Find in a long chat", () => {
+  afterEach(cleanup);
+
+  it("keeps the message it found on the page after it is closed, or its word matches nothing", () => {
+    const messages = Array.from({ length: 200 }, (_, i) =>
+      message(i + 1, i % 2 === 0 ? "user" : "assistant", i === 9 ? "the needle" : `text ${i + 1}`),
+    );
+    show(detail("remote:1:m", null, messages));
+    const found = () => document.querySelector('[data-message="10"]');
+    expect(found()).toBeNull();
+    act(() => void window.dispatchEvent(new Event("app:find-in-chat")));
+    const box = () => document.querySelector<HTMLInputElement>("[data-chat-find-bar] input")!;
+    fireEvent.change(box(), { target: { value: "needle" } });
+    expect(found()).not.toBeNull();
+    fireEvent.change(box(), { target: { value: "needles" } });
+    expect(found()).not.toBeNull();
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(document.querySelector("[data-chat-find-bar]")).toBeNull();
+    expect(found()).not.toBeNull();
+    // Another chat starts at its newest messages as before.
+    act(() => useApp.setState({ activeChatId: 2, detail: { ...detail("remote:1:m", null, messages), chat: { ...detail("remote:1:m", null, []).chat, id: 2 } } }));
+    expect(found()).toBeNull();
+  });
+});

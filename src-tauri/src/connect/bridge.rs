@@ -164,8 +164,7 @@ impl HostBridge {
     /// in-flight paired HTTP streams immediately.
     pub fn stop_all_peers(&self) {
         self.sharing.store(false, Ordering::SeqCst);
-        let next = *self.stop_tx.borrow() + 1;
-        let _ = self.stop_tx.send(next);
+        self.stop_tx.send_modify(|stops| *stops += 1);
         let old = std::mem::replace(
             &mut *self.cancel_all.write().unwrap_or_else(|e| e.into_inner()),
             CancellationToken::new(),
@@ -242,7 +241,9 @@ impl HostBridge {
             relay: snap.relay.clone(),
             free_memory_bytes: snap.free_memory_bytes,
         };
-        let _ = self.status_tx.send(status.clone());
+        // `send` drops the value while nobody is connected, and the next guest would be welcomed
+        // with an older one.
+        self.status_tx.send_replace(status.clone());
         status
     }
 
@@ -271,6 +272,18 @@ impl HostBridge {
             .unwrap_or_else(|e| e.into_inner())
             .values()
             .sum()
+    }
+
+    /// Counts one running stream of `peer` until the returned guard is dropped.
+    fn stream_started(&self, peer: DeviceId) -> ActiveStream<'_> {
+        *self
+            .active_peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(peer)
+            .or_insert(0) += 1;
+        self.fire_using_changed();
+        ActiveStream { bridge: self, peer }
     }
 
     fn peer_name(&self, peer: DeviceId) -> String {
@@ -310,6 +323,33 @@ impl HostBridge {
         {
             cb();
         }
+    }
+}
+
+/// One running stream of a paired computer. A guest that disconnects has its streams' tasks
+/// aborted, so the count goes down in `Drop` and not after the reply.
+struct ActiveStream<'a> {
+    bridge: &'a HostBridge,
+    peer: DeviceId,
+}
+
+impl Drop for ActiveStream<'_> {
+    fn drop(&mut self) {
+        {
+            let mut active = self
+                .bridge
+                .active_peers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(count) = active.get_mut(&self.peer) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    active.remove(&self.peer);
+                }
+            }
+        }
+        self.bridge.fire_using_changed();
+        self.bridge.fire_activity();
     }
 }
 
@@ -405,6 +445,15 @@ impl HostLinkCallbacks for HostBridge {
         recv: RecvStream,
     ) -> BoxFuture<'_, ()> {
         Box::pin(async move {
+            // Read before sharing is, so a Stop in between still cancels this stream.
+            let cancel = self
+                .cancel_all
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .child_token();
+            if !self.is_sharing() {
+                return;
+            }
             self.fire_activity();
             if let Some(cb) = self
                 .on_peer_reached
@@ -415,11 +464,7 @@ impl HostLinkCallbacks for HostBridge {
                 cb();
             }
 
-            {
-                let mut active = self.active_peers.lock().unwrap_or_else(|e| e.into_inner());
-                *active.entry(peer).or_insert(0) += 1;
-            }
-            self.fire_using_changed();
+            let _running = self.stream_started(peer);
 
             let host_name = self.host_name();
             let caller = Arc::new(PeerCaller {
@@ -429,25 +474,8 @@ impl HostLinkCallbacks for HostBridge {
                 limiter: self.limiter_for(peer),
                 busy_message: words::err_busy(&host_name),
             });
-            let cancel = self
-                .cancel_all
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .child_token();
             let io = tokio::io::join(recv, send);
             serve_peer(io, self.peer_shared.clone(), caller, cancel).await;
-
-            {
-                let mut active = self.active_peers.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(count) = active.get_mut(&peer) {
-                    *count = count.saturating_sub(1);
-                    if *count == 0 {
-                        active.remove(&peer);
-                    }
-                }
-            }
-            self.fire_using_changed();
-            self.fire_activity();
         })
     }
 
@@ -518,6 +546,57 @@ mod tests {
             Arc::clone(&busy),
         );
         (bridge, store, busy)
+    }
+
+    #[test]
+    fn a_status_set_while_nobody_is_connected_welcomes_the_next_guest() {
+        let (bridge, _, _) = make_bridge();
+        bridge.refresh_status(&HostRuntimeSnapshot {
+            loaded_name: Some("Qwen3 32B".into()),
+            loaded_ctx: 32768,
+            ..Default::default()
+        });
+        let model = bridge.current_status().model.expect("the loaded model");
+        assert_eq!(model.name, "Qwen3 32B");
+
+        let before = *bridge.subscribe_stop().borrow();
+        bridge.stop_all_peers();
+        assert_ne!(*bridge.subscribe_stop().borrow(), before);
+    }
+
+    #[tokio::test]
+    async fn a_stream_whose_guest_is_gone_is_not_counted_any_more() {
+        let (bridge, _, _) = make_bridge();
+        let bridge = Arc::new(bridge);
+        let counts = Arc::new(Mutex::new(Vec::new()));
+        let (seen, weak) = (Arc::clone(&counts), Arc::downgrade(&bridge));
+        bridge.set_hooks(
+            Arc::new(|| {}),
+            Arc::new(|| {}),
+            Arc::new(|_| {}),
+            Arc::new(move || {
+                if let Some(b) = weak.upgrade() {
+                    seen.lock().unwrap().push(b.active_stream_count());
+                }
+            }),
+        );
+        let peer = DeviceKey::generate().device_id();
+        let (started_tx, started) = tokio::sync::oneshot::channel();
+        let serving = Arc::clone(&bridge);
+        let task = tokio::spawn(async move {
+            let _running = serving.stream_started(peer);
+            let _ = started_tx.send(());
+            std::future::pending::<()>().await;
+        });
+        started.await.unwrap();
+        assert_eq!(bridge.using_now().len(), 1);
+
+        // What the link does with every stream of a connection that closed.
+        task.abort();
+        let _ = task.await;
+        assert_eq!(bridge.active_stream_count(), 0);
+        assert!(bridge.using_now().is_empty());
+        assert_eq!(*counts.lock().unwrap(), vec![1, 0]);
     }
 
     #[test]

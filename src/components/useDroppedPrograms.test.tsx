@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, screen } from "@testing-library/react";
 import { render } from "../lib/testing/renderWithUi";
-import type { ApprovedFolder, DropAnswer, MentionCheck, MentionInput, MentionSearch } from "../lib/types";
+import type { ApprovedFolder, DropAnswer, MentionCheck, MentionInput, MentionSearch, ToolDto } from "../lib/types";
 import { FOCUS_RING } from "./ui/styles";
 
 const CHAT = 3;
@@ -14,6 +14,8 @@ const ipcMock = vi.hoisted(() => ({
   listApprovedFolders: vi.fn<(chatId: number | null) => Promise<ApprovedFolder[]>>(async () => []),
   searchMentions: vi.fn<(chatId: number | null, query: string, limit?: number) => Promise<MentionSearch>>(),
   resolveMentions: vi.fn<(chatId: number, mentions: MentionInput[]) => Promise<MentionCheck[]>>(),
+  listChatTools: vi.fn<(chatId: number) => Promise<ToolDto[]>>(async () => []),
+  setChatTools: vi.fn<(chatId: number, enabled: string[]) => Promise<void>>(async () => undefined),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
@@ -21,7 +23,7 @@ vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
 const { Composer } = await import("./Composer");
 const { useDrafts } = await import("../store/drafts");
 const { useTalk } = await import("../store/talk");
-const { dropNoteText, insertAtCaret, isProgramFile, isProgramHead, quotePath, MAX_DROPPED } = await import(
+const { dropNoteText, insertAtCaret, isProgramFile, isProgramHead, quotePath, useDroppedPrograms, MAX_DROPPED } = await import(
   "./useDroppedPrograms"
 );
 
@@ -232,6 +234,20 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
     } finally {
       useHeader.setState({ panelMounted: false, toolsOpen: false });
     }
+  });
+
+  it("Turn on Reverse engineering answers whether it did", async () => {
+    const tool = { server: "reverse", exposed: "open_binary", original: "open_binary", available: true, enabledInChat: false };
+    ipcMock.listChatTools.mockResolvedValue([tool as ToolDto]);
+    ipcMock.setChatTools.mockRejectedValueOnce(new Error("no"));
+    const { result } = renderHook(() => useDroppedPrograms(CHAT, { current: null }, () => undefined));
+    let on: boolean | undefined;
+    await act(async () => void (on = await result.current.enableReverse()));
+    expect(on).toBe(false);
+    await act(async () => void (on = await result.current.enableReverse()));
+    expect(on).toBe(true);
+    expect(ipcMock.setChatTools).toHaveBeenLastCalledWith(CHAT, ["open_binary"]);
+    ipcMock.listChatTools.mockResolvedValue([]);
   });
 
   // [0.3.0 P1 item 9] The notes' buttons show the keyboard's focus ring and have the rounded

@@ -119,6 +119,17 @@ fn find_fences(text: &str) -> Vec<Fence> {
     fences
 }
 
+/// Whether the newline at `pos` ends a paragraph: the next line is blank.
+fn paragraph_ends(bytes: &[u8], pos: usize) -> bool {
+    bytes[pos] == b'\n'
+        && bytes[pos + 1..]
+            .iter()
+            .find(|b| !matches!(b, b' ' | b'\t' | b'\r'))
+            == Some(&b'\n')
+}
+
+/// Inline code spans. A span stays within its paragraph (CommonMark): a backtick without a
+/// partner there is text.
 fn find_inline_code(text: &str, fences: &[Fence]) -> Vec<Range<usize>> {
     let bytes = text.as_bytes();
     let in_fence = |pos: usize| fences.iter().any(|fence| fence.range.contains(&pos));
@@ -134,7 +145,7 @@ fn find_inline_code(text: &str, fences: &[Fence]) -> Vec<Range<usize>> {
         let mut j = i + len;
         let mut closed = None;
         while j < bytes.len() {
-            if in_fence(j) {
+            if in_fence(j) || paragraph_ends(bytes, j) {
                 break;
             }
             if bytes[j] == b'`' {
@@ -246,6 +257,22 @@ mod tests {
         let text = "it's a ` and then <tool_call>";
         let code = CodeMap::new(text);
         assert!(!code.contains(text.find("<tool_call>").unwrap()));
+    }
+
+    #[test]
+    fn inline_code_does_not_cross_a_blank_line() {
+        for blank in ["\n\n", "\n \t\n", "\r\n\r\n"] {
+            let text = format!("Press the ` key.{blank}<tool_call>echo `date`</tool_call>");
+            let code = CodeMap::new(&text);
+            assert!(
+                !code.contains(text.find("<tool_call>").unwrap()),
+                "{blank:?}"
+            );
+            assert!(code.contains(text.find("date").unwrap()), "{blank:?}");
+        }
+        // One line break stays within the paragraph.
+        let text = "a `code\n<tool_call>` b";
+        assert!(CodeMap::new(text).contains(text.find("<tool_call>").unwrap()));
     }
 
     #[test]

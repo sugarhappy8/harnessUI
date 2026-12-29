@@ -340,7 +340,20 @@ pub fn looks_integrated(description: &str) -> bool {
         "890m",
         "880m",
     ];
-    EXACT.contains(&d.as_str()) || CONTAINS.iter().any(|needle| d.contains(needle))
+    // Radeon model numbers of integrated GPUs, as whole words after "radeon" only: other
+    // makers use the same numbers for laptop cards (GeForce GTX 660M, GTX 860M).
+    const RADEON: &[&str] = &["610m", "660m", "740m", "820m", "840m", "860m"];
+    let words: Vec<&str> = d.split(' ').collect();
+    let radeon = words.contains(&"radeon") && words.iter().any(|w| RADEON.contains(w));
+    // Intel's integrated Arc GPUs: three digits, then T or V ("Arc 140V GPU (16GB)", "Arc
+    // Pro 140T GPU"), and the B370 and B390. The other names with the letter first are
+    // cards (A770, A370M, B580, Pro B60).
+    let arc = words.contains(&"arc")
+        && words.iter().any(|w| match w.as_bytes() {
+            [a, b, c, b't' | b'v'] => [a, b, c].iter().all(|d| d.is_ascii_digit()),
+            other => matches!(other, b"b370" | b"b390"),
+        });
+    EXACT.contains(&d.as_str()) || CONTAINS.iter().any(|needle| d.contains(needle)) || radeon || arc
 }
 
 #[cfg(test)]
@@ -562,6 +575,22 @@ mod tests {
         );
     }
 
+    /// Numbered integrated GPUs report shared memory too, often more than the card has.
+    #[test]
+    fn pick_prefers_the_card_over_a_numbered_integrated_gpu() {
+        for integrated in ["AMD Radeon(TM) 610M", "Intel(R) Arc(TM) 140T GPU (16GB)"] {
+            let devices = parse_list_devices(&format!(
+                "  Vulkan0: {integrated} (16224 MiB, 15412 MiB free)\n  Vulkan1: NVIDIA GeForce RTX 4060 Laptop GPU (8188 MiB, 7500 MiB free)\n",
+            ));
+            assert_eq!(devices.len(), 2);
+            assert_eq!(
+                pick_device(&devices).map(|d| d.name.as_str()),
+                Some("Vulkan1"),
+                "{integrated}"
+            );
+        }
+    }
+
     #[test]
     fn pick_prefers_more_memory_then_lower_index() {
         let devices = parse_list_devices(
@@ -589,6 +618,18 @@ mod tests {
             "Intel(R) Iris(R) Xe Graphics",
             "Intel(R) Arc(TM) Graphics",
             "AMD Radeon 780M Graphics",
+            "AMD Radeon(TM) 610M",
+            "AMD Radeon(TM) 660M",
+            "AMD Radeon 740M Graphics",
+            "AMD Radeon(TM) 840M Graphics",
+            "AMD Radeon(TM) 860M Graphics",
+            "AMD Radeon 610M (RADV RAPHAEL_MENDOCINO)",
+            "Intel(R) Arc(TM) 130T GPU",
+            "Intel(R) Arc(TM) 140T GPU (16GB)",
+            "Intel(R) Arc(TM) 130V GPU (8GB)",
+            "Intel(R) Arc(TM) 140V GPU (16GB)",
+            "Intel(R) Arc(TM) Pro 140T GPU (16GB)",
+            "Intel(R) Arc(TM) B390 GPU",
         ] {
             assert!(looks_integrated(integrated), "{integrated}");
         }
@@ -598,6 +639,13 @@ mod tests {
             "Intel(R) Arc(TM) A770 Graphics",
             "Apple M5",
             "AMD Radeon Pro W7900",
+            "AMD Radeon RX 6600M",
+            "AMD Radeon RX 7600M XT",
+            "NVIDIA GeForce GTX 660M",
+            "NVIDIA GeForce GTX 860M",
+            "Intel(R) Arc(TM) A370M Graphics",
+            "Intel(R) Arc(TM) B580 Graphics",
+            "Intel(R) Arc(TM) Pro B60 Graphics",
         ] {
             assert!(!looks_integrated(discrete), "{discrete}");
         }

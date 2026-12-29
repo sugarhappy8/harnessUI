@@ -20,6 +20,8 @@ use crate::apps::Target;
 use crate::geometry::{GlobalPoint, MonitorInfo, Rect};
 use crate::keys::Key;
 
+#[cfg(any(test, target_os = "windows", target_os = "macos"))]
+mod chars;
 pub mod fake;
 #[cfg(any(test, target_os = "macos"))]
 mod hit;

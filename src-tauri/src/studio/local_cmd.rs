@@ -58,7 +58,7 @@ use super::local::{
 };
 use super::local_models::{
     DownloadPlan, InstalledFiles, LocalSource, delete_local_model, entry_from_installed,
-    entry_with, installed_version, is_studios_copy, plan_download, start_local_download, word,
+    entry_with, installed_version, plan_download, start_local_download, studios_copy_root, word,
 };
 use super::manager::{LocalVerdict, StudioManager, device_label, eta_dto, local_verdict, word_tag};
 use super::prefs::StudioPrefs;
@@ -442,8 +442,10 @@ fn recipe_features(recipe_id: &str) -> (bool, bool) {
 /// (final review, area 3, I4).
 fn in_place(models_dir: &Path, row: &store::GenModel) -> bool {
     row.parts.as_array().into_iter().flatten().any(|p| {
-        let local = p.get("local").and_then(serde_json::Value::as_str);
-        local.is_some_and(|file| !is_studios_copy(models_dir, Path::new(file)))
+        let text = |key: &str| p.get(key).and_then(serde_json::Value::as_str);
+        text("local").is_some_and(|file| {
+            studios_copy_root(models_dir, Path::new(file), text("sha256")).is_none()
+        })
     })
 }
 
@@ -3130,7 +3132,7 @@ pub(crate) mod tests {
         assert!(r.file_views.iter().any(|f| f.label
             == FileLabel::CannotRun {
                 reason: CannotRunReason::Lumina2,
-                version: Some(SdVersion::ZImage)
+                version: Some(SdVersion::MingImage)
             }));
         assert!(
             r.file_views
@@ -3142,7 +3144,7 @@ pub(crate) mod tests {
             r.verdict,
             Verdict::CannotRun {
                 reason: CannotRunReason::Lumina2,
-                version: Some(SdVersion::ZImage)
+                version: Some(SdVersion::MingImage)
             }
         );
         assert!(r.licences.is_empty() && r.loras.is_empty());
@@ -3556,7 +3558,7 @@ pub(crate) mod tests {
             Verdict::Works {
                 version: SdVersion::Flux,
                 kind: RecipeKind::PictureEdit,
-                recipe: None
+                recipe: Some("flux1-kontext".into())
             }
         );
     }
@@ -3961,7 +3963,7 @@ pub(crate) mod tests {
             (
                 Verdict::CannotRun {
                     reason: CannotRunReason::Lumina2,
-                    version: Some(SdVersion::ZImage)
+                    version: Some(SdVersion::MingImage)
                 },
                 true
             )

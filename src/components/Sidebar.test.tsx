@@ -36,6 +36,7 @@ const { Sidebar, SECTION_BUTTON } = await import("./Sidebar");
 const { ICON_BUTTON, SECONDARY_BUTTON } = await import("./studio/styles");
 const { useApp } = await import("../store/app");
 const { useStudio } = await import("../store/studio");
+const { useProjects } = await import("../store/projects");
 
 function status(patch: Partial<RuntimeStatus>): RuntimeStatus {
   return {
@@ -262,7 +263,8 @@ describe("the Studio button", () => {
     });
     show();
     const studio = screen.getByRole("tab", { name: "Studio, 2 pictures or videos being made" });
-    const badge = within(studio).getByText("2");
+    // The number itself moves inside its badge.
+    const badge = within(studio).getByText("2").parentElement!;
     expect(badge.className).not.toContain("absolute");
     expect(badge.className).toContain("text-xs");
     await act(async () => {
@@ -292,24 +294,26 @@ describe("the Studio button", () => {
     const chat = screen.getByRole("button", { name: "Install the toolchain" });
     const row = chat.parentElement as HTMLElement;
     expect(chat.getAttribute("aria-current")).toBeNull();
-    expect(row.className).not.toContain("before:bg-accent");
+    expect(row.className).not.toContain("row-lit");
     expect(screen.getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("true");
     // Back in the chat, the open chat is current again, with its accent.
     act(() => useStudio.getState().showChat());
     expect(chat.getAttribute("aria-current")).toBe("page");
-    expect(row.className).toContain("before:bg-accent");
+    expect(row.className).toContain("row-lit");
     expect(screen.getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("false");
   });
 
   // [0.2.0 U9] Design 10.4: in Studio the gradient is Create's alone; New chat is not Studio's
   // primary action, so there it is a quiet button (critique §2.5).
-  it("in Studio, New chat gives the gradient up to Studio's Create", () => {
+  it("draws New chat as a raised button in every section: the section's own action is the filled one", () => {
     useStudio.setState({ view: "studio", live: {} });
     show();
-    const newChat = screen.getByRole("button", { name: "New chat" });
-    expect(newChat.className).not.toContain("btn-primary");
+    const look = () => screen.getByRole("button", { name: "New chat" }).className;
+    const inStudio = look();
+    expect(inStudio.split(" ")).toContain("raised");
+    expect(inStudio).not.toContain("btn-primary");
     act(() => useStudio.getState().showChat());
-    expect(screen.getByRole("button", { name: "New chat" }).className).toContain("btn-primary");
+    expect(look()).toBe(inStudio);
   });
 
   it("a chat click or New chat leaves Studio", () => {
@@ -663,7 +667,7 @@ describe("the Voice button", () => {
     expect(screen.getByRole("tab", { name: "Voice" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("false");
     expect(chat.getAttribute("aria-current")).toBeNull();
-    expect(row.className).not.toContain("before:bg-accent");
+    expect(row.className).not.toContain("row-lit");
     // In Studio, the Voice button is not current.
     act(() => useStudio.getState().showStudio());
     expect(screen.getByRole("tab", { name: "Voice" }).getAttribute("aria-selected")).toBe("false");
@@ -680,7 +684,7 @@ describe("the Voice button", () => {
     show();
     expect(screen.getByRole("button", { name: "New chat" }).className).not.toContain("btn-primary");
     act(() => useStudio.getState().showChat());
-    expect(screen.getByRole("button", { name: "New chat" }).className).toContain("btn-primary");
+    expect(screen.getByRole("button", { name: "New chat" }).className).not.toContain("btn-primary");
   });
 
   it("a chat click or New chat leaves Voice", () => {
@@ -748,22 +752,12 @@ describe("the sidebar's look, as Studio's (0.3.0)", () => {
     show();
     const open = screen.getByRole("button", { name: "Holiday plans" }).parentElement;
     const other = screen.getByRole("button", { name: "Install the toolchain" }).parentElement;
-    for (const c of ["bg-surface", "shadow-soft", "before:bg-accent"]) {
+    for (const c of ["row-lit"]) {
       expect(classes(open), c).toContain(c);
       expect(classes(other), c).not.toContain(c);
     }
     expect(classes(open)).not.toContain("bg-bg-muted");
-    // In a dark theme the surface is almost the list's own ground, and a chat under the pointer
-    // would be brighter than the open one: there the open chat keeps the muted ground it had.
-    // Dark is the theme chosen in Settings, or the system's unless light is chosen (the two
-    // rules of styles.css; jsdom has no stylesheet, the preview harness measures the colours).
-    for (const c of [
-      "[:root[data-theme=dark]_&]:bg-bg-muted",
-      "[@media(prefers-color-scheme:dark)]:[:root:not([data-theme=light])_&]:bg-bg-muted",
-    ]) {
-      expect(classes(open), c).toContain(c);
-      expect(classes(other), c).not.toContain(c);
-    }
+    // Dark has its own `--row-lit` (styles/light.css), so the row needs no class of its own there.
   });
 
   it("writes the day headings as meta text, not as small capitals", () => {
@@ -1276,5 +1270,88 @@ describe("older chats and the chat total", () => {
       },
     });
     expect(screen.getByText("Connecting to MacBook Air…")).toBeTruthy();
+  });
+});
+
+// A pinned chat of a project is in the list twice, and the rows of a project are outside the main list.
+describe("the chats of a project", () => {
+  const original = useApp.getState();
+  const now = Date.now();
+  afterEach(() => {
+    cleanup();
+    useProjects.setState({ projects: [], allChatsByProject: {} });
+    useApp.setState({ renameChat: original.renameChat, setChatPinned: original.setChatPinned });
+  });
+
+  function show(pinned: boolean, folded = false) {
+    useProjects.setState({
+      projects: [{ id: 1, name: "Book", folder: null, defaultModelRef: null, folded, chats: 1, libraryId: null }],
+      loaded: true,
+      allChatsByProject: {},
+    });
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: [{ id: 5, title: "Chapter 1", updatedAt: now, snippet: null, projectId: 1, pinnedAt: pinned ? now : null }],
+      activeChatId: null,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      renameChat: vi.fn(async () => undefined),
+      setChatPinned: vi.fn(async (id: number, on: boolean) => {
+        useApp.setState({
+          chats: useApp.getState().chats.map((c) => (c.id === id ? { ...c, pinnedAt: on ? now : null } : c)),
+        });
+      }),
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+  const rows = () => Array.from(document.querySelectorAll<HTMLElement>('[data-chat-row="5"]'));
+
+  it("a pinned one is renamed in the row that asked, and the focus goes back to that row", () => {
+    show(true);
+    expect(rows()).toHaveLength(2);
+    // Each of its two rows: in the project, then under Pinned.
+    for (const at of [0, 1]) {
+      fireEvent.click(screen.getAllByRole("button", { name: "Rename Chapter 1" })[at]!);
+      const box = screen.getByRole("textbox", { name: "Chat title" });
+      expect(document.activeElement).toBe(box);
+      fireEvent.keyDown(box, { key: "Escape" });
+      expect(document.activeElement).toBe(rows()[at]);
+    }
+  });
+
+  it("keeps the focus in the list after a rename in a project", async () => {
+    show(false);
+    fireEvent.click(screen.getByRole("button", { name: "Rename Chapter 1" }));
+    const box = screen.getByRole("textbox", { name: "Chat title" });
+    fireEvent.change(box, { target: { value: "Chapter one" } });
+    await act(async () => {
+      fireEvent.submit(box.closest("form") as HTMLFormElement);
+    });
+    expect(useApp.getState().renameChat).toHaveBeenCalledWith(5, "Chapter one");
+    expect(document.activeElement).toBe(rows()[0]);
+  });
+
+  it("keeps the focus when a chat is unpinned: its row in the project, or New chat when that is folded", async () => {
+    show(true);
+    const pins = screen.getAllByRole("button", { name: "Unpin Chapter 1" });
+    pins[1]!.focus();
+    await act(async () => {
+      fireEvent.click(pins[1]!);
+    });
+    expect(rows()).toHaveLength(1);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pin Chapter 1" }));
+    cleanup();
+
+    show(true, true);
+    const pin = screen.getByRole("button", { name: "Unpin Chapter 1" });
+    pin.focus();
+    await act(async () => {
+      fireEvent.click(pin);
+    });
+    expect(rows()).toHaveLength(0);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "New chat" }));
   });
 });

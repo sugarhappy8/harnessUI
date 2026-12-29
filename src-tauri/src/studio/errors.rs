@@ -1545,6 +1545,17 @@ pub fn lora_in_use_for_download() -> AppError {
     )
 }
 
+/// *Delete* on an upscaler while a Make bigger on this computer waits for it or uses it: the
+/// Studio engine opens its file when the run's turn comes.
+pub fn upscaler_in_use() -> AppError {
+    AppError::new(
+        "studio_upscaler_in_use",
+        "A run on this computer is using this upscaler.",
+        "Stop the run, then delete it.",
+        String::new(),
+    )
+}
+
 /// A LoRA's download that needs more than the free space on the models folder's disk, or a
 /// LoRA from this computer larger than it; `needed` is what it would take.
 pub fn lora_disk_too_small(needed: u64) -> AppError {
@@ -1559,6 +1570,14 @@ pub fn lora_disk_too_small(needed: u64) -> AppError {
     )
 }
 
+/// [`lora_disk_too_small`] for an upscaler.
+pub fn upscaler_disk_too_small(needed: u64) -> AppError {
+    AppError {
+        message: "There is not enough free space for this upscaler.".to_owned(),
+        ..lora_disk_too_small(needed)
+    }
+}
+
 /// A LoRA file Hugging Face publishes no SHA-256 for: it cannot be checked, so it is never
 /// downloaded.
 pub fn lora_no_checksum() -> AppError {
@@ -1568,6 +1587,14 @@ pub fn lora_no_checksum() -> AppError {
         "Choose another LoRA file.",
         String::new(),
     )
+}
+
+/// [`lora_no_checksum`] for an upscaler.
+pub fn upscaler_no_checksum() -> AppError {
+    AppError {
+        next_step: "Choose another upscaler file.".to_owned(),
+        ..lora_no_checksum()
+    }
 }
 
 /// A LoRA file whose name is not of a format Studio reads (`.safetensors`, `.sft`, `.gguf`).
@@ -1584,15 +1611,30 @@ pub fn not_a_lora_format() -> AppError {
 /// Hugging Face's refusal of a LoRA's listing or header: `hub::hf_error`, in a LoRA's words
 /// where that names a model (a gated repo, its terms, a file not listed).
 pub fn lora_hub_error(e: HfError) -> AppError {
+    hub_error_saying(e, LORA_GATED, LORA_TERMS)
+}
+
+/// [`lora_hub_error`] for an upscaler.
+pub fn upscaler_hub_error(e: HfError) -> AppError {
+    hub_error_saying(
+        e,
+        "This upscaler is gated.",
+        "You have not accepted this upscaler's terms.",
+    )
+}
+
+/// `hub::hf_error`, saying `gated` of a file whose repository is gated and `terms` of one whose
+/// terms are not accepted.
+fn hub_error_saying(e: HfError, gated: &'static str, terms: &'static str) -> AppError {
     let (code, message, next_step) = match &e {
         HfError::NeedsToken => (
             "hf_needs_token",
-            LORA_GATED,
+            gated,
             "Add a Hugging Face token in Settings → Hugging Face.",
         ),
         HfError::NeedsTerms => (
             "hf_needs_terms",
-            LORA_TERMS,
+            terms,
             "Open its page on Hugging Face and accept its terms.",
         ),
         HfError::FileNotFound => (
@@ -2015,6 +2057,39 @@ pub fn from_gallery(e: &GalleryError) -> AppError {
     }
 }
 
+/// A video or sound clip the user added that Studio does not take: larger than its cap, or
+/// not of the kind asked for (`expected_prefix`: `video/` or `audio/`; `None` for any kind).
+/// Every other failure is [`from_gallery`]'s.
+pub fn added_media_refused(e: &GalleryError, expected_prefix: Option<&str>) -> AppError {
+    match e {
+        GalleryError::TooLarge(cap) => AppError::new(
+            "studio_added_too_large",
+            format!(
+                "The file is larger than {}, so it was not added.",
+                size(*cap)
+            ),
+            "Choose a smaller or shorter one.",
+            String::new(),
+        ),
+        GalleryError::NotMedia | GalleryError::Mismatch { .. } => {
+            tracing::warn!("a file added to Studio was refused: {e}");
+            let message = match expected_prefix {
+                Some("video/") => "The file is not an MP4 or WebM video.",
+                Some("audio/") => "The file is not a WAV, MP3, OGG, FLAC or M4A sound file.",
+                Some("image/") => "The file is not a PNG, JPEG, GIF or WebP image.",
+                _ => "The file is not a picture, video or sound file Studio can use.",
+            };
+            AppError::new(
+                "studio_added_not_media",
+                message,
+                "Choose another file.",
+                String::new(),
+            )
+        }
+        GalleryError::DiskFull | GalleryError::BadName | GalleryError::Io(_) => from_gallery(e),
+    }
+}
+
 /// A failed download of a result from a company's file host (through the guarded fetcher,
 /// without the key), in Studio's words: the fetcher's own text speaks of web pages and names
 /// hosts and addresses, so it goes to the log only.
@@ -2116,6 +2191,27 @@ pub fn upscale_failed() -> AppError {
         "Try another upscaler, or remove this one in Get models.",
         String::new(),
     )
+}
+
+/// The Studio engine's failure `f` of a Make bigger: the upscaler is blamed ([`upscale_failed`])
+/// only when the engine could not read it or stopped on it; anything else (graphics memory, the
+/// driver, an engine that is missing or blocked, the disk) says what any run on this computer
+/// says of it. What the engine did is always in the details.
+pub fn upscale_engine_failure(f: &SdFailure) -> AppError {
+    let failure = super::local::engine_failure(f, MediaKind::Image);
+    match f {
+        SdFailure::BadModel | SdFailure::Crashed { .. } => AppError {
+            details: failure.message,
+            ..upscale_failed()
+        },
+        // A picture's advice (a smaller size, Memory saving) is of settings this run has not.
+        SdFailure::OutOfMemory => AppError {
+            next_step: "Close other apps that use the graphics card, or choose a smaller picture."
+                .to_owned(),
+            ..from_local_failure(&failure, MediaKind::Image)
+        },
+        _ => from_local_failure(&failure, MediaKind::Image),
+    }
 }
 
 #[cfg(test)]
@@ -2252,6 +2348,11 @@ mod tests {
             from_local(&LocalIo::Io("denied".into()), 1),
             from_gallery(&GalleryError::NotMedia),
             from_gallery(&GalleryError::Io("/a/path".into())),
+            added_media_refused(&GalleryError::TooLarge(1024), None),
+            added_media_refused(&GalleryError::NotMedia, None),
+            added_media_refused(&GalleryError::NotMedia, Some("video/")),
+            added_media_refused(&GalleryError::NotMedia, Some("audio/")),
+            added_media_refused(&GalleryError::NotMedia, Some("image/")),
             gallery_not_full_path(),
             numbered_folder(),
             nothing_to_fetch(),
@@ -2293,6 +2394,15 @@ mod tests {
             import_file_changed(),
             import_failed("No space left on device"),
             not_a_lora("a model for sdxl"),
+            upscaler_in_use(),
+            upscaler_disk_too_small(5_000_000_000),
+            upscaler_no_checksum(),
+            upscaler_hub_error(HfError::NeedsToken),
+            upscaler_hub_error(HfError::NeedsTerms),
+            upscaler_hub_error(HfError::FileNotFound),
+            upscale_failed(),
+            upscale_engine_failure(&SdFailure::OutOfMemory),
+            upscale_engine_failure(&SdFailure::Crashed { code: Some(3) }),
             lora_in_use(),
             lora_in_use_for_download(),
             lora_disk_too_small(5_000_000_000),
@@ -2756,6 +2866,104 @@ mod tests {
             (e.next_step.as_str(), e.details.as_str()),
             ("Download the file anyway to use it elsewhere.", "bnb4")
         );
+    }
+
+    /// A file the user added is refused in its own words, never as a result that failed.
+    #[test]
+    fn a_refused_added_file_is_named_as_the_users_own() {
+        let video = added_media_refused(&GalleryError::NotMedia, Some("video/"));
+        assert_eq!(
+            (
+                video.code.as_str(),
+                video.message.as_str(),
+                video.next_step.as_str()
+            ),
+            (
+                "studio_added_not_media",
+                "The file is not an MP4 or WebM video.",
+                "Choose another file."
+            )
+        );
+        let audio = added_media_refused(&GalleryError::NotMedia, Some("audio/"));
+        assert!(audio.message.contains("sound file"), "{}", audio.message);
+        let large = added_media_refused(&GalleryError::TooLarge(100 * 1024 * 1024), Some("video/"));
+        assert_eq!(large.code, "studio_added_too_large");
+        for e in [&video, &audio, &large] {
+            assert!(!e.message.contains("result"), "{}", e.message);
+        }
+        // A failure of the disk is said as ever.
+        assert_eq!(
+            added_media_refused(&GalleryError::DiskFull, None).code,
+            from_gallery(&GalleryError::DiskFull).code
+        );
+    }
+
+    /// Only an upscaler the engine could not read, or stopped on, is called a bad upscaler; any
+    /// other failure of a Make bigger names its own cause, and all keep the engine's words.
+    #[test]
+    fn a_make_bigger_blames_the_upscaler_only_when_it_is_at_fault() {
+        for f in [
+            SdFailure::BadModel,
+            SdFailure::Crashed { code: None },
+            SdFailure::Crashed { code: Some(0) },
+        ] {
+            let e = upscale_engine_failure(&f);
+            assert_eq!(e.code, upscale_failed().code, "{f:?}");
+            assert_eq!(e.details, engine_failure_details(&f, MediaKind::Image));
+        }
+        for (f, code) in [
+            (SdFailure::OutOfMemory, "studio_out_of_memory"),
+            (SdFailure::DeviceLost, "studio_device_lost"),
+            (
+                SdFailure::MissingLibrary("vulkan-1.dll".into()),
+                "studio_engine_missing",
+            ),
+            (SdFailure::EngineMissing, "studio_engine_missing"),
+            (
+                SdFailure::EngineBlocked("denied".into()),
+                "studio_engine_missing",
+            ),
+            (
+                SdFailure::Io("No space left on device".into()),
+                "studio_engine_failed",
+            ),
+        ] {
+            let e = upscale_engine_failure(&f);
+            assert_eq!(e.code, code, "{f:?}");
+            assert_eq!(e.details, engine_failure_details(&f, MediaKind::Image));
+            for text in [&e.message, &e.next_step] {
+                assert!(
+                    !text.contains("upscaler") && !text.contains("Memory saving"),
+                    "{f:?} says {text:?}"
+                );
+            }
+        }
+    }
+
+    /// An upscaler's refusals never speak of a LoRA.
+    #[test]
+    fn an_upscalers_refusals_never_name_a_lora() {
+        for (upscaler, lora) in [
+            (upscaler_disk_too_small(5), lora_disk_too_small(5)),
+            (upscaler_no_checksum(), lora_no_checksum()),
+            (
+                upscaler_hub_error(HfError::NeedsToken),
+                lora_hub_error(HfError::NeedsToken),
+            ),
+            (
+                upscaler_hub_error(HfError::NeedsTerms),
+                lora_hub_error(HfError::NeedsTerms),
+            ),
+            (
+                upscaler_hub_error(HfError::FileNotFound),
+                lora_hub_error(HfError::FileNotFound),
+            ),
+        ] {
+            assert_eq!(upscaler.code, lora.code);
+            for text in [&upscaler.message, &upscaler.next_step] {
+                assert!(!text.contains("LoRA"), "{upscaler:?} says {text:?}");
+            }
+        }
     }
 
     /// Ruling S10-lora-words: what a LoRA's refusals say never names a model or a part (the

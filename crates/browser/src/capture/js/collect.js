@@ -366,7 +366,12 @@ async function (opts) {
       }
       let c = null;
       if (n.nodeType === 1) c = cloneElement(n, depth);
-      else if (n.nodeType === 3 || n.nodeType === 4) c = doc.createTextNode(n.data);
+      else if (n.nodeType === 3 || n.nodeType === 4) {
+        // A parser drops the first line break in these; one more is written so it stays.
+        const again = !dst.firstChild && n.data[0] === '\n' && /^(pre|listing|textarea)$/.test(dst.localName) &&
+          dst.namespaceURI !== SVG_NS && dst.namespaceURI !== MATHML_NS;
+        c = doc.createTextNode(again ? '\n' + n.data : n.data);
+      }
       if (c) dst.appendChild(c);
     }
   }

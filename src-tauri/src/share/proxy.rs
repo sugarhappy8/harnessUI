@@ -1269,7 +1269,13 @@ pub enum Upstream {
 /// The app's loaded model (the runtime manager; a fake in tests).
 #[async_trait::async_trait]
 pub trait ModelSource: Send + Sync + 'static {
+    /// The model for a request that uses it.
     async fn current(&self) -> Upstream;
+    /// The same for a status that only shows it, which must not count as using it (the app
+    /// unloads a model that nothing uses).
+    async fn peek(&self) -> Upstream {
+        self.current().await
+    }
 }
 
 /// Counts kept in memory only.
@@ -1824,7 +1830,8 @@ impl ModelMoved {
     }
 }
 
-fn peer_busy_response(api: Api, message: &str) -> Response<Body> {
+/// HTTP 429 `computer_busy`; also the guest's own answer when its link has no stream left.
+pub(crate) fn peer_busy_response(api: Api, message: &str) -> Response<Body> {
     let status = StatusCode::TOO_MANY_REQUESTS;
     let mut response = json_response(
         status,

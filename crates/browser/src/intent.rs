@@ -24,7 +24,8 @@ pub struct ElementInfo {
     pub input_type: String,
     /// Lowercase `role` attribute.
     pub role: String,
-    /// The visible label: aria-label, value, text, title or alt, trimmed.
+    /// The visible label: aria-label, a button's value, an input's label or placeholder,
+    /// text, title or alt, trimmed. Never what a field holds.
     pub label: String,
     /// A submit button or submit/image input that belongs to a form.
     pub is_submit_control: bool,
@@ -42,13 +43,45 @@ pub struct ElementInfo {
     pub is_link: bool,
     /// The link's absolute `href`.
     pub href: Option<String>,
-    /// Disabled controls do nothing when clicked.
+    /// Disabled by the browser, so a click does nothing. `aria-disabled` only says so: such
+    /// a control still works and does not count.
     pub disabled: bool,
     /// The focused element is inside a frame the tool cannot look into.
     pub opaque_frame: bool,
     /// The label of the form's default button (its first submit control), which Enter in
     /// one of the form's fields presses. Empty outside a form or when there is none.
     pub form_submit_label: String,
+    /// Everything a button or link says: its text read with and without the gaps between its
+    /// parts, its aria-label, title and value, and the names of the pictures in it. What a
+    /// person reads on it may be any of these, so each is judged like the label.
+    pub says: Vec<String>,
+    /// The same for the form's default button.
+    pub form_submit_says: Vec<String>,
+}
+
+impl ElementInfo {
+    /// The label and everything else the control says.
+    fn all_words(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.label)
+            .chain(&self.says)
+            .map(String::as_str)
+    }
+
+    /// What the control says that its label leaves out, for the card. The same words read a
+    /// second time are left out.
+    pub(crate) fn beyond_label(&self) -> Vec<&str> {
+        let mut known = vec![words(&self.label)];
+        let mut out = Vec::new();
+        for said in &self.says {
+            let said_words = words(said);
+            if said_words.is_empty() || known.iter().any(|k| has_phrase(k, &said_words)) {
+                continue;
+            }
+            known.push(said_words);
+            out.push(said.as_str());
+        }
+        out
+    }
 }
 
 /// Why an action may submit something.
@@ -317,6 +350,11 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether `phrase` stands in `words`, word for word.
+fn has_phrase(words: &[String], phrase: &[String]) -> bool {
+    words.windows(phrase.len()).any(|window| window == phrase)
+}
+
 /// The consequential verb in `label`, if any (whole words only: "Payment details" does
 /// not match "pay").
 pub fn consequential_verb(label: &str) -> Option<&'static str> {
@@ -329,9 +367,7 @@ pub fn consequential_verb(label: &str) -> Option<&'static str> {
     verbs.sort_by_key(|v| std::cmp::Reverse(v.len()));
     verbs.into_iter().find(|verb| {
         let verb_words = words(verb);
-        label_words
-            .windows(verb_words.len())
-            .any(|window| window == verb_words.as_slice())
+        has_phrase(&label_words, &verb_words)
     })
 }
 
@@ -347,11 +383,17 @@ pub fn click_intent(el: &ElementInfo, typed: bool) -> Option<SubmitReason> {
         return Some(SubmitReason::ButtonAfterTyping);
     }
     if el.is_button_like
-        && let Some(verb) = consequential_verb(&el.label)
+        && let Some(verb) = el.all_words().find_map(consequential_verb)
     {
         return Some(SubmitReason::ConsequentialLabel(verb.to_string()));
     }
     None
+}
+
+/// Whether Enter on `el` presses the default button of its form: a text field, and any
+/// other input too (a checkbox, a radio button, a slider).
+fn enter_submits_from(el: &ElementInfo) -> bool {
+    el.is_editable || el.tag == "input"
 }
 
 /// D8 intent for a key press, given the focused element (`None` when nothing in
@@ -379,7 +421,7 @@ pub fn key_intent(key: &str, focused: Option<&ElementInfo>, typed: bool) -> Opti
         if el.is_button_like || el.is_submit_control {
             return click_intent(el, typed);
         }
-        if is_enter && el.is_editable && el.in_form {
+        if is_enter && el.in_form && enter_submits_from(el) {
             return Some(SubmitReason::EnterInFormField);
         }
     }
@@ -403,7 +445,19 @@ pub fn click_keeps_asking(el: &ElementInfo) -> Option<policy::KeepAsking> {
     if el.disabled || !(el.is_button_like || el.is_submit_control || el.is_link) {
         return None;
     }
-    policy::allow_all::web_label(&el.label)
+    strictest(el.all_words())
+}
+
+/// Why a control that says all of `texts` still asks in Allow all, if it does.
+fn strictest<'a>(texts: impl Iterator<Item = &'a str>) -> Option<policy::KeepAsking> {
+    let mut found = None;
+    for text in texts {
+        match policy::allow_all::web_label(text) {
+            Some(policy::KeepAsking::Destroy) => return Some(policy::KeepAsking::Destroy),
+            other => found = found.or(other),
+        }
+    }
+    found
 }
 
 /// Why Enter in the field `el` still asks in Allow all, if it does: the form's own
@@ -412,7 +466,11 @@ pub fn submit_keeps_asking(el: &ElementInfo) -> Option<policy::KeepAsking> {
     if !el.in_form {
         return None;
     }
-    policy::allow_all::web_label(&el.form_submit_label)
+    strictest(
+        std::iter::once(&el.form_submit_label)
+            .chain(&el.form_submit_says)
+            .map(String::as_str),
+    )
 }
 
 /// Why a key press still asks in Allow all, if it does. Enter or Space on a control a
@@ -433,7 +491,7 @@ pub fn key_keeps_asking(key: &str, focused: Option<&ElementInfo>) -> Option<poli
     if el.is_button_like || el.is_submit_control || (is_enter && el.is_link) {
         return click_keeps_asking(el);
     }
-    if is_enter && el.is_editable {
+    if is_enter && enter_submits_from(el) {
         return submit_keeps_asking(el);
     }
     None
@@ -620,6 +678,47 @@ mod tests {
         ] {
             assert_eq!(consequential_verb(label), verb, "{label}");
         }
+    }
+
+    /// An `aria-label` or an odd reading of the text hides nothing: all a control says counts.
+    #[test]
+    fn everything_a_control_says_is_judged() {
+        use policy::KeepAsking::{Destroy, Publish};
+        let says = |texts: &[&str]| ElementInfo {
+            says: texts.iter().map(|t| t.to_string()).collect(),
+            ..button("Options")
+        };
+        let el = says(&["Placeorder", "Place order", "Options"]);
+        assert_eq!(
+            click_intent(&el, false),
+            Some(SubmitReason::ConsequentialLabel("place order".into()))
+        );
+        assert_eq!(click_keeps_asking(&el), Some(Publish));
+        assert_eq!(key_keeps_asking("Enter", Some(&el)), Some(Publish));
+        // The strictest one names the reason.
+        let el = says(&["Buy", "Delete"]);
+        assert_eq!(click_keeps_asking(&el), Some(Destroy));
+        assert_eq!(click_intent(&says(&["More"]), false), None);
+        assert_eq!(click_keeps_asking(&says(&["More"])), None);
+
+        let field = ElementInfo {
+            tag: "input".into(),
+            is_editable: true,
+            in_form: true,
+            form_submit_label: "Placeorder".into(),
+            form_submit_says: vec!["Place order".into()],
+            ..Default::default()
+        };
+        assert_eq!(submit_keeps_asking(&field), Some(Publish));
+
+        let el = says(&[
+            "Options",
+            "Delete account",
+            "delete  account!",
+            "account",
+            "★",
+        ]);
+        assert_eq!(el.beyond_label(), ["Delete account"]);
     }
 
     /// Allow all, rule 5: what a click, Enter in a field or a key press still asks for.
@@ -848,6 +947,35 @@ mod tests {
             key_intent("Enter", Some(&opaque), false),
             Some(SubmitReason::OpaqueFocus)
         );
+    }
+
+    /// Browsers submit a form for Enter on its checkboxes, radio buttons and sliders too.
+    #[test]
+    fn enter_on_any_input_of_a_form_may_submit_it() {
+        for input_type in ["checkbox", "radio", "range"] {
+            let mut el = ElementInfo {
+                tag: "input".into(),
+                input_type: input_type.into(),
+                in_form: true,
+                form_submit_label: "Place order".into(),
+                ..Default::default()
+            };
+            assert_eq!(
+                key_intent("Enter", Some(&el), false),
+                Some(SubmitReason::EnterInFormField),
+                "{input_type}"
+            );
+            assert!(
+                key_keeps_asking("Enter", Some(&el)).is_some(),
+                "{input_type}"
+            );
+            // Space only ticks it, and outside a form there is nothing to submit.
+            assert_eq!(key_intent("Space", Some(&el), false), None);
+            assert_eq!(key_keeps_asking("Space", Some(&el)), None);
+            el.in_form = false;
+            assert_eq!(key_intent("Enter", Some(&el), false), None);
+            assert_eq!(key_keeps_asking("Enter", Some(&el)), None);
+        }
     }
 
     #[test]

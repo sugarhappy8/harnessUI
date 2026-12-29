@@ -33,7 +33,8 @@ vi.mock("../../lib/ipc", async () => {
 
 const { ArtifactsTab } = await import("./ArtifactsTab");
 const { useArtifacts } = await import("../artifacts/state");
-const { RUN_SCRIPTS } = await import("../../lib/words");
+const { useApp } = await import("../../store/app");
+const { ARTIFACT_EDIT, RUN_SCRIPTS } = await import("../../lib/words");
 
 /** The chats' artifacts, newest change first, as the app lists them. */
 let held: Record<number, ArtifactDto[]> = {};
@@ -322,6 +323,107 @@ describe("ArtifactsTab remembers what was open", () => {
       expect(useArtifacts.getState().opened[7]).toEqual({ id: 3, version: 1 });
       expect(screen.getByRole("button", { name: /^Notes 3/ }).getAttribute("aria-current")).toBe("true");
     });
+  });
+
+  describe("while the model saves another artifact", () => {
+    /** The model saves artifact 9, and the panel is asked to show it. */
+    const saveAnother = async () => {
+      held[7] = [dto(7, 9), ...(held[7] ?? [])];
+      await act(async () => {
+        useArtifacts.getState().noteChange({
+          chatId: 7,
+          id: 9,
+          version: 1,
+          kind: "markdown",
+          title: "Notes 9",
+          wantsReport: false,
+        });
+        useArtifacts.getState().requestFocus(7, 9, 1);
+      });
+    };
+
+    it("deletes the artifact the question names", async () => {
+      hold(7, 1, 2);
+      await draw(7);
+      await heading("Notes 1");
+      fireEvent.click(screen.getByRole("button", { name: "Delete artifact" }));
+      const sure = await screen.findByRole("alertdialog");
+      await saveAnother();
+      expect(sure.textContent).toContain('"Notes 1"');
+      await act(async () => {
+        fireEvent.click(within(sure).getByRole("button", { name: "Delete artifact" }));
+      });
+      expect(apiMock.deleteArtifact.mock.calls).toEqual([[7, 1]]);
+      // The one shown meanwhile stays.
+      await heading("Notes 9");
+    });
+
+    it("gives no artifact the name written for another", async () => {
+      hold(7, 1, 2);
+      await draw(7);
+      await heading("Notes 1");
+      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "My plan" } });
+      await saveAnother();
+      await heading("Notes 9");
+      expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+    });
+
+    it("stays on the artifact being written in, also one that was never chosen", async () => {
+      hold(7, 1, 2);
+      await draw(7);
+      await heading("Notes 1");
+      fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Source of Notes 1" }), { target: { value: "my own words" } });
+      await saveAnother();
+      await heading("Notes 1");
+      expect((screen.getByRole("textbox", { name: "Source of Notes 1" }) as HTMLTextAreaElement).value).toBe("my own words");
+    });
+  });
+
+  it("offers no edit of the selection while another chat's reply is written", async () => {
+    hold(7, 1);
+    await draw(7);
+    await heading("Notes 1");
+    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    const source = screen.getByRole("textbox", { name: "Source of Notes 1" }) as HTMLTextAreaElement;
+    source.focus();
+    source.setSelectionRange(0, 4);
+    fireEvent.select(source);
+    const shorter = () => screen.getByRole("button", { name: ARTIFACT_EDIT.shorter }) as HTMLButtonElement;
+    expect(shorter().disabled).toBe(false);
+    act(() => useApp.setState({ runningTurn: 8 }));
+    try {
+      expect(shorter().disabled).toBe(true);
+    } finally {
+      act(() => useApp.setState({ runningTurn: null }));
+    }
+  });
+
+  it("says when the chat's model, loaded now, can't change artifacts", async () => {
+    const before = useApp.getState();
+    const loaded = (over: object) => ({ state: "ready", modelPath: "/m/a.gguf", supportsTools: false, ...over });
+    useApp.setState({ detail: { chat: { id: 7, modelRef: "local:/m/a.gguf" } }, runtime: loaded({}) } as never);
+    try {
+      hold(7, 1);
+      await draw(7);
+      await heading("Notes 1");
+      fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+      const source = screen.getByRole("textbox", { name: "Source of Notes 1" }) as HTMLTextAreaElement;
+      source.focus();
+      source.setSelectionRange(0, 4);
+      fireEvent.select(source);
+      const shorter = () => screen.getByRole("button", { name: ARTIFACT_EDIT.shorter }) as HTMLButtonElement;
+      expect(shorter().disabled).toBe(true);
+      expect(screen.getByText(ARTIFACT_EDIT.noTools)).toBeTruthy();
+      // Another model is loaded: what it can do says nothing about this chat's.
+      act(() => useApp.setState({ runtime: loaded({ modelPath: "/m/b.gguf" }) } as never));
+      expect(shorter().disabled).toBe(false);
+      act(() => useApp.setState({ runtime: loaded({ supportsTools: true }) } as never));
+      expect(shorter().disabled).toBe(false);
+    } finally {
+      act(() => useApp.setState(before, true));
+    }
   });
 
   describe("Run scripts notice (0.6.5 E5.5)", () => {

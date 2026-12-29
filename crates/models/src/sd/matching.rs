@@ -288,6 +288,15 @@ const TABLE: &[(&[SdVersion], Outcome, &[Rule])] = {
             &[Wan2],
             To("wan21-t2v"),
             &[
+                // Wan 2.2 Fun VACE is a high/low pair, and no recipe runs one with VACE.
+                (
+                    &[
+                        Is(W("vace")),
+                        Any(&[W("wan2.2"), W("wan22"), W("wan2-2")]),
+                        Is(Part),
+                    ],
+                    Refuse(CannotRunReason::NotThisEngine),
+                ),
                 (&[Is(W("vace"))], To("wan21-vace")),
                 (&[Any(&[ImgEmbPos, W("flf2v")])], To("wan21-flf2v")),
                 (&[Is(HasImgEmb)], To("wan21-i2v")),
@@ -322,11 +331,31 @@ const TABLE: &[(&[SdVersion], Outcome, &[Rule])] = {
                     &[
                         Any(&[W("ltx-2"), W("ltx2")]),
                         // `ltx-2-3`: Kijai/LTX2.3_comfy's `ltx-2-3-22b-dev_transformer_only`.
-                        NoneOf(&[W("2.3"), W("23"), W("2.5"), W("25"), W("ltx-2-3")]),
+                        NoneOf(&[
+                            W("2.3"),
+                            W("23"),
+                            W("ltx2.3"),
+                            W("ltx-2-3"),
+                            W("ltx2-3"),
+                            W("2.5"),
+                            W("25"),
+                            W("ltx2.5"),
+                            W("ltx-2-5"),
+                            W("ltx2-5"),
+                        ]),
                     ],
                     Refuse(CannotRunReason::Ltx2),
                 ),
-                (&[Any(&[W("2.5"), W("ltx25")])], To("ltx25-dev")),
+                (
+                    &[Any(&[
+                        W("2.5"),
+                        W("ltx25"),
+                        W("ltx2.5"),
+                        W("ltx-2-5"),
+                        W("ltx2-5"),
+                    ])],
+                    To("ltx25-dev"),
+                ),
                 (&[Is(W("distilled"))], To("ltx23-distilled")),
             ],
         ),
@@ -1397,6 +1426,63 @@ mod tests {
             assert_eq!(
                 m(SdVersion::Ltxav, name),
                 Match::Refused(CannotRunReason::Ltx2),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn ltx_2_5_and_2_3_run_however_their_number_is_written() {
+        for (name, want) in [
+            ("someone/ltx-ggufs/LTX2.5-22b-dev-Q4_K_M.gguf", "ltx25-dev"),
+            ("someone/ltx-ggufs/ltx-2-5-22b-dev.safetensors", "ltx25-dev"),
+            ("someone/ltx-ggufs/LTX2_5-22b-dev.safetensors", "ltx25-dev"),
+            ("someone/LTX-2-family/LTX2.3-22b-dev.gguf", "ltx23-dev"),
+            ("someone/ltx-ggufs/LTX2_3-22b-dev.safetensors", "ltx23-dev"),
+        ] {
+            assert_eq!(
+                m(SdVersion::Ltxav, name),
+                Match::Recipe {
+                    id: want,
+                    part: None
+                },
+                "{name}"
+            );
+        }
+    }
+
+    /// Each file is one half of a pair, which `wan21-vace` would run alone through every step.
+    #[test]
+    fn a_half_of_wan_2_2_fun_vace_is_refused() {
+        let halves: Vec<_> = crate::sd::testing::comfy_wan22_listing()
+            .into_iter()
+            .filter(|f| f.path.contains("fun_vace"))
+            .map(|f| format!("Comfy-Org/Wan-2.2/{}", f.path))
+            .chain([
+                "o/Wan2.2-VACE-Fun-A14B-GGUF/HighNoise/Wan2.2-VACE-Fun-A14B-high-noise-Q4_0.gguf"
+                    .into(),
+                "Kijai/WanVideo_comfy/Fun/VACE/Wan2_2-Fun-VACE-A14B-LOW_bf16.safetensors".into(),
+            ])
+            .collect();
+        assert!(halves.len() > 3, "{halves:?}");
+        for name in halves {
+            assert_eq!(
+                m(SdVersion::Wan2, &name),
+                Match::Refused(CannotRunReason::NotThisEngine),
+                "{name}"
+            );
+        }
+        // One file that holds the whole model, and Wan 2.1's, still run.
+        for name in [
+            "o/Wan2.2-Rapid-AIO/wan2.2-vace-rapid.safetensors",
+            "Comfy-Org/Wan-2.1/wan2.1_vace_14B_fp16.safetensors",
+        ] {
+            assert_eq!(
+                m(SdVersion::Wan2, name),
+                Match::Recipe {
+                    id: "wan21-vace",
+                    part: None
+                },
                 "{name}"
             );
         }
