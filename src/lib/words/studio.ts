@@ -166,6 +166,8 @@ export const ENGINE_LINE = {
   removeBody: (size: string) =>
     `Pictures and videos cannot be made on this computer until it is downloaded again (${size}). Your models and results stay.`,
   cancel: "Cancel",
+  // [1.1.0 V8] The button that stops the engine's download (it reads "Cancel").
+  cancelDownload: "Cancel downloading the Studio engine",
 } as const;
 
 /** A recommended local model that fits, and its whole download: "FLUX.2 klein 4B fits this
@@ -1287,6 +1289,20 @@ export const STUDIO_REMIX = {
     retry: "Try again",
     close: "Done",
   },
+  // [1.1.0 V8] The project and an ingredient renamed where they stand, an ingredient's role,
+  // Clear, and the visual bible's changes that are not saved.
+  projectName: "Project name",
+  renameIngredient: (name: string) => `Rename ${name}`,
+  newNameFor: (name: string) => `New name for ${name}`,
+  roleOf: (name: string, role: string) => `Role of ${name}: ${role}`,
+  clearActive: "Clear",
+  clearActiveHint: "Take every ingredient out of the next shot",
+  mentionLeft: (old: string, now: string) => `Your prompt still says @${old}. That ingredient is now @${now}.`,
+  bibleQuestion: "Save the changes to the visual bible?",
+  bibleQuestionBody: (project: string) => `The visual bible of “${project}” has changes that are not saved.`,
+  bibleStay: "Stay",
+  bibleDiscard: "Discard changes",
+  bibleSave: "Save",
 } as const;
 
 

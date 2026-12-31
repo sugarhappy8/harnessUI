@@ -3,22 +3,25 @@ import clsx from "clsx";
 import {
   AudioLines,
   Check,
+  ChevronDown,
   Film,
   FolderOpen,
   MapPin,
   Package,
   Palette,
+  Pencil,
   Trash2,
   Upload,
   User,
 } from "lucide-react";
 import { STUDIO_REMIX } from "../../../lib/words";
 import { toErrorInfo } from "../../../store/app";
-import { clipText, useRemix } from "../../../store/remix";
+import { clipText, mentionLeftBehind, useRemix } from "../../../store/remix";
 import { readImage } from "../../Composer";
 import { ListMotion } from "../../light/ListMotion";
 import { MovingLight } from "../../light/MovingLight";
 import { Scene } from "../../light/Scene";
+import { MenuButton, MenuRadio } from "../../ui/MenuButton";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
 import * as api from "../api";
@@ -31,6 +34,7 @@ import type {
   Run,
 } from "../types";
 import { GalleryPickerDialog } from "./GalleryPickerDialog";
+import { RenameBox } from "./RenameBox";
 
 const ROLE_ICON: Record<RemixIngredientRole, typeof User> = {
   character: User,
@@ -42,6 +46,12 @@ const ROLE_ICON: Record<RemixIngredientRole, typeof User> = {
 };
 
 const ALL_ROLES: readonly RemixIngredientRole[] = ["character", "location", "prop", "style", "motion", "audio"];
+// [1.1.0 V8] The roles that make sense for each kind of file (a sound is no location).
+const ROLES_FOR: Record<RemixIngredientKind, readonly RemixIngredientRole[]> = {
+  image: ["character", "location", "prop", "style"],
+  video: ["character", "location", "prop", "style", "motion"],
+  audio: ["audio"],
+};
 const ACCEPT_ALL = `${PICTURE_TYPES},${VIDEO_TYPES},${AUDIO_TYPES}`;
 const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
 
@@ -65,23 +75,68 @@ const roleChip = (active: boolean) =>
     FOCUS_RING,
   );
 
+/** [1.1.0 V8] An ingredient's role over the foot of its picture: a menu of the roles that suit
+ *  its kind, or only the words where there is no other to choose. */
+function RoleChip(props: { item: RemixIngredient; onChoose(role: RemixIngredientRole): void }) {
+  const { item } = props;
+  const words = STUDIO_REMIX.ingredients.roles;
+  const roles = ROLES_FOR[item.kind];
+  const Icon = ROLE_ICON[item.role];
+  const face = (
+    <>
+      <Icon size={10} aria-hidden className="shrink-0 text-accent" />
+      <span className="truncate">{words[item.role]}</span>
+    </>
+  );
+  const chip =
+    "absolute bottom-1 left-1 inline-flex max-w-[calc(100%-0.5rem)] items-center gap-1 rounded-full bg-surface/95 px-1.5 py-0.5 text-xs font-medium text-fg";
+  if (roles.length === 1 && roles[0] === item.role) return <span className={chip}>{face}</span>;
+  return (
+    <MenuButton
+      label={STUDIO_REMIX.roleOf(item.name, words[item.role])}
+      className={`${chip} pr-1 pointer-events-auto hover:bg-surface ${FOCUS_RING}`}
+      trigger={
+        <>
+          {face}
+          {/* Close to the word: the longest one must fit the narrowest card with it. */}
+          <ChevronDown size={10} aria-hidden className="-ml-0.5 shrink-0 text-fg-muted" />
+        </>
+      }
+    >
+      <MenuRadio
+        value={item.role}
+        options={roles.map((r) => ({ value: r, label: words[r] }))}
+        onChange={(r) => {
+          if (r !== item.role) props.onChoose(r);
+        }}
+      />
+    </MenuButton>
+  );
+}
+
 /** Left-hand Ingredients Bin for a Remix project: upload, pull from gallery, filter by role,
  *  and click any ingredient to toggle it active in the current shot & mention `@Name`. */
 export function IngredientsBin(props: {
   ingredients: RemixIngredient[];
   onError(e: unknown): void;
+  onNotice(message: string): void;
 }) {
   const activeIds = useRemix((s) => s.activeIngredientIds);
   const toggleActive = useRemix((s) => s.toggleIngredientActive);
   const appendPromptToken = useRemix((s) => s.appendPromptToken);
   const addIngredient = useRemix((s) => s.addIngredient);
   const deleteIngredient = useRemix((s) => s.deleteIngredient);
+  const updateIngredient = useRemix((s) => s.updateIngredient);
+  const clearActive = useRemix((s) => s.clearActiveIngredients);
   const setMotionVideo = useRemix((s) => s.setMotionVideo);
   const setDrivingAudio = useRemix((s) => s.setDrivingAudio);
   const mode = useRemix((s) => s.mode);
   const [roleFilter, setRoleFilter] = useState<RemixIngredientRole | "all">("all");
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
+  // [1.1.0 V8] The ingredient being renamed, and the one whose button takes the focus back.
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const backTo = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const chips = useRef<HTMLDivElement>(null);
   const cards = useRef<HTMLDivElement>(null);
@@ -163,6 +218,30 @@ export function IngredientsBin(props: {
     }
   }
 
+  // [1.1.0 V8] A renamed ingredient: what the prompt says of its old name is not rewritten, only
+  // said, when it no longer names anything.
+  async function rename(item: RemixIngredient, name: string) {
+    const before = item.name;
+    try {
+      await updateIngredient(item.id, { name });
+    } catch (e) {
+      props.onError(e);
+      return;
+    }
+    const s = useRemix.getState();
+    if (s.activeProjectId !== item.projectId) return;
+    const now = s.projects.find((p) => p.project.id === item.projectId)?.ingredients ?? [];
+    if (mentionLeftBehind(s.prompt, before, now.map((i) => i.name))) {
+      props.onNotice(STUDIO_REMIX.mentionLeft(before, now.find((i) => i.id === item.id)?.name ?? name));
+    }
+  }
+
+  function clear() {
+    clearActive();
+    // The button goes: the focus stays in the bin.
+    (cards.current?.querySelector<HTMLElement>("button[aria-pressed]") ?? chips.current?.querySelector("button"))?.focus();
+  }
+
   function handleActivate(item: RemixIngredient) {
     const wasActive = activeIds.includes(item.id);
     toggleActive(item.id);
@@ -185,10 +264,23 @@ export function IngredientsBin(props: {
       <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-fg">{STUDIO_REMIX.ingredients.title}</h3>
-          <p className="text-xs text-fg-muted">
-            {activeIds.length > 0
-              ? STUDIO_REMIX.ingredients.activeCount(activeIds.length)
-              : STUDIO_REMIX.ingredients.subtitle}
+          <p className="flex items-center gap-1.5 text-xs text-fg-muted">
+            <span>
+              {activeIds.length > 0
+                ? STUDIO_REMIX.ingredients.activeCount(activeIds.length)
+                : STUDIO_REMIX.ingredients.subtitle}
+            </span>
+            {activeIds.length > 0 && (
+              <Tip content={STUDIO_REMIX.clearActiveHint}>
+                <button
+                  type="button"
+                  onClick={clear}
+                  className={`rounded px-1 font-medium text-accent hover:underline ${FOCUS_RING}`}
+                >
+                  {STUDIO_REMIX.clearActive}
+                </button>
+              </Tip>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-1">
@@ -278,7 +370,7 @@ export function IngredientsBin(props: {
           <div ref={cards} className="relative grid grid-cols-2 gap-2 max-lg:grid-cols-[repeat(auto-fill,6.5rem)]">
             {visible.map((item) => {
               const active = activeIds.includes(item.id);
-              const RoleIcon = ROLE_ICON[item.role];
+              const renamed = renaming === item.id;
               return (
                 <div
                   key={item.id}
@@ -302,13 +394,44 @@ export function IngredientsBin(props: {
                           <Check size={12} aria-hidden />
                         </span>
                       )}
-                      <span className="absolute bottom-1 left-1 inline-flex max-w-[calc(100%-0.5rem)] items-center gap-1 rounded-full bg-surface/95 px-1.5 py-0.5 text-xs font-medium text-fg">
-                        <RoleIcon size={10} aria-hidden className="shrink-0 text-accent" />
-                        <span className="truncate">{STUDIO_REMIX.ingredients.roles[item.role]}</span>
-                      </span>
                     </div>
-                    <span className="truncate px-2 py-1.5 text-xs font-medium text-fg">@{item.name}</span>
+                    {!renamed && <span className="truncate px-2 py-1.5 text-xs font-medium text-fg">@{item.name}</span>}
                   </button>
+                  {renamed && (
+                    <RenameBox
+                      name={item.name}
+                      label={STUDIO_REMIX.newNameFor(item.name)}
+                      className={`niche m-0.5 min-w-0 rounded-lg px-1.5 py-0.5 text-sm ${FOCUS_RING}`}
+                      onClose={(byKey) => {
+                        backTo.current = byKey ? item.id : null;
+                        setRenaming(null);
+                      }}
+                      onSave={(name) => void rename(item, name)}
+                    />
+                  )}
+                  {/* Beside the toggle, not in it: a button cannot hold another. */}
+                  <div className="pointer-events-none absolute inset-x-0 top-0 aspect-square">
+                    <RoleChip
+                      item={item}
+                      onChoose={(role) => void updateIngredient(item.id, { role }).catch(props.onError)}
+                    />
+                  </div>
+                  {!renamed && (
+                    <button
+                      ref={(el) => {
+                        if (el && backTo.current === item.id) {
+                          backTo.current = null;
+                          el.focus();
+                        }
+                      }}
+                      type="button"
+                      aria-label={STUDIO_REMIX.renameIngredient(item.name)}
+                      onClick={() => setRenaming(item.id)}
+                      className={`absolute top-1.5 right-8 rounded-full bg-surface/85 p-1 text-fg-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-surface hover:text-fg ${FOCUS_RING}`}
+                    >
+                      <Pencil size={11} aria-hidden />
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label={`${STUDIO_REMIX.ingredients.remove} ${item.name}`}
