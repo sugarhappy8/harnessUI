@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog } from "radix-ui";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowLeftRight,
   Boxes,
+  CalendarClock,
   Check,
   Cloud,
   Download,
   Eye,
   Film,
+  GitBranch,
   HardDrive,
   Keyboard,
   MessageSquare,
@@ -23,22 +27,38 @@ import {
   Settings,
   Sun,
   SunMoon,
+  UserRound,
   X,
 } from "lucide-react";
+import { newestBranchPoint } from "../lib/branchFrom";
 import { formatBytes } from "../lib/format";
 import { loadTheme, type ThemeChoice } from "../lib/theme";
 import { switchTheme } from "../lib/themeSwitch";
-import type { ModelOption } from "../lib/types";
-import { COMMAND_PALETTE, HANDS_FREE, SETTINGS_PLAIN_WORDS } from "../lib/words";
-import { useApp } from "../store/app";
+import * as ipc from "../lib/ipc";
+import type { ModelOption, SavedPrompt } from "../lib/types";
+import {
+  CHAT_WORDS,
+  COMMAND_PALETTE,
+  EXPORT_WORDS,
+  HANDS_FREE,
+  SAVED_PROMPT_WORDS,
+  SCHEDULES,
+  SETTINGS_PLAIN_WORDS,
+} from "../lib/words";
+import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { useConnect } from "../store/connect";
 import { useHandsFree } from "../store/handsfree";
+import { startPersona } from "../store/startPersona";
 import { useStudio } from "../store/studio";
+import { composerActions } from "./composerActions";
 import { setActiveSplitPeer } from "./connect/SplitLoadControl";
+import { FillBlanks } from "./FillBlanks";
 import { visiblePath } from "./FolderChip";
+import { fillBlanks, parseBlanks } from "./settings/blanks";
 import { SETTINGS_SECTIONS } from "./settings/sections";
 import { MovingLight } from "./light/MovingLight";
 import { FOCUS_RING } from "./ui/styles";
+import { useChatSearch } from "./useChatSearch";
 
 type GroupKey = keyof typeof COMMAND_PALETTE.groups;
 
@@ -54,7 +74,15 @@ interface PaletteItem {
   onSelect: () => void;
 }
 
-const GROUP_ORDER: readonly GroupKey[] = ["actions", "models", "chats", "settings"];
+const GROUP_ORDER: readonly GroupKey[] = ["actions", "models", "personas", "chats", "settings"];
+
+/** The row that is selected: which one, and its place in the list. */
+interface Selected {
+  id: string | null;
+  index: number;
+}
+/** The first row, whichever it is. */
+const FIRST: Selected = { id: null, index: 0 };
 
 function modelSourceKind(option: ModelOption): "local" | "computer" | "network" | "online" {
   if (option.source === "local") return "local";
@@ -97,13 +125,39 @@ function matches(item: PaletteItem, query: string): boolean {
   return q.split(/\s+/).every((part) => hay.includes(part));
 }
 
-/** Universal Mod+P command palette for instant model switching, chat jumping, settings, and actions. */
+/** Whether a key press belongs to an input method: the Enter or Esc that ends its word (229: WebKit
+ *  ends the composition before it sends the key). */
+const isInputMethods = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
+
+/** An Enter that ran something may still be held down. Until it is let go it presses nothing more:
+ *  not Close in the dialog the row opened, and not Send in the message box. */
+function dropHeldEnter() {
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== "Enter" || !e.repeat) return done();
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const done = () => {
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("keyup", done, true);
+  };
+  window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("keyup", done, true);
+}
+
+/** Universal Mod+P command palette for instant model switching, searching every chat, acting on the
+ *  open one, starting a persona, settings, and actions. */
 export function CommandPalette(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [query, setQuery] = useState("");
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [active, setActive] = useState<Selected>(FIRST);
   const [theme, setTheme] = useState<ThemeChoice>(() => loadTheme());
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  /** What had the keyboard when the palette opened. */
+  const cameFrom = useRef<HTMLElement | null>(null);
+  const [savedPrompts, setSavedPrompts] = useState<SavedPrompt[]>([]);
+  /** A persona whose blanks are being asked for. */
+  const [filling, setFilling] = useState<{ persona: SavedPrompt; blanks: string[] } | null>(null);
 
   const chats = useApp((s) => s.chats);
   const activeChatId = useApp((s) => s.activeChatId);
@@ -116,7 +170,14 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
   const pickModel = useApp((s) => s.pickModel);
   const openWorkbench = useApp((s) => s.openWorkbench);
   const closeWorkbench = useApp((s) => s.closeWorkbench);
+  const forkChat = useApp((s) => s.forkChat);
+  const setChatArchived = useApp((s) => s.setChatArchived);
+  const showError = useApp((s) => s.showError);
+  // While a reply is written, in any chat, or a chat is carried over, no chat can be branched
+  // (`forkChat` does nothing then).
+  const cannotBranch = useApp((s) => turnChatId(s) !== null || s.carrying !== null);
 
+  const chatShown = useStudio((s) => s.view === "chat");
   const showChat = useStudio((s) => s.showChat);
   const showStudio = useStudio((s) => s.showStudio);
   const showRemix = useStudio((s) => s.showRemix);
@@ -126,21 +187,47 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
 
   // Reset search and theme snapshot each time the dialog opens.
   const [wasOpen, setWasOpen] = useState(props.open);
-  if (props.open !== wasOpen) {
+  const turned = props.open !== wasOpen;
+  if (turned) {
     setWasOpen(props.open);
     if (props.open) {
       setQuery("");
-      setActiveIndex(0);
+      setActive(FIRST);
       setTheme(loadTheme());
     }
   }
+  const { open } = props;
+  const search = useChatSearch(open, query);
+  // The saved prompts, read each time it opens; the last ones show until they come.
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    ipc
+      .listSavedPrompts()
+      .then((list) => {
+        if (current) setSavedPrompts(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [open]);
 
   const close = () => props.onOpenChange(false);
+
+  const hasMessages = (detail?.messages.length ?? 0) > 0;
+  /** The chat that is on screen, for the actions on it: none in Studio or Voice. */
+  const chatHere = chatShown && detail !== null && detail.chat.id === activeChatId ? activeChatId : null;
+  const archived = detail?.chat.archived ?? false;
+  const branchAt = useMemo(
+    () => (detail === null ? null : newestBranchPoint(detail.messages, cannotBranch)),
+    [detail, cannotBranch],
+  );
 
   const items = useMemo<PaletteItem[]>(() => {
     const run = (fn: () => unknown) => () => {
       close();
-      void fn();
+      void Promise.resolve(fn()).catch((e: unknown) => showError(toErrorInfo(e)));
     };
 
     const actions: PaletteItem[] = [
@@ -236,7 +323,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
       },
     ];
 
-    if (activeChatId !== null && (detail?.messages.length ?? 0) > 0) {
+    if (activeChatId !== null && hasMessages) {
       actions.push({
         id: "action:find-in-chat",
         group: "actions",
@@ -248,6 +335,55 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
           showChat();
           window.dispatchEvent(new Event("app:find-in-chat"));
         }),
+      });
+    }
+
+    // [1.1.0 V4] What the chat's More menu and the button under its newest reply do.
+    if (chatHere !== null) {
+      const id = chatHere;
+      actions.push(
+        {
+          id: "action:export-chat",
+          group: "actions",
+          label: EXPORT_WORDS.menuItem,
+          detail: COMMAND_PALETTE.chat.exportDetail,
+          keywords: "export save this chat markdown html web page pdf print file",
+          icon: <Download size={14} aria-hidden className="shrink-0 text-fg-muted" />,
+          onSelect: run(() => window.dispatchEvent(new CustomEvent("app:export-chat", { detail: id }))),
+        },
+        {
+          id: "action:repeat-chat",
+          group: "actions",
+          label: SCHEDULES.menuItem,
+          detail: COMMAND_PALETTE.chat.repeatDetail,
+          keywords: "repeat schedule scheduled task this chat daily weekly automate",
+          icon: <CalendarClock size={14} aria-hidden className="shrink-0 text-fg-muted" />,
+          onSelect: run(() => window.dispatchEvent(new CustomEvent("app:repeat-chat", { detail: id }))),
+        },
+      );
+      if (branchAt !== null) {
+        actions.push({
+          id: "action:branch-chat",
+          group: "actions",
+          label: CHAT_WORDS.fork,
+          detail: COMMAND_PALETTE.chat.branchDetail,
+          keywords: "branch fork copy this chat new",
+          icon: <GitBranch size={14} aria-hidden className="shrink-0 text-fg-muted" />,
+          onSelect: run(() => forkChat(id, branchAt)),
+        });
+      }
+      actions.push({
+        id: "action:archive-chat",
+        group: "actions",
+        label: archived ? COMMAND_PALETTE.chat.unarchive : COMMAND_PALETTE.chat.archive,
+        detail: archived ? COMMAND_PALETTE.chat.unarchiveDetail : COMMAND_PALETTE.chat.archiveDetail,
+        keywords: "archive unarchive archived hide put away restore",
+        icon: archived ? (
+          <ArchiveRestore size={14} aria-hidden className="shrink-0 text-fg-muted" />
+        ) : (
+          <Archive size={14} aria-hidden className="shrink-0 text-fg-muted" />
+        ),
+        onSelect: run(() => setChatArchived(id, !archived)),
       });
     }
 
@@ -356,7 +492,30 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
         };
       });
 
-    const recentChats: PaletteItem[] = chats.slice(0, 8).map((c) => ({
+    // [1.1.0 V4] The saved prompts that start a chat, as the "/" list of the message box has them.
+    const modelLabels = new Map(modelOptions.map((o) => [o.ref, visiblePath(o.friendlyName || o.label)]));
+    const personas: PaletteItem[] = composerActions({ skills: [], skillsOn: false, savedPrompts, modelLabels }).flatMap(
+      ({ id, label, hint, keywords, action }) => {
+        if (action.kind !== "prompt" || !action.isPersona) return [];
+        const persona = action.prompt;
+        return {
+          id,
+          group: "personas" as const,
+          label,
+          detail: hint,
+          keywords: `persona ${keywords.join(" ")}`,
+          icon: <UserRound size={14} aria-hidden className="shrink-0 text-fg-muted" />,
+          onSelect: run(() => {
+            // Its blanks are asked for first, as there.
+            const parsed = parseBlanks(persona.text);
+            if (parsed.ok && parsed.blanks.length > 0) setFilling({ persona, blanks: parsed.blanks });
+            else return startPersona(persona, fillBlanks(persona.text, {}));
+          }),
+        };
+      },
+    );
+
+    const listedChats: PaletteItem[] = (search.chats ?? chats.slice(0, 8)).map((c) => ({
       id: `chat:${c.id}`,
       group: "chats",
       label: c.title,
@@ -381,14 +540,19 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
       onSelect: run(() => window.dispatchEvent(new CustomEvent("app:open-settings", { detail: s.value }))),
     }));
 
-    return [...actions, ...models, ...recentChats, ...settings];
+    return [...actions, ...models, ...personas, ...listedChats, ...settings];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeChatId,
+    archived,
+    branchAt,
+    chatHere,
     chats,
     closeWorkbench,
     connectStatus,
     detail?.chat.modelRef,
+    forkChat,
+    hasMessages,
     modelOptions,
     newChat,
     openChat,
@@ -396,7 +560,11 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
     pickModel,
     runtime?.modelPath,
     runtime?.state,
+    savedPrompts,
+    search.chats,
+    setChatArchived,
     showChat,
+    showError,
     showRemix,
     showStudio,
     showVoice,
@@ -404,14 +572,29 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
     workbenchOpen,
   ]);
 
-  const filtered = useMemo(() => items.filter((item) => matches(item, query)), [items, query]);
-  const clampedActive = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
+  const found = search.chats !== null;
+  // The chats the app found stay: it looked in their messages, which are not here to look in.
+  const filtered = useMemo(
+    () => items.filter((item) => (found && item.group === "chats") || matches(item, query)),
+    [items, found, query],
+  );
+  // The selection is a row, not a place: rows that come above it (the chats a search finds, the
+  // personas) do not move it to another one. When its row is gone, the one in its place has it.
+  const at = active.id === null ? -1 : filtered.findIndex((item) => item.id === active.id);
+  const activeIndex = at >= 0 ? at : Math.max(0, Math.min(active.index, filtered.length - 1));
+  const chosen = filtered[activeIndex];
+  // The first row, too, is held on to from the moment it shows. (Not in the drawing that opens the
+  // palette, which still has the last search's rows.)
+  if (!turned && chosen && (chosen.id !== active.id || activeIndex !== active.index)) {
+    setActive({ id: chosen.id, index: activeIndex });
+  }
+  const select = (index: number) => setActive({ id: filtered[index]?.id ?? null, index });
 
   useEffect(() => {
     if (!props.open) return;
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-palette-index="${clampedActive}"]`);
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-palette-index="${activeIndex}"]`);
     el?.scrollIntoView({ block: "nearest" });
-  }, [props.open, clampedActive]);
+  }, [props.open, activeIndex, search.chats]);
 
   const grouped = useMemo(() => {
     const map = new Map<GroupKey, { item: PaletteItem; index: number }[]>();
@@ -427,18 +610,16 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
   }, [filtered]);
 
   function onKeyDown(e: React.KeyboardEvent) {
-    // Enter that accepts an input method's word (229: WebKit ends the composition first).
-    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (isInputMethods(e.nativeEvent)) return;
     if (e.key === "ArrowDown") {
       if (filtered.length === 0) return;
       e.preventDefault();
-      setActiveIndex((i) => (i + 1) % filtered.length);
+      select((activeIndex + 1) % filtered.length);
     } else if (e.key === "ArrowUp") {
       if (filtered.length === 0) return;
       e.preventDefault();
-      setActiveIndex((i) => (i - 1 + filtered.length) % filtered.length);
+      select((activeIndex - 1 + filtered.length) % filtered.length);
     } else if (e.key === "Enter") {
-      const chosen = filtered[clampedActive];
       if (!chosen) return;
       e.preventDefault();
       chosen.onSelect();
@@ -446,127 +627,167 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
   }
 
   return (
-    <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        <Dialog.Content
-          data-command-palette
-          onOpenAutoFocus={(e) => {
-            e.preventDefault();
-            inputRef.current?.focus();
-          }}
-          onEscapeKeyDown={(e) => {
-            if (query.trim() !== "") {
+    <>
+      <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="dialog-overlay fixed inset-0" />
+          <Dialog.Content
+            data-command-palette
+            onOpenAutoFocus={(e) => {
               e.preventDefault();
-              setQuery("");
-              setActiveIndex(0);
-            }
-          }}
-          className="fixed top-[14%] left-1/2 flex max-h-[min(34rem,calc(100vh-8rem))] w-[36rem] max-w-[92vw] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-pop"
-        >
-          <Dialog.Title className="sr-only">{COMMAND_PALETTE.title}</Dialog.Title>
-          <Dialog.Description className="sr-only">{COMMAND_PALETTE.description}</Dialog.Description>
-          <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
-            <Search size={16} aria-hidden className="shrink-0 text-fg-muted" />
-            <input
-              ref={inputRef}
-              type="text"
-              role="combobox"
-              aria-expanded="true"
-              aria-controls="command-palette-list"
-              aria-activedescendant={filtered.length > 0 ? optionId(clampedActive) : undefined}
-              aria-label={COMMAND_PALETTE.placeholder}
-              data-palette-input
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setActiveIndex(0);
-              }}
-              onKeyDown={onKeyDown}
-              placeholder={COMMAND_PALETTE.placeholder}
-              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-muted"
-            />
-            {query !== "" && (
-              <button
-                type="button"
-                aria-label={COMMAND_PALETTE.clear}
-                onClick={() => {
-                  setQuery("");
-                  setActiveIndex(0);
-                  inputRef.current?.focus();
-                }}
-                className={`grid size-6 shrink-0 place-items-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
-              >
-                <X size={13} aria-hidden />
-              </button>
-            )}
-            <kbd className="hidden shrink-0 rounded-md tint px-1.5 py-0.5 font-mono text-xs text-fg-muted sm:inline-block">
-              Esc
-            </kbd>
-          </div>
-
-          <div
-            ref={listRef}
-            id="command-palette-list"
-            role="listbox"
-            aria-label={COMMAND_PALETTE.title}
-            className="relative isolate min-h-0 flex-1 scroll-py-6 overflow-y-auto fade-foot p-2 pb-6"
+              cameFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+              inputRef.current?.focus();
+            }}
+            // The keyboard goes back to where it was, unless what was chosen has it by now (a dialog,
+            // the message box of another chat).
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              if (document.activeElement === null || document.activeElement === document.body) cameFrom.current?.focus();
+            }}
+            onKeyDownCapture={(e) => {
+              if (e.key !== "Enter" || isInputMethods(e.nativeEvent)) return;
+              if (e.repeat) {
+                // Held down since before the palette opened, or since its last press: not a press.
+                e.preventDefault();
+                e.stopPropagation();
+              } else dropHeldEnter();
+            }}
+            onEscapeKeyDown={(e) => {
+              if (isInputMethods(e)) e.preventDefault();
+              else if (query.trim() !== "") {
+                e.preventDefault();
+                setQuery("");
+                setActive(FIRST);
+              }
+            }}
+            className="fixed top-[14%] left-1/2 flex max-h-[min(34rem,calc(100vh-8rem))] w-[36rem] max-w-[92vw] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-pop"
           >
-            <MovingLight within={listRef} watch={`${clampedActive} ${query}`} className="lit-row" />
-            {grouped.length === 0 ? (
-              <p role="status" className="px-3 py-8 text-center text-sm text-fg-muted">
-                {COMMAND_PALETTE.empty}
-              </p>
-            ) : (
-              grouped.map(({ group, rows }) => (
-                <div key={group} className="mb-2 last:mb-0">
-                  <p className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-fg-muted">
-                    {COMMAND_PALETTE.groups[group]}
-                  </p>
-                  {rows.map(({ item, index }) => {
-                    const selected = index === clampedActive;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        id={optionId(index)}
-                        role="option"
-                        aria-selected={selected}
-                        data-palette-index={index}
-                        data-palette-item={item.id}
-                        // Only a pointer that moved: rows that move under a still one are not chosen.
-                        onMouseMove={(e) => {
-                          if (e.movementX !== 0 || e.movementY !== 0) setActiveIndex(index);
-                        }}
-                        onClick={item.onSelect}
-                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-fg ${selected ? "" : "hover:bg-bg-muted/70"} ${FOCUS_RING}`}
-                      >
-                        {item.icon}
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium">{item.label}</span>
-                          {item.detail && (
-                            <span className="block truncate text-xs text-fg-muted">{item.detail}</span>
-                          )}
-                        </span>
-                        {item.badge && (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full tint px-2 py-0.5 text-xs text-fg-muted">
-                            {item.active && <Check size={11} aria-hidden className="text-accent" />}
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))
-            )}
-          </div>
+            <Dialog.Title className="sr-only">{COMMAND_PALETTE.title}</Dialog.Title>
+            <Dialog.Description className="sr-only">{COMMAND_PALETTE.description}</Dialog.Description>
+            <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
+              <Search size={16} aria-hidden className="shrink-0 text-fg-muted" />
+              <input
+                ref={inputRef}
+                type="text"
+                role="combobox"
+                aria-expanded="true"
+                aria-controls="command-palette-list"
+                aria-activedescendant={filtered.length > 0 ? optionId(activeIndex) : undefined}
+                aria-label={COMMAND_PALETTE.placeholder}
+                data-palette-input
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setActive(FIRST);
+                }}
+                onKeyDown={onKeyDown}
+                placeholder={COMMAND_PALETTE.placeholder}
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-muted"
+              />
+              {query !== "" && (
+                <button
+                  type="button"
+                  aria-label={COMMAND_PALETTE.clear}
+                  onClick={() => {
+                    setQuery("");
+                    setActive(FIRST);
+                    inputRef.current?.focus();
+                  }}
+                  className={`grid size-6 shrink-0 place-items-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+                >
+                  <X size={13} aria-hidden />
+                </button>
+              )}
+              <kbd className="hidden shrink-0 rounded-md tint px-1.5 py-0.5 font-mono text-xs text-fg-muted sm:inline-block">
+                Esc
+              </kbd>
+            </div>
 
-          <div className="flex items-center justify-between groove px-4 py-2 text-xs text-fg-muted">
-            <span>{COMMAND_PALETTE.hint}</span>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+            <div
+              ref={listRef}
+              id="command-palette-list"
+              role="listbox"
+              aria-label={COMMAND_PALETTE.title}
+              className="relative isolate min-h-0 flex-1 scroll-py-6 overflow-y-auto fade-foot p-2 pb-6"
+            >
+              <MovingLight within={listRef} watch={`${activeIndex} ${query} ${filtered.map((item) => item.id).join()}`} className="lit-row" />
+              {grouped.length === 0 ? (
+                <p role="status" className="px-3 py-8 text-center text-sm text-fg-muted">
+                  {search.pending ? COMMAND_PALETTE.searching : COMMAND_PALETTE.empty}
+                </p>
+              ) : (
+                grouped.map(({ group, rows }) => (
+                  <div key={group} className="mb-2 last:mb-0">
+                    <p className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-fg-muted">
+                      {group === "chats" && found ? COMMAND_PALETTE.foundChats : COMMAND_PALETTE.groups[group]}
+                    </p>
+                    {rows.map(({ item, index }) => {
+                      const selected = index === activeIndex;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          id={optionId(index)}
+                          role="option"
+                          aria-selected={selected}
+                          data-palette-index={index}
+                          data-palette-item={item.id}
+                          // Only a pointer that moved: rows that move under a still one are not chosen.
+                          onMouseMove={(e) => {
+                            if (e.movementX !== 0 || e.movementY !== 0) select(index);
+                          }}
+                          onClick={item.onSelect}
+                          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-fg ${selected ? "" : "hover:bg-bg-muted/70"} ${FOCUS_RING}`}
+                        >
+                          {item.icon}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium">{item.label}</span>
+                            {item.detail && (
+                              <span className="block truncate text-xs text-fg-muted">{item.detail}</span>
+                            )}
+                          </span>
+                          {item.badge && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full tint px-2 py-0.5 text-xs text-fg-muted">
+                              {item.active && <Check size={11} aria-hidden className="text-accent" />}
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {search.failed && (
+              <p role="status" className="px-4 py-1.5 text-xs text-warning">
+                {COMMAND_PALETTE.searchFailed}
+              </p>
+            )}
+            <div className="flex items-center justify-between groove px-4 py-2 text-xs text-fg-muted">
+              <span>{COMMAND_PALETTE.hint}</span>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+      {filling && (
+        <FillBlanks
+          open
+          title={filling.persona.name}
+          subtitle={SAVED_PROMPT_WORDS.startsNewChat}
+          fields={filling.blanks.map((name) => ({ name, required: true }))}
+          submitLabel={SAVED_PROMPT_WORDS.fillStartChat}
+          onCancel={() => {
+            setFilling(null);
+            requestAnimationFrame(() => cameFrom.current?.focus());
+          }}
+          onSubmit={(values) => {
+            setFilling(null);
+            void startPersona(filling.persona, fillBlanks(filling.persona.text, values));
+          }}
+        />
+      )}
+    </>
   );
 }
