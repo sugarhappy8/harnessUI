@@ -236,6 +236,22 @@ export function IngredientsBin(props: {
     }
   }
 
+  async function changeRole(item: RemixIngredient, role: RemixIngredientRole) {
+    try {
+      await updateIngredient(item.id, { role });
+    } catch (e) {
+      props.onError(e);
+      return;
+    }
+    if (roleFilter === "all" || role === roleFilter) return;
+    // The filter takes the card away, and the focus with it: it goes to that filter. (Looked at
+    // a moment later, once the menu has given the focus back and the card is gone.)
+    window.setTimeout(() => {
+      if (document.activeElement !== document.body) return;
+      chips.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    }, 0);
+  }
+
   function clear() {
     clearActive();
     // The button goes: the focus stays in the bin.
@@ -411,10 +427,7 @@ export function IngredientsBin(props: {
                   )}
                   {/* Beside the toggle, not in it: a button cannot hold another. */}
                   <div className="pointer-events-none absolute inset-x-0 top-0 aspect-square">
-                    <RoleChip
-                      item={item}
-                      onChoose={(role) => void updateIngredient(item.id, { role }).catch(props.onError)}
-                    />
+                    <RoleChip item={item} onChoose={(role) => void changeRole(item, role)} />
                   </div>
                   {!renamed && (
                     <button

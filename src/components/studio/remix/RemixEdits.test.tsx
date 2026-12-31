@@ -255,6 +255,16 @@ describe("an ingredient's role", () => {
     within(card("score")).getByText("Audio");
   });
 
+  it("keeps the keyboard in the bin when the new role takes the card out of the filter", async () => {
+    await show();
+    const filter = button("Character");
+    fireEvent.click(filter);
+    await openRole("Role of Maya: Character");
+    await press(screen.getByRole("menuitemradio", { name: "Location" }));
+    expect(card("maya")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(filter));
+  });
+
   it("says why when it cannot be saved, and stays as it was", async () => {
     vi.mocked(api.studioRemixUpdateIngredient).mockRejectedValue(FAILURE);
     await show();
