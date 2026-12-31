@@ -8,6 +8,9 @@ import { newChatModel, toErrorInfo, useApp } from "./app";
 import { editDraft } from "./drafts";
 import { isLoadedNow } from "./modelChange";
 
+/** What `app:focus-input` may carry: the keyboard to the message box, the caret after its text. */
+export type FocusInputDetail = { caretAtEnd: boolean };
+
 /** The starts under way, by the persona's id. */
 const underWay = new Map<string, Promise<number | null>>();
 
@@ -55,7 +58,7 @@ async function start(persona: SavedPrompt, text: string): Promise<number> {
   await useApp.getState().openChat(chat.id);
   // Another chat was opened meanwhile: this one keeps its words, and nothing more is done.
   if (useApp.getState().activeChatId !== chat.id) return chat.id;
-  focusMessageBox(chat.id);
+  focusMessageBox(chat.id, { caretAtEnd: true });
   if (gone) say(PERSONA_WORDS.modelGone(persona.name), PERSONA_WORDS.modelGoneNext);
   else if (option?.cantOpen) say(PERSONA_WORDS.modelCantOpen(persona.name), PERSONA_WORDS.modelCantOpenNext);
   else if (model?.startsWith("local:") && !isLoadedNow(useApp.getState().runtime, model.slice("local:".length))) {
@@ -78,13 +81,16 @@ async function chatWithout(persona: SavedPrompt, listed: ModelOption[]): Promise
 }
 
 /** The keyboard goes to the message box while `chatId` is still the chat shown; with `onlyIfLost`,
- *  only when nothing else has it (a dialog that closed leaves it on the page). */
-function focusMessageBox(chatId: number, opts?: { onlyIfLost?: boolean }) {
+ *  only when nothing else has it (a dialog that closed leaves it on the page). `caretAtEnd` puts
+ *  the caret after the words: the new chat's box is mounted with them in it, and so starts with the
+ *  caret before them. Given back later, the keyboard leaves the caret where it is. */
+function focusMessageBox(chatId: number, opts?: { onlyIfLost?: boolean; caretAtEnd?: boolean }) {
   requestAnimationFrame(() => {
     if (useApp.getState().activeChatId !== chatId) return;
     const at = document.activeElement;
     if (opts?.onlyIfLost && at !== null && at !== document.body) return;
-    window.dispatchEvent(new Event("app:focus-input"));
+    const detail: FocusInputDetail = { caretAtEnd: opts?.caretAtEnd ?? false };
+    window.dispatchEvent(new CustomEvent("app:focus-input", { detail }));
   });
 }
 

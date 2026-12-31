@@ -30,7 +30,8 @@ const { PERSONA_WORDS } = await import("../lib/words");
 const studioApi = await import("./studio/api");
 const { useStudio } = await import("../store/studio");
 const { useApp } = await import("../store/app");
-const { useDrafts } = await import("../store/drafts");
+const { useDrafts, editDraft } = await import("../store/drafts");
+const { startPersona } = await import("../store/startPersona");
 const INITIAL_STUDIO = useStudio.getState();
 const INITIAL_APP = useApp.getState();
 const { mentionQueryAt, tokenIndex, removeToken, insertMention, chipsInText } = await import("./MentionPicker");
@@ -1422,5 +1423,64 @@ describe("personas in the + menu", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(ipcMock.startChatWithPrompt).not.toHaveBeenCalled();
     expect(useDrafts.getState().byChat["4"]).toBeUndefined();
+  });
+});
+
+// [1.1.0 V6] A persona's words are written before the box of its chat is on screen. A box mounted
+// with text starts with the caret before it, so what is typed or pasted next would go in front of
+// the persona's words.
+describe("the caret when a persona starts", () => {
+  const WORDS = "Review this:";
+  const PERSONA = { id: "sp_r", name: "Reviewer", text: WORDS, modelRef: null, systemPrompt: "Be brief.", tools: null };
+  const theBox = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+  /** The box of the persona's chat (9), mounted with its words already written, as the app mounts
+   *  it for a chat that has no messages yet. */
+  function mountNewChat() {
+    editDraft(9, (d) => ({ ...d, text: WORDS }));
+    render(<Composer busy={false} disabledReason={null} chatId={9} onSend={vi.fn(async () => true)} onStop={() => undefined} />);
+    expect([theBox().selectionStart, theBox().value]).toEqual([0, WORDS]);
+  }
+  const caretAtTheEnd = () => expect([theBox().selectionStart, theBox().selectionEnd]).toEqual([WORDS.length, WORDS.length]);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9 });
+    useApp.setState({
+      activeChatId: 3,
+      detail: null,
+      runtime: null,
+      refreshChats: async () => undefined,
+      openChat: async (chatId) => useApp.setState({ activeChatId: chatId }),
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState(INITIAL_APP, true);
+  });
+
+  it("is after the words, with the keyboard in the box", async () => {
+    mountNewChat();
+    await act(async () => void (await startPersona(PERSONA, WORDS)));
+    await waitFor(() => expect(document.activeElement).toBe(theBox()));
+    caretAtTheEnd();
+  });
+
+  it("is still after them when the question about the model gives the keyboard back", async () => {
+    ipcMock.listModelOptions.mockResolvedValueOnce([{ ref: "local:/m/other.gguf", label: "other", source: "local" }] as never);
+    let asked = false;
+    useApp.setState({
+      pickModel: async (_, opts) => {
+        // The question takes the keyboard off the box, and leaves it on the page when it closes.
+        await new Promise((r) => setTimeout(r, 50));
+        (document.activeElement as HTMLElement).blur();
+        asked = true;
+        opts?.onChatSet?.();
+      },
+    });
+    mountNewChat();
+    await act(async () => void (await startPersona({ ...PERSONA, modelRef: "local:/m/other.gguf" }, WORDS)));
+    await waitFor(() => expect(asked).toBe(true));
+    await waitFor(() => expect(document.activeElement).toBe(theBox()));
+    caretAtTheEnd();
   });
 });

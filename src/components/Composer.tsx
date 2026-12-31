@@ -45,7 +45,7 @@ import { useLoadEta } from "../lib/useLoadEta";
 import { toErrorInfo, useApp } from "../store/app";
 import { useDictate } from "../store/dictate";
 import { openToolsPanel } from "../store/header";
-import { startPersona } from "../store/startPersona";
+import { type FocusInputDetail, startPersona } from "../store/startPersona";
 import { useTalk } from "../store/talk";
 import {
   type Draft,
@@ -803,8 +803,14 @@ export function Composer(props: {
   // In a layout effect: a chat made a moment ago (Studio's *Send to chat* with no chat open)
   // is the one the pictures go to, as soon as the box shows it.
   useLayoutEffect(() => {
-    function onFocus() {
-      ref.current?.focus();
+    function onFocus(event: Event) {
+      const box = ref.current;
+      if (!box) return;
+      box.focus();
+      // [1.1.0 V6] A persona's chat asks for the caret after its words (startPersona).
+      if ((event as CustomEvent<FocusInputDetail | null>).detail?.caretAtEnd) {
+        box.setSelectionRange(box.value.length, box.value.length);
+      }
     }
     // A suggestion was chosen on the welcome screen: write it into the box, send nothing.
     function onCompose(event: Event) {
