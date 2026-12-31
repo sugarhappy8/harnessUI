@@ -7,7 +7,7 @@ import { USAGE_WORDS } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { replyModelName } from "../chat/ChatParts";
 import { ErrorBanner } from "../ErrorBanner";
-import { folderName, visiblePath } from "../FolderChip";
+import { visiblePath } from "../FolderChip";
 import { SkeletonLines } from "../light/Skeleton";
 import { ChipGroup } from "../ui/ChipGroup";
 import { FOCUS_RING } from "../ui/styles";
@@ -34,13 +34,36 @@ function rowName(ref: string | null, options: ModelOption[]): string {
   return name === SERVER_ALIAS ? USAGE_WORDS.otherComputer : name;
 }
 
-/** The names of all rows. Files of one name (the models folder moved, two copies) get their folder. */
+/** For files of one name, the end of each one's folder: the last folder, or more until all of
+ *  them differ, at most the whole folder. A download is in <models>/<owner>/<repo>, so where the
+ *  models folder was is three folders up. (`folder_hints` in model_options.rs does this for the
+ *  model list, which does not hold deleted files.) */
+function folderEnds(paths: readonly string[]): string[] {
+  const folders = paths.map((path) => path.split(/[\\/]+/).filter((part) => part !== "").slice(0, -1));
+  const deepest = Math.max(...folders.map((f) => f.length));
+  for (let n = 1; ; n += 1) {
+    const ends = folders.map((f, i) => f.slice(-n).join(paths[i]!.includes("\\") ? "\\" : "/") || "/");
+    if (n >= deepest || new Set(ends).size === ends.length) return ends;
+  }
+}
+
+/** The names of all rows. Rows of one name are told apart: files (two copies, or the models folder
+ *  moved) by their folder, and a model on two endpoints, or two computers, by the number the app
+ *  gave each when it was added. That number is never given again, and is the same for every time
+ *  that is counted; the name of a removed endpoint is not kept. */
 function rowNames(rows: readonly ChatModelUsage[], options: ModelOption[]): string[] {
   const names = rows.map((r) => rowName(r.modelRef, options));
   return names.map((name, i) => {
     const ref = rows[i]!.modelRef;
-    if (!ref?.startsWith("local:") || names.indexOf(name) === names.lastIndexOf(name)) return name;
-    return USAGE_WORDS.inFolder(name, folderName(ref.slice("local:".length).replace(/[\\/][^\\/]*$/, "")));
+    const same = rows.filter((_, j) => names[j] === name).map((r) => r.modelRef);
+    if (ref === null || same.length === 1) return name;
+    if (ref.startsWith("local:")) {
+      const files = same.filter((r) => r?.startsWith("local:")).map((r) => r!.slice("local:".length));
+      return USAGE_WORDS.inFolder(name, folderEnds(files)[files.indexOf(ref.slice("local:".length))]!);
+    }
+    const [, number, id] = /^remote:(\d+):(.+)$/.exec(ref) ?? [];
+    if (!number) return name;
+    return id === SERVER_ALIAS ? USAGE_WORDS.computerNumber(name, number) : USAGE_WORDS.onEndpoint(name, number);
   });
 }
 

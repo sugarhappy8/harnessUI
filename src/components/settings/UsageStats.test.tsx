@@ -257,7 +257,7 @@ describe("Usage and speed", () => {
     expect(card.querySelector("[title]")).toBeNull();
   });
 
-  // After the models folder moved, a model has a row for each place it was in.
+  // Two copies of a model have a row each.
   it("tells two files of one name apart by their folder", async () => {
     useApp.setState({ modelOptions: [option("local:/disk/b/m.gguf")] });
     chatUsageStats.mockResolvedValue(
@@ -265,6 +265,71 @@ describe("Usage and speed", () => {
     );
     await show();
     expect(names()).toEqual(["m.gguf · a", "m.gguf · b", "other.gguf"]);
+  });
+
+  // A download is in <models>/<owner>/<repo>, so its last folders are the same wherever the
+  // models folder is.
+  it("tells the two places of a model apart after the models folder moved", async () => {
+    const file = "bartowski/Llama-3.1-8B-GGUF/Llama-3.1-8B-Q4_K_M.gguf";
+    chatUsageStats.mockResolvedValue(
+      stats(
+        row(`local:/home/me/.local/share/harnessui/models/${file}`),
+        row(`local:/mnt/big/models/${file}`),
+        row("local:C:\\Users\\me\\models\\m.gguf"),
+        row("local:D:\\models\\m.gguf"),
+        row("local:/root.gguf"),
+        row("local:/srv/root.gguf"),
+      ),
+    );
+    await show();
+    expect(names()).toEqual([
+      "Llama-3.1-8B-Q4_K_M.gguf · harnessui/models/bartowski/Llama-3.1-8B-GGUF",
+      "Llama-3.1-8B-Q4_K_M.gguf · big/models/bartowski/Llama-3.1-8B-GGUF",
+      "m.gguf · me\\models",
+      "m.gguf · D:\\models",
+      "root.gguf · /",
+      "root.gguf · srv",
+    ]);
+  });
+
+  // An endpoint that was removed and added again is a new one, and a model it does not list any
+  // more has only its id. The number is the endpoint's own, so it is the same for every time.
+  it("tells the same model on two endpoints apart, and two computers of one name", async () => {
+    const computer = { source: "computer", label: "Gemma 4 — on Desk PC", computerName: "Desk PC" } as const;
+    useApp.setState({
+      modelOptions: [
+        option("remote:5:llama3.2", { source: "provider", label: "llama3.2 · Ollama" }),
+        option("remote:9:harnessui-local", computer),
+        option("remote:10:harnessui-local", computer),
+      ],
+    });
+    chatUsageStats.mockImplementation(async (days) =>
+      days === 7
+        ? stats(row("remote:4:llama3.2"))
+        : stats(
+            row("remote:5:llama3.2"),
+            row("remote:4:llama3.2"),
+            row("remote:3:llama3.2"),
+            row("remote:3:qwen3:8b"),
+            row("remote:8:harnessui-local"),
+            row("remote:7:harnessui-local"),
+            row("remote:9:harnessui-local"),
+            row("remote:10:harnessui-local"),
+          ),
+    );
+    await show();
+    expect(names()).toEqual([
+      "llama3.2 · Ollama",
+      "llama3.2 · endpoint 4",
+      "llama3.2 · endpoint 3",
+      "qwen3:8b",
+      "Models on another computer · no. 8",
+      "Models on another computer · no. 7",
+      "Models on Desk PC · no. 9",
+      "Models on Desk PC · no. 10",
+    ]);
+    await press("7 days");
+    expect(names()).toEqual(["llama3.2"]);
   });
 });
 

@@ -40,7 +40,7 @@ Also free of stores, but for `useLight.ts`, which reads how the model is: `RoomL
 
 `SettingsPage.tsx` (the page's head, `Fold`), `parts.tsx` (`StatusPill`, `PageNotice`), `styles.ts` (button shapes), `icons.ts` (one icon for each page), `sections.ts` (the list of pages).
 
-`UsageStats.tsx` is a card of Diagnostics, between the checks and the benchmarks: what the models have written in 7 days, 30 days or ever (`chat_usage_stats`), in all and for each model. Its rows are named with `replyModelName` (`chat/ChatParts.tsx`), as the replies are signed in the chat.
+`UsageStats.tsx` is a card of Diagnostics, between the checks and the benchmarks: what the models have written in 7 days, 30 days or ever (`chat_usage_stats`), in all and for each model. Its rows are named with `replyModelName` (`chat/ChatParts.tsx`), as the replies are signed in the chat. Rows that would have one name get the end of their folder, or the number of their endpoint or computer.
 
 ## 4. Zustand State Store Ownership (`src/store/`)
 

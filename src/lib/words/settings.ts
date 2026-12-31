@@ -391,6 +391,10 @@ export const USAGE_WORDS = {
   otherComputer: "Models on another computer",
   /** Two models of one name, told apart by their folder. */
   inFolder: (model: string, folder: string) => `${model} · ${folder}`,
+  /** One model on two endpoints, told apart by the number the app gave each. */
+  onEndpoint: (model: string, number: string) => `${model} · endpoint ${number}`,
+  /** The same for the rows of two computers. */
+  computerNumber: (models: string, number: string) => `${models} · no. ${number}`,
 } as const;
 
 /** Plain-words relative date for Settings -> Models and disk (0.7.0 B19). */
