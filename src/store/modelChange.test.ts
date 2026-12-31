@@ -198,7 +198,7 @@ describe("D3: changing what is loaded asks first when the model is busy", () => 
     await expect(cancelled).resolves.toBe(false);
     expect(ipcMock.unloadModel).not.toHaveBeenCalled();
     const stop = change.unloadModel(runtime("ready"));
-    await answer("Stop and restart");
+    await answer("Stop and unload");
     await stop;
     expect(ipcMock.unloadModel).toHaveBeenCalledWith(false);
   });
