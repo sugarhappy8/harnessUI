@@ -476,7 +476,8 @@ fn count_archived_chats(conn: &Connection) -> Result<u64, StoreError> {
 const MAX_INDEX_WORDS: usize = 32;
 
 /// How `query` is looked for: the FTS5 search for its longest words, and its other words, parted
-/// by a space, that must also be in the messages it finds. A word typed twice counts once.
+/// by a space, that must also be in the messages it finds. A word typed twice, in any case, counts
+/// once.
 ///
 /// FTS5 trigram matches nothing for fewer than 3 characters, so shorter words are never in the
 /// index search; `None` is a search of short words only, which scans. With no other words the
@@ -486,7 +487,7 @@ fn search_words(query: &str) -> (Option<String>, String) {
     let mut seen = HashSet::new();
     let (mut indexed, mut rest): (Vec<&str>, Vec<&str>) = query
         .split_whitespace()
-        .filter(|word| seen.insert(*word))
+        .filter(|word| seen.insert(lowered(word)))
         .partition(|word| word.chars().count() >= 3);
     indexed.sort_by_key(|word| Reverse(word.chars().count()));
     rest.extend(indexed.drain(MAX_INDEX_WORDS.min(indexed.len())..));
@@ -1952,6 +1953,12 @@ mod tests {
         );
         assert_eq!(search_words("at 9% at"), (None, "at 9%".to_owned()));
         assert_eq!(search_words("ferry"), (quoted(&["ferry"]), String::new()));
+
+        // In another case it is the same word, and takes no second place.
+        assert_eq!(
+            search_words("Ferry AT ferry at FERRY ΤΗΣ της"),
+            (quoted(&["Ferry", "ΤΗΣ"]), "AT".to_owned())
+        );
 
         // 40 words, a letter longer each: the 32 longest go to the index, the rest is checked.
         let words: Vec<String> = (3..43).map(|n| "x".repeat(n)).collect();
