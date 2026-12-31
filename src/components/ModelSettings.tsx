@@ -1110,6 +1110,11 @@ export function QuestionHost() {
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
         <AlertDialog.Content
           aria-describedby={undefined}
+          // [1.1.0 V5] A key still held from what asked the question (Enter on a row of the model
+          // menu) would answer it with its repeats.
+          onKeyDown={(e) => {
+            if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+          }}
           className="fixed top-1/2 left-1/2 w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop"
         >
           <AlertDialog.Title className="mb-4 text-sm font-medium">{question.text}</AlertDialog.Title>

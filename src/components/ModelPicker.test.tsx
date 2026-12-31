@@ -856,12 +856,34 @@ describe("ModelPicker: Enter picks (1.1.0 V5)", () => {
   it("picks the first model drawn that can be opened, not the first in the store, and closes the menu", async () => {
     await type("qwen");
     // Drawn: the broken file (which cannot be opened), the local one, then the online one.
-    expect(await enter(), "taken, so the button the focus returns to is not pressed").toBe(false);
+    expect(await enter(), "taken: the key does nothing else").toBe(false);
     expect(pickModel).toHaveBeenCalledTimes(1);
     expect(pickModel).toHaveBeenCalledWith("local:/models/qwen-local.gguf");
     expect(screen.queryByRole("menu")).toBeNull();
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Model for this chat" }));
+  });
+
+  it("picks once when Enter is held: the repeats on the button the focus returns to open nothing", async () => {
+    await type("qwen");
+    await enter();
+    // The focus is back on the button while the key is still down.
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    const button = screen.getByRole("button", { name: "Model for this chat" });
+    expect(document.activeElement).toBe(button);
+    for (const key of ["Enter", " "]) {
+      await act(async () => {
+        fireEvent.keyDown(button, { key, repeat: true });
+      });
+      expect(screen.queryByRole("menu"), key).toBeNull();
+    }
+    expect(pickModel).toHaveBeenCalledTimes(1);
+    // A held Tab still moves on, and a new press opens the menu.
+    expect(fireEvent.keyDown(button, { key: "Tab", repeat: true })).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(button, { key: "Enter" });
+    });
+    expect(screen.getByRole("menu")).toBeTruthy();
   });
 
   it("passes over a computer that cannot be reached", async () => {

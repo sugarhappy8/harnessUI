@@ -357,6 +357,11 @@ export function ModelPicker() {
           <button
             ref={buttonRef}
             type="button"
+            // [1.1.0 V5] The focus comes back here as the menu closes. An Enter or Space still held
+            // from a row or the filter repeats on it, and would open the menu again and pick.
+            onKeyDown={(e) => {
+              if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+            }}
             className={
               // [0.0.6 header-layout] Gives way to the ready line beside it only down to 12
               // characters of the name and the ellipsis (9.75rem with the padding, the dot, the gaps
@@ -440,8 +445,8 @@ export function ModelPicker() {
                       // (229: WebKit ends the composition first). With nothing typed it picks
                       // nothing, so a stray Enter loads no model.
                       if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !query) return;
-                      // Not for the button the focus goes back to as the menu closes: the same
-                      // key would press it and open the menu again.
+                      // The key is used here. Held down, it repeats on the button the focus goes
+                      // back to as the menu closes, which lets the repeats pass.
                       e.preventDefault();
                       pressFirstMatch();
                     }
