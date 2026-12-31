@@ -265,6 +265,7 @@ export function RemixView() {
                   key={active.project.id}
                   name={active.project.name}
                   label={STUDIO_REMIX.projectName}
+                  maxLength={120}
                   className={`${BOX} w-full`}
                   onClose={(byKey) => {
                     backToRename.current = byKey;

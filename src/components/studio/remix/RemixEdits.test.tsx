@@ -168,6 +168,16 @@ describe("renaming an ingredient", () => {
     expect(api.studioRemixUpdateIngredient).toHaveBeenCalledTimes(2);
   });
 
+  // Rust refuses a longer name after Enter, and what was typed would be gone.
+  it("takes no more letters than the app keeps", async () => {
+    await show();
+    fireEvent.click(button("Rename Maya"));
+    expect(textbox("New name for Maya").maxLength).toBe(80);
+    fireEvent.keyDown(textbox("New name for Maya"), { key: "Escape" });
+    fireEvent.click(button("Rename project"));
+    expect(textbox("Project name").maxLength).toBe(120);
+  });
+
   it("is given up with Esc, which reaches nothing behind the box", async () => {
     await show();
     const box = typeName("Maya", "Mia");

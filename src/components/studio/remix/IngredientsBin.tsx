@@ -417,6 +417,7 @@ export function IngredientsBin(props: {
                     <RenameBox
                       name={item.name}
                       label={STUDIO_REMIX.newNameFor(item.name)}
+                      maxLength={80}
                       className={`niche m-0.5 min-w-0 rounded-lg px-1.5 py-0.5 text-sm ${FOCUS_RING}`}
                       onClose={(byKey) => {
                         backTo.current = byKey ? item.id : null;
