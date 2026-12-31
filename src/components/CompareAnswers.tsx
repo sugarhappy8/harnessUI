@@ -2,7 +2,7 @@
 import { useMemo } from "react";
 import { Dialog } from "radix-ui";
 import { Check, Diff, Eye, Loader2, Square, X } from "lucide-react";
-import { COMPARE_ANSWERS, COMPARE_REASONING } from "../lib/words";
+import { COMPARE_ANSWERS, COMPARE_REASONING, THINKING_HEADER } from "../lib/words";
 import { useApp } from "../store/app";
 import { useCompareAnswers } from "../store/compareAnswers";
 import { Markdown } from "./Markdown";
@@ -178,7 +178,7 @@ export function CompareAnswers() {
                             says so, and the placeholder lines below stay until the words do. */}
                         {col.reasoning && (
                           <ThinkingFold
-                            label={col.status === "streaming" && !col.text ? COMPARE_REASONING.thinkingNow : COMPARE_REASONING.thinking}
+                            label={col.status === "streaming" && !col.text ? COMPARE_REASONING.thinkingNow : THINKING_HEADER.thinking}
                             text={col.reasoning}
                           />
                         )}

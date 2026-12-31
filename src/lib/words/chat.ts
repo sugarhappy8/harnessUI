@@ -984,9 +984,8 @@ export const COMPARE_ANSWERS = {
 } as const;
 
 // [1.1.0 V7] A Compare answer's reasoning, folded above the answer. Its line says "Thinking…" while
-// only the reasoning has come, and "Thinking" once the answer's words have.
+// only the reasoning has come, and THINKING_HEADER.thinking ("Thinking") once the answer's words have.
 export const COMPARE_REASONING = {
-  thinking: "Thinking",
   thinkingNow: "Thinking…",
 } as const;
 
