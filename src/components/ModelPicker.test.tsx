@@ -886,6 +886,20 @@ describe("ModelPicker: Enter picks (1.1.0 V5)", () => {
     expect(screen.getByRole("menu")).toBeTruthy();
   });
 
+  // Every group's rows say they are what Enter presses, not only this computer's.
+  it.each([
+    ["online", "qwen-online", "provider:1:qwen-online"],
+    ["on this network", "zz-net", "provider:1:zz-net"],
+    ["on a paired computer", "laptop", "provider:9:lap"],
+  ])("picks a model %s when it is the only match", async (_where, text, ref) => {
+    const paired: ModelOption = { ref: "provider:9:lap", label: "lap-model", source: "computer", contextLength: null, computerName: "Laptop" };
+    useApp.setState({ modelOptions: [...OPTIONS, paired] });
+    await type(text);
+    await enter();
+    expect(pickModel).toHaveBeenCalledTimes(1);
+    expect(pickModel).toHaveBeenCalledWith(ref);
+  });
+
   it("passes over a computer that cannot be reached", async () => {
     await type("zz");
     await enter();
