@@ -18,6 +18,7 @@ import type {
   RemixIngredient,
   RemixIngredientKind,
   RemixIngredientRole,
+  RemixProject,
   RemixProjectFull,
   Run,
   RunTarget,
@@ -96,6 +97,9 @@ export interface RemixState {
   trackedRuns: Record<string, TrackedRemixRun>;
   /** The shot whose confirmation is open; `null` while none is. */
   confirming: RemixConfirm | null;
+  /** [1.1.0 V8] What is written in a visual bible and not saved, by project id. Kept here, not in
+   *  the view, so leaving Remix loses none of it. */
+  bibleDrafts: Record<string, string>;
 
   // Actions
   load(): Promise<void>;
@@ -109,6 +113,12 @@ export interface RemixState {
     patch: { name?: string; visualBible?: string; aspectRatio?: RemixAspectRatio },
   ): Promise<void>;
   deleteProject(id: string): Promise<void>;
+  // [1.1.0 V8] The visual bible's writing.
+  setBibleDraft(projectId: string, text: string): void;
+  dropBibleDraft(projectId: string): void;
+  /** Saves what is written (what is saved already when nothing is). Rejects when it cannot be
+   *  saved; the writing then stays. */
+  saveBible(projectId: string): Promise<void>;
 
   /** Adds to the bin, and to the shot being written unless `intoShot` is false. */
   addIngredient(input: {
@@ -165,6 +175,28 @@ export interface RemixState {
   dismissRunError(runId: string): void;
   /** Watches Studio live runs and automatically appends completed Remix runs to timeline/ingredients. */
   syncCompletedRuns(live: Record<string, Run>): Promise<void>;
+}
+
+// [1.1.0 V8] What a rename or an unsaved visual bible leaves behind.
+
+/** Whether `prompt` still says `@oldName` of an ingredient that is no longer called that
+ *  (`names`: what the ingredients are called now). Not so when another ingredient has that name,
+ *  when the words go on as a longer word, or when they are a longer name that is there. */
+export function mentionLeftBehind(prompt: string, oldName: string, names: readonly string[]): boolean {
+  const token = `@${oldName}`;
+  const longer = names.filter((n) => n.startsWith(oldName)).map((n) => `@${n}`);
+  for (let at = prompt.indexOf(token); at !== -1; at = prompt.indexOf(token, at + 1)) {
+    if (/^[\p{L}\p{N}_]/u.test(prompt.slice(at + token.length))) continue;
+    if (longer.some((t) => prompt.startsWith(t, at))) continue;
+    return true;
+  }
+  return false;
+}
+
+/** Whether saving what is written would change `project`'s visual bible (the backend trims what
+ *  it saves). */
+export function bibleChanged(project: RemixProject | undefined, draft: string | undefined): boolean {
+  return project !== undefined && draft !== undefined && draft.trim() !== project.visualBible.trim();
 }
 
 /** Composes the final prompt transparently from user text, optional visual bible, and director pills. */
@@ -389,6 +421,13 @@ let answerOpenConfirm: ((answer: { dontAskVideos: boolean } | null) => void) | n
 
 const syncingRuns = new Set<string>();
 
+/** `drafts` without `projectId`'s. */
+function withoutDraft(drafts: Record<string, string>, projectId: string): Record<string, string> {
+  const rest = { ...drafts };
+  delete rest[projectId];
+  return rest;
+}
+
 const EMPTY_REMIX_DRAFT = {
   prompt: "",
   camera: null,
@@ -416,6 +455,7 @@ export const useRemix = create<RemixState>((set, get) => ({
   autoAddOutput: true,
   trackedRuns: {},
   confirming: null,
+  bibleDrafts: {},
   ...EMPTY_REMIX_DRAFT,
 
   load: async () => {
@@ -494,9 +534,24 @@ export const useRemix = create<RemixState>((set, get) => ({
       return {
         projects: remaining,
         activeProjectId: deletedActive ? (remaining[0]?.project.id ?? null) : s.activeProjectId,
+        bibleDrafts: withoutDraft(s.bibleDrafts, id),
         ...(deletedActive ? EMPTY_REMIX_DRAFT : {}),
       };
     });
+  },
+
+  // [1.1.0 V8]
+  setBibleDraft: (projectId, text) => set((s) => ({ bibleDrafts: { ...s.bibleDrafts, [projectId]: text } })),
+
+  dropBibleDraft: (projectId) => set((s) => ({ bibleDrafts: withoutDraft(s.bibleDrafts, projectId) })),
+
+  saveBible: async (projectId) => {
+    const project = get().projects.find((p) => p.project.id === projectId)?.project;
+    if (!project) return;
+    const text = get().bibleDrafts[projectId] ?? project.visualBible;
+    await get().updateProject(projectId, { visualBible: text });
+    // What was typed while it was saving is still to be saved.
+    if (get().bibleDrafts[projectId] === text) get().dropBibleDraft(projectId);
   },
 
   addIngredient: async (input, intoShot = true) => {
@@ -546,7 +601,19 @@ export const useRemix = create<RemixState>((set, get) => ({
       joinVideoShotIds: s.joinVideoShotIds.filter((x) => x !== id),
     })),
 
-  clearActiveIngredients: () => set({ activeIngredientIds: [], joinVideoShotIds: [] }),
+  // [1.1.0 V8] Also out of the motion and sound slots that activating one filled. The frames and
+  // the prompt stay as they are.
+  clearActiveIngredients: () =>
+    set((s) => {
+      const files = new Set(activeProjectOf(s)?.ingredients.map((i) => i.refSha256));
+      const kept = (slot: RefItem | null) => (slot && files.has(slot.sha256) ? null : slot);
+      return {
+        activeIngredientIds: [],
+        joinVideoShotIds: [],
+        motionVideo: kept(s.motionVideo),
+        drivingAudio: kept(s.drivingAudio),
+      };
+    }),
 
   addClip: async (input) => {
     const projectId = input.projectId ?? (await get().ensureActiveProject()).project.id;
