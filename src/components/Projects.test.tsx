@@ -195,10 +195,14 @@ describe("Projects UI (0.6.5 C3.4)", () => {
     } as never);
     useProjects.setState({ projects: makeProjects(1), loaded: true, allChatsByProject: {}, dialog: 1 });
     render(<ProjectDialog />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit pin" }));
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Pinned instruction" }), { key: "Escape" });
-    expect(screen.queryByRole("textbox", { name: "Pinned instruction" })).toBeNull();
-    expect(useProjects.getState().dialog).toBe(1);
+    // [1.1.0 V7] On the edit's buttons as in its field.
+    for (const at of ["Pinned instruction", "Discard changes"]) {
+      fireEvent.click(await screen.findByRole("button", { name: "Edit pin" }));
+      const control = at === "Discard changes" ? screen.getByRole("button", { name: at }) : screen.getByRole("textbox", { name: at });
+      fireEvent.keyDown(control, { key: "Escape" });
+      expect(screen.queryByRole("textbox", { name: "Pinned instruction" }), at).toBeNull();
+      expect(useProjects.getState().dialog, at).toBe(1);
+    }
     // Anywhere else in it Escape closes it, as before.
     fireEvent.keyDown(screen.getByRole("textbox", { name: "New pinned instruction" }), { key: "Escape" });
     expect(useProjects.getState().dialog).toBeNull();

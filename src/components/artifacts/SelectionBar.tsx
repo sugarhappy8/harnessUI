@@ -3,6 +3,7 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import { DropdownMenu } from "radix-ui";
 import { ChevronDown } from "lucide-react";
 import { ARTIFACT_EDIT } from "../../lib/words";
+import { cancelOnEscape } from "../ui/cancelOnEscape";
 import type { TextRange } from "./SourceEditor";
 import {
   MAX_LANGUAGE_CHARS,
@@ -220,7 +221,10 @@ export function SelectionBar(props: {
         )}
       </div>
       {customOpen && !disabled && (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          onKeyDown={(e) => cancelOnEscape(e, () => setCustomOpen(false))}
+        >
           <input
             type="text"
             autoFocus
@@ -233,9 +237,6 @@ export function SelectionBar(props: {
                 if (accepting(e)) return;
                 e.preventDefault();
                 sendCustom();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setCustomOpen(false);
               }
             }}
             className="niche min-w-0 flex-1 rounded-md px-2.5 py-1 text-xs"
