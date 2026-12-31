@@ -902,8 +902,8 @@
       "purpose": "SQLite persistence actor (WAL mode), schema migrations, backup snapshots, FTS chat search, and OS keychain secrets.",
       "internalDeps": [],
       "fileCount": 30,
-      "prodLines": 17655,
-      "testLines": 14141,
+      "prodLines": 17686,
+      "testLines": 14217,
       "topModules": [
         {
           "path": "crates/store/src/actor.rs",
@@ -932,8 +932,8 @@
         },
         {
           "path": "crates/store/src/chats.rs",
-          "prodLines": 1112,
-          "testLines": 1523
+          "prodLines": 1143,
+          "testLines": 1599
         },
         {
           "path": "crates/store/src/config.rs",
@@ -1248,8 +1248,8 @@
         "voice"
       ],
       "fileCount": 262,
-      "prodLines": 130579,
-      "testLines": 121294,
+      "prodLines": 130591,
+      "testLines": 121422,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1283,8 +1283,8 @@
         },
         {
           "path": "src-tauri/src/chat.rs",
-          "prodLines": 1512,
-          "testLines": 1220
+          "prodLines": 1521,
+          "testLines": 1240
         },
         {
           "path": "src-tauri/src/chat_export.rs",
@@ -1298,8 +1298,8 @@
         },
         {
           "path": "src-tauri/src/chat_fork.rs",
-          "prodLines": 351,
-          "testLines": 548
+          "prodLines": 354,
+          "testLines": 656
         },
         {
           "path": "src-tauri/src/chat_memory.rs",
@@ -2196,21 +2196,21 @@
     {
       "name": "answer_with",
       "file": "src-tauri/src/chat.rs",
-      "line": 1262,
+      "line": 1271,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "chat_usage_stats",
       "file": "src-tauri/src/chat.rs",
-      "line": 634,
+      "line": 643,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "compare_differences",
       "file": "src-tauri/src/chat.rs",
-      "line": 1384,
+      "line": 1393,
       "subsystem": "chat",
       "registered": true
     },
@@ -2224,28 +2224,28 @@
     {
       "name": "create_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 644,
+      "line": 653,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "delete_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 784,
+      "line": 793,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "get_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 669,
+      "line": 678,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "get_messages_after",
       "file": "src-tauri/src/chat.rs",
-      "line": 713,
+      "line": 722,
       "subsystem": "chat",
       "registered": true
     },
@@ -2259,28 +2259,28 @@
     {
       "name": "regenerate",
       "file": "src-tauri/src/chat.rs",
-      "line": 1075,
+      "line": 1084,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "rename_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 769,
+      "line": 778,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "running_turn",
       "file": "src-tauri/src/chat.rs",
-      "line": 914,
+      "line": 923,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "send_message",
       "file": "src-tauri/src/chat.rs",
-      "line": 924,
+      "line": 933,
       "subsystem": "chat",
       "registered": true
     },
@@ -2294,7 +2294,7 @@
     {
       "name": "set_chat_model",
       "file": "src-tauri/src/chat.rs",
-      "line": 827,
+      "line": 836,
       "subsystem": "chat",
       "registered": true
     },
@@ -2308,21 +2308,21 @@
     {
       "name": "set_system_prompt",
       "file": "src-tauri/src/chat.rs",
-      "line": 846,
+      "line": 855,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "stop_generation",
       "file": "src-tauri/src/chat.rs",
-      "line": 887,
+      "line": 896,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "switch_branch",
       "file": "src-tauri/src/chat.rs",
-      "line": 867,
+      "line": 876,
       "subsystem": "chat",
       "registered": true
     },
@@ -2357,7 +2357,7 @@
     {
       "name": "fork_chat",
       "file": "src-tauri/src/chat_fork.rs",
-      "line": 341,
+      "line": 344,
       "subsystem": "chat_fork",
       "registered": true
     },
@@ -8687,8 +8687,8 @@
     {
       "path": "src-tauri/src/chat.rs",
       "language": "rust",
-      "prodLines": 1512,
-      "testLines": 1220,
+      "prodLines": 1521,
+      "testLines": 1240,
       "tier": "over_1000"
     },
     {
@@ -8930,6 +8930,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/store/src/chats.rs",
+      "language": "rust",
+      "prodLines": 1143,
+      "testLines": 1599,
+      "tier": "over_1000"
+    },
+    {
       "path": "src-tauri/src/offload.rs",
       "language": "rust",
       "prodLines": 1143,
@@ -8969,13 +8976,6 @@
       "language": "typescript",
       "prodLines": 1113,
       "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "crates/store/src/chats.rs",
-      "language": "rust",
-      "prodLines": 1112,
-      "testLines": 1523,
       "tier": "over_1000"
     },
     {
