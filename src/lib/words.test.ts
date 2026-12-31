@@ -2392,6 +2392,17 @@ describe("[0.5.0 B20.3] the shortcut words", () => {
     }
   });
 
+  // [1.1.0 V7] The chat's two Esc rows: what Esc does with the focus in the chat, and in the panel.
+  it("names the chat's two Esc rows, with no key in them", async () => {
+    const { SHORTCUT_ESC } = await import("./words");
+    expect(SHORTCUT_ESC.stopReply).toBe("Stop the reply and any running tool, with the focus in the chat");
+    expect(SHORTCUT_ESC.closePanel).toBe("Close the panel, with the focus in it");
+    for (const text of Object.values(SHORTCUT_ESC)) {
+      plain(text);
+      expect(text).not.toMatch(/ctrl|⌘|cmd/i);
+    }
+  });
+
   // [0.5.0 E1.1] The sheet's three zoom rows: what each does, with no key in the words.
   it("names the three zoom rows with no key in them", async () => {
     const { TEXT_SIZE } = await import("./words");

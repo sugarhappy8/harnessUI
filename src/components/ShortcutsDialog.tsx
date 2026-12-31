@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac, shortcutKeys } from "../lib/shortcut";
 import { FOCUS_RING } from "./ui/styles";
-import { DICTATE, SHORTCUT_WORDS, STUDIO_NAV, STUDIO_VIEWER_KEYS, TEXT_SIZE, VOICE_NAV } from "../lib/words";
+import { DICTATE, SHORTCUT_ESC, SHORTCUT_WORDS, STUDIO_NAV, STUDIO_VIEWER_KEYS, TEXT_SIZE, VOICE_NAV } from "../lib/words";
 
 /** [0.5.0 B20.3] One group of the sheet: a heading and the table under it. A row is its keys,
  *  written as `shortcutKeys` reads them ("Mod+B", "Enter"), and what they do. */
@@ -44,7 +44,9 @@ const GROUPS: readonly Group[] = [
       ["Enter", "Send (Shift+Enter: new line)"],
       // [0.4.0 B2] Held while the message box (or Voice's box) has the keyboard.
       ["Mod+Shift+Space", DICTATE.shortcutRow],
-      ["Esc", "Stop the reply and any running tool"],
+      // [1.1.0 V7] Esc stops the reply with the focus in the chat, and closes the panel with it in the panel.
+      ["Esc", SHORTCUT_ESC.stopReply],
+      ["Esc", SHORTCUT_ESC.closePanel],
     ],
   },
   { title: SHORTCUT_WORDS.groups.studio, rows: [["Enter", SHORTCUT_WORDS.studioCreate]] },

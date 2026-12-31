@@ -405,6 +405,14 @@ export const SHORTCUT_WORDS = {
   talkEnd: "End Talk",
 } as const;
 
+// [1.1.0 V7] The chat's Esc, as the sheet's two rows: with the focus in the chat it stops the reply,
+// and with the focus in the panel beside the chat it closes the panel (App.tsx, Workbench.tsx). The
+// sheet writes the key itself (shortcutKeys()).
+export const SHORTCUT_ESC = {
+  stopReply: "Stop the reply and any running tool, with the focus in the chat",
+  closePanel: "Close the panel, with the focus in it",
+} as const;
+
 // 0.5.0 (E1.2): Settings → General → Text size, and the zoom keys in the Shortcuts dialog. E1.1
 // wrote `keys`, the words of the sheet's three rows; E1.2 adds the Settings words to this block.
 // The sheet writes the keys themselves with shortcutKeys() (src/lib/shortcut.ts), so none of
