@@ -1079,6 +1079,29 @@ export function ModelSettingsHost() {
 }
 
 /**
+ * [1.1.0 V5] The focus goes back while the Enter that answered can still be held, and its repeats
+ * would press the button that asked again. Repeats of Enter and Space press nothing until the key
+ * is let go, a new press of one of them (which works), or the window losing the focus (no keyup
+ * comes then). Returns what ends it early.
+ */
+function ignoreHeldKeys(): () => void {
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (e.type === "keydown" && e.repeat) e.preventDefault();
+    else end();
+  };
+  const end = () => {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", onKey, true);
+    window.removeEventListener("blur", end);
+  };
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("keyup", onKey, true);
+  window.addEventListener("blur", end);
+  return end;
+}
+
+/**
  * [1.1.0 V5] A question has no button of its own that opened it, so the focus fell to the page
  * as it closed. Gives it back to what had it when the question opened, or to the button of the
  * menu it was asked from (the menu hands the focus back a moment after it closes, which can be
@@ -1088,6 +1111,8 @@ function useFocusBack(): (e: Event) => void {
   const back = useRef<HTMLElement | null>(null);
   /** A question was answered and its dialog has not handed the focus on yet. */
   const closing = useRef(false);
+  /** Ends `ignoreHeldKeys` while it is on. */
+  const stopIgnoring = useRef<(() => void) | null>(null);
   useEffect(() => {
     const unsubscribe = useQuestion.subscribe((now, before) => {
       if (before.question && !now.question) closing.current = true;
@@ -1111,6 +1136,7 @@ function useFocusBack(): (e: Event) => void {
       unsubscribe();
       document.removeEventListener("focusout", going, true);
       document.removeEventListener("focusin", came, true);
+      stopIgnoring.current?.();
     };
   }, []);
   return useCallback((e: Event) => {
@@ -1119,6 +1145,8 @@ function useFocusBack(): (e: Event) => void {
     if (to?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
       e.preventDefault();
       to.focus();
+      stopIgnoring.current?.();
+      stopIgnoring.current = ignoreHeldKeys();
     }
   }, []);
 }

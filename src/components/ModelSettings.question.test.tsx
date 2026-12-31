@@ -136,6 +136,65 @@ describe("the question: the focus after it (1.1.0 V5)", () => {
   });
 });
 
+describe("the question: a key still held as the focus goes back (1.1.0 V5)", () => {
+  // A button is pressed by the key's default action: a prevented repeat presses nothing.
+  const repeat = (target: Element, key = "Enter") => fireEvent.keyDown(target, { key, repeat: true });
+
+  async function show() {
+    const view = render(
+      <>
+        <button type="button">Opener</button>
+        <QuestionHost />
+      </>,
+    );
+    await act(async () => undefined);
+    return { view, opener: screen.getByRole("button", { name: "Opener" }) };
+  }
+
+  /** Asks from the focused opener, answers with `choice` and lets the focus go back to it. */
+  async function answeredFrom(opener: HTMLElement, choice = "Cancel") {
+    act(() => opener.focus());
+    askToLoad();
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: choice })));
+    await settle();
+    expect(document.activeElement).toBe(opener);
+  }
+
+  it("does not press the opener until the key is let go, and lets a press of its own work", async () => {
+    const { opener } = await show();
+    await answeredFrom(opener);
+    expect(repeat(opener)).toBe(false);
+    expect(repeat(opener, " ")).toBe(false);
+    expect(repeat(opener, "Tab")).toBe(true);
+    // Another key let go, such as the Tab that reached the answer, is not the held one.
+    fireEvent.keyUp(opener, { key: "Tab" });
+    expect(repeat(opener), "after another key's release").toBe(false);
+    fireEvent.keyUp(opener, { key: "Enter" });
+    expect(repeat(opener), "after the release").toBe(true);
+    // A key let go before the focus was back sends no keyup here: a new press works all the same.
+    await answeredFrom(opener);
+    expect(fireEvent.keyDown(opener, { key: "Enter" }), "a press of its own").toBe(true);
+    expect(repeat(opener), "after a press of its own").toBe(true);
+  });
+
+  it("stops when the window loses the focus, for no keyup comes then", async () => {
+    const { opener } = await show();
+    await answeredFrom(opener);
+    expect(repeat(opener)).toBe(false);
+    fireEvent.blur(window);
+    expect(repeat(opener)).toBe(true);
+  });
+
+  it("is not left behind by a second question or by the host going", async () => {
+    const { view, opener } = await show();
+    await answeredFrom(opener);
+    await answeredFrom(opener, "Load anyway");
+    expect(repeat(opener)).toBe(false);
+    view.unmount();
+    expect(repeat(document.body)).toBe(true);
+  });
+});
+
 describe("the question: an unload says unload (1.1.0 V5)", () => {
   it("keeps saying unload as what uses the model changes while the question is open", async () => {
     vi.useFakeTimers();
