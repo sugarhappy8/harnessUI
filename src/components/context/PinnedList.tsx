@@ -347,7 +347,9 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
         </p>
       )}
 
-      <div className="slab space-y-2 rounded-xl p-3">
+      {/* [1.1.0 V7] While there are words in the box, an Esc in the panel does not close it (Workbench):
+          they would go with it. With the box empty, Esc closes the panel as anywhere else in it. */}
+      <div className="slab space-y-2 rounded-xl p-3" data-unsaved={text !== "" || undefined}>
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -355,10 +357,6 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();
               void add();
-            } else if (e.key === "Escape" && text !== "" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
-              // [1.1.0 V7] Esc with text in the box keeps it: the panel would close and throw it away.
-              // With the box empty, Esc closes the panel as it does anywhere else in it.
-              e.preventDefault();
             }
           }}
           rows={3}

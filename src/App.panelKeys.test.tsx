@@ -358,3 +358,39 @@ describe("the panel takes no focus that was not its own", () => {
     expect(document.activeElement).toBe(document.body);
   });
 });
+
+// Closing the panel throws the new pin's words away, so no Esc in the panel closes it over them.
+describe("a half-typed new pin", () => {
+  const box = () => screen.getByRole("textbox", { name: "New pinned instruction" }) as HTMLTextAreaElement;
+
+  it("is kept by Esc in its box, on what is beside it and after a click on the panel's words", async () => {
+    await open("context");
+    fireEvent.change(box(), { target: { value: "Answer in Fren" } });
+    const at: Record<string, HTMLElement> = {
+      "its box": box(),
+      "its scope": within(screen.getByRole("group", { name: "Pin for" })).getByRole("button", { name: "Every chat" }),
+      "its button": button("Pin it"),
+      "a tab": screen.getByRole("tab", { name: "Context" }),
+      // The panel itself has the focus after a click on its words.
+      "the panel": panel()!,
+    };
+    for (const [name, el] of Object.entries(at)) {
+      el.focus();
+      expect(document.activeElement, name).toBe(el);
+      await press("Escape");
+      expect(panel(), name).not.toBeNull();
+      expect(box().value, name).toBe("Answer in Fren");
+    }
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("holds the panel open only while there are words in it", async () => {
+    await open("context");
+    fireEvent.change(box(), { target: { value: "Answer" } });
+    fireEvent.change(box(), { target: { value: "" } });
+    box().focus();
+    await press("Escape");
+    expect(panel()).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+  });
+});

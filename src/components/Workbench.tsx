@@ -99,7 +99,8 @@ export function Workbench() {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     e.preventDefault();
-    close();
+    // Not over words that would go with it (a new pin being typed), wherever in the panel the focus is.
+    if (!e.currentTarget.querySelector("[data-unsaved]")) close();
   };
   const current = TABS.find((t) => t.id === workbench.tab) ?? TABS[0]!;
   const View = current.view;
