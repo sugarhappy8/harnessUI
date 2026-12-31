@@ -3,8 +3,10 @@
 // else, such as the command palette: it takes the prompt and its words, nothing of the message box,
 // and it shows the chat also when it is chosen in Studio or Voice.
 import * as ipc from "../lib/ipc";
-import type { ModelOption, SavedPrompt } from "../lib/types";
+import { modelRefName } from "../lib/modelName";
+import type { ErrorInfo, ModelOption, SavedPrompt } from "../lib/types";
 import { PERSONA_WORDS } from "../lib/words";
+import { visiblePath } from "../components/FolderChip";
 import { newChatModel, toErrorInfo, useApp } from "./app";
 import { editDraft } from "./drafts";
 import { isLoadedNow } from "./modelChange";
@@ -25,8 +27,8 @@ let starts = 0;
  * - A local model it names that is not the loaded one is loaded as a pick in the model list loads
  *   it (`pickModel`): a model in use is asked about first, and Cancel keeps the chat and its words.
  * - A model that is gone, or that this version cannot open, does not keep the chat from starting:
- *   the app says so. In place of a gone one the chat takes another (`modelInstead`), or none; its
- *   instructions and tools are the persona's either way.
+ *   the app says so. In place of a gone one the chat takes another (`modelInstead`), named to the
+ *   person with where it runs, or none; its instructions and tools are the persona's either way.
  * - A call for a persona whose chat is still being made is the same press: one chat.
  *
  * The caller fills a prompt's blanks before. Resolves with the new chat's id once it is open (a
@@ -37,7 +39,7 @@ export function startPersona(persona: SavedPrompt, text: string): Promise<number
   if (running) return running;
   const started = start(persona, text)
     .catch((err: unknown) => {
-      useApp.getState().showError(toErrorInfo(err));
+      say(toErrorInfo(err));
       return null;
     })
     .finally(() => underWay.delete(persona.id));
@@ -45,7 +47,7 @@ export function startPersona(persona: SavedPrompt, text: string): Promise<number
   return started;
 }
 
-async function start(persona: SavedPrompt, text: string): Promise<number> {
+async function start(persona: SavedPrompt, text: string): Promise<number | null> {
   const mine = ++starts;
   useStudio.getState().showChat();
   // The chat on screen when it was chosen.
@@ -56,18 +58,29 @@ async function start(persona: SavedPrompt, text: string): Promise<number> {
   const option = listed?.find((o) => o.ref === model);
   const chat = await ipc.startChatWithPrompt(persona.id, modelInstead(model, listed));
   // The app looks the model up again as it makes the chat: its answer says which one was taken.
-  const gone = model !== null && chat.modelRef !== model;
+  const gone = model !== null && chat.modelRef !== model ? goneNotice(persona.name, chat.modelRef, listed) : null;
+  // Said now: the chat is there on another model, whatever has the screen or fails from here on.
+  if (gone) say(gone);
   editDraft(chat.id, (d) => ({ ...d, text }));
-  await useApp.getState().refreshChats();
-  // Another persona was chosen, or another chat opened, while this chat was made: that one has the
-  // screen. This persona's chat keeps its words, and nothing more is done.
-  if (mine !== starts || useApp.getState().activeChatId !== from) return chat.id;
-  await useApp.getState().openChat(chat.id);
+  try {
+    await useApp.getState().refreshChats();
+    // Another persona was chosen, or another chat opened, while this chat was made: that one has
+    // the screen. This persona's chat keeps its words, and nothing more is done.
+    if (mine !== starts || useApp.getState().activeChatId !== from) return chat.id;
+    await useApp.getState().openChat(chat.id);
+  } catch (err) {
+    if (!gone) throw err;
+    // The app shows one notice at a time: this failure is added to the one about the model.
+    const failed = toErrorInfo(err);
+    const nextStep = `${gone.nextStep} ${failed.message} ${failed.nextStep}`;
+    say({ ...gone, nextStep, details: failed.details });
+    return null;
+  }
   // So does one opened while the persona's was read.
   if (useApp.getState().activeChatId !== chat.id) return chat.id;
   focusMessageBox(chat.id, { caretAtEnd: true });
-  if (gone) say(PERSONA_WORDS.modelGone(persona.name), PERSONA_WORDS.modelGoneNext);
-  else if (option?.cantOpen) say(PERSONA_WORDS.modelCantOpen(persona.name), PERSONA_WORDS.modelCantOpenNext);
+  if (gone) return chat.id;
+  if (option?.cantOpen) say(notice(PERSONA_WORDS.modelCantOpen(persona.name), PERSONA_WORDS.modelCantOpenNext));
   else if (model?.startsWith("local:") && !isLoadedNow(useApp.getState().runtime, model.slice("local:".length))) {
     // The question it may ask takes the keyboard, which comes back to the box once it is answered.
     const back = () => focusMessageBox(chat.id, { onlyIfLost: true });
@@ -104,6 +117,18 @@ function modelInstead(own: string | null, listed: ModelOption[] | null): string 
   });
 }
 
+/** What the person is told when the model of the persona called `persona` is gone: the one its chat
+ *  has instead (`taken`), as the model menu names it, and where that one runs when not here. */
+function goneNotice(persona: string, taken: string | null, listed: ModelOption[] | null): ErrorInfo {
+  const options = listed ?? useApp.getState().modelOptions;
+  const name = modelRefName(taken, options);
+  if (!name) return notice(PERSONA_WORDS.modelGone(persona, null), PERSONA_WORDS.modelNoneNext);
+  // A paired computer's name is in its model's ("Qwen3 8B — on Desk").
+  const { source, place } = options.find((o) => o.ref === taken) ?? {};
+  const where = source !== "provider" || place === "thisComputer" ? null : place === "localNetwork" ? "network" : "cloud";
+  return notice(PERSONA_WORDS.modelGone(persona, visiblePath(name.text), where), PERSONA_WORDS.modelGoneNext);
+}
+
 /** The keyboard goes to the message box while `chatId` is still the chat shown; with `onlyIfLost`,
  *  only when nothing else has it (a dialog that closed leaves it on the page). `caretAtEnd` puts
  *  the caret after the words: the new chat's box is mounted with them in it, and so starts with the
@@ -118,6 +143,10 @@ function focusMessageBox(chatId: number, opts?: { onlyIfLost?: boolean; caretAtE
   });
 }
 
-function say(message: string, nextStep: string) {
-  useApp.getState().showError({ code: "persona_model", message, nextStep, details: "" });
+function notice(message: string, nextStep: string): ErrorInfo {
+  return { code: "persona_model", message, nextStep, details: "" };
+}
+
+function say(words: ErrorInfo) {
+  useApp.getState().showError(words);
 }

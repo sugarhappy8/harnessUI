@@ -727,9 +727,16 @@ export const PERSONA_WORDS = {
   /** The "+" menu's list of personas, and the line in it when there is none. */
   menu: "Start a persona",
   none: "No personas yet. Make one in Settings, Saved prompts.",
-  /** A persona's chat starts also when its model is gone or cannot be opened; then it says so. */
-  modelGone: (name: string) => `The model of “${name}” is no longer available, so this chat started without it.`,
+  /** A persona's chat starts also when its model is gone or cannot be opened; then it says so. With
+   *  a gone one it names the `model` its chat has instead, null for none, and `where` that runs when
+   *  not on this computer. Another chat may be on screen by then, so "its new chat". */
+  modelGone: (name: string, model: string | null, where: "network" | "cloud" | null = null) => {
+    const runs = { network: ", which runs on your network", cloud: ", which runs in the cloud" };
+    const now = model === null ? "has no model yet" : `uses ${model}${where ? runs[where] : ""}`;
+    return `The model of “${name}” is no longer available, so its new chat ${now}.`;
+  },
   modelGoneNext: "Edit the saved prompt to pick another model.",
+  modelNoneNext: "Pick a model in the new chat, or edit the saved prompt.",
   modelCantOpen: (name: string) => `This version can't open the model of “${name}” yet.`,
   modelCantOpenNext: "Pick another model for this chat, or edit the saved prompt.",
 } as const;

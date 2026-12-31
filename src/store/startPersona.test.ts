@@ -10,6 +10,8 @@ const ipcMock = vi.hoisted(() => ({
   modelBusy: vi.fn(),
   loadLocalModel: vi.fn(),
   setChatModel: vi.fn(),
+  listChats: vi.fn(),
+  getChat: vi.fn(),
 }));
 const confirmMock = vi.hoisted(() => ({ confirmBox: vi.fn() }));
 vi.mock("../lib/ipc", () => ipcMock);
@@ -202,7 +204,7 @@ describe("starting a persona", () => {
     expect(pickModel).not.toHaveBeenCalled();
     expect(useApp.getState().activeChatId).toBe(9);
     expect(draftText(9)).toBe("w");
-    expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer"));
+    expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer", LOADED));
   });
 
   it.each([
@@ -223,7 +225,10 @@ describe("starting a persona", () => {
     expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", null);
     expect(pickModel).not.toHaveBeenCalled();
     expect(useApp.getState().activeChatId).toBe(9);
-    expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer"));
+    expect(useApp.getState().error).toMatchObject({
+      message: PERSONA_WORDS.modelGone("Reviewer", null),
+      nextStep: PERSONA_WORDS.modelNoneNext,
+    });
   });
 
   // What is written for a model on this computer must not go to another one unasked.
@@ -240,7 +245,7 @@ describe("starting a persona", () => {
       listed = models;
       await startPersona(persona({ tools: ["docs__read"] }), "w");
       expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", taken);
-      expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer"));
+      expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer", taken));
     });
 
     it("takes a listed model, not another gone one that the open chat or the old list names", async () => {
@@ -269,6 +274,58 @@ describe("starting a persona", () => {
       await startPersona(persona({ modelRef: GONE }), "w");
       expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", taken);
     });
+
+    it.each([
+      ["in the cloud", cloud, "Claude Opus 5.5 · Anthropic, which runs in the cloud."],
+      ["on the network", network, "llama · Server, which runs on your network."],
+      ["on a paired computer", computer, "Qwen3 8B — on Desk."],
+      ["on this computer, through another app", { ...network, place: "thisComputer" as const }, "llama · Server."],
+      ["on this computer", option(LOADED, { label: "gemma-4.gguf", friendlyName: "Gemma 4" }), "Gemma 4."],
+      ["in the cloud under a name that turns the text around", { ...cloud, label: "x\u202Ey" }, "x\\u{202E}y, which runs in the cloud."],
+    ])("names the model taken when it runs %s", async (_, taken, words) => {
+      useApp.setState({ runtime: null });
+      listed = [taken];
+      await startPersona(persona({ modelRef: GONE }), "w");
+      expect(useApp.getState().error?.message).toBe(
+        `The model of “Reviewer” is no longer available, so its new chat uses ${words}`,
+      );
+      expect(useApp.getState().error?.nextStep).toBe(PERSONA_WORDS.modelGoneNext);
+    });
+  });
+
+  it("says that the model is gone also when another chat takes the screen meanwhile", async () => {
+    listed = [option(LOADED)];
+    ipcMock.startChatWithPrompt.mockImplementation(async (id, fallback) => {
+      useApp.setState({ activeChatId: 5 });
+      return appMakes(9)(id, fallback);
+    });
+    await expect(startPersona(persona(), "w")).resolves.toBe(9);
+    expect(useApp.getState().activeChatId).toBe(5);
+    expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer", LOADED));
+  });
+
+  it.each([
+    ["the list of chats is read", { refreshChats: INITIAL.refreshChats }],
+    ["the chat is opened", { openChat: INITIAL.openChat }],
+  ])("says so before %s, and still when that fails", async (_, real) => {
+    listed = [option(LOADED)];
+    const gone = PERSONA_WORDS.modelGone("Reviewer", LOADED);
+    const seen: unknown[] = [];
+    const fails = async () => {
+      seen.push(useApp.getState().error?.message);
+      throw { code: "db", message: "The chats could not be read.", nextStep: "Try again.", details: "io" };
+    };
+    ipcMock.listChats.mockImplementation(fails);
+    ipcMock.getChat.mockImplementation(fails);
+    useApp.setState(real);
+    await expect(startPersona(persona(), "w")).resolves.toBeNull();
+    expect(seen).toEqual([gone]);
+    expect(useApp.getState().error).toMatchObject({
+      message: gone,
+      nextStep: `${PERSONA_WORDS.modelGoneNext} The chats could not be read. Try again.`,
+      details: "io",
+    });
+    expect(draftText(9)).toBe("w");
   });
 
   describe("when the list of models cannot be read here", () => {
@@ -287,7 +344,7 @@ describe("starting a persona", () => {
       await later();
       expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", LOADED);
       expect(pickModel).not.toHaveBeenCalled();
-      expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer"));
+      expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer", LOADED));
     });
 
     it.each([
