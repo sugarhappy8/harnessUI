@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatDetail, ErrorInfo, MessageDto, ModelOption, RuntimeStatus, ToolCallDto } from "../lib/types";
-import { CHAT_WORDS, TOOLS_REFUSED } from "../lib/words";
+import { CHAT_WORDS, EXPORT_WORDS, SCHEDULES, TOOLS_REFUSED } from "../lib/words";
 import { stubMeasure } from "../lib/testing/measure";
 import { HEADER_CONTROL, SECTION_BAR } from "./ui/styles";
 
@@ -1604,6 +1604,32 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
       } finally {
       measure.restore();
     }
+  });
+
+  it("V4: the palette's Export and Repeat open the dialogs of More, for the open chat only", async () => {
+    useApp.setState({
+      detail: detail("local:/models/a.gguf", null, [message(1, "user", "Water the plants"), message(2, "assistant", "hello")]),
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    const ask = (name: string, chatId: number) =>
+      act(async () => void window.dispatchEvent(new CustomEvent(name, { detail: chatId })));
+    // Another chat was opened since: nothing of this one opens in its place.
+    await ask("app:export-chat", 2);
+    await ask("app:repeat-chat", 2);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await ask("app:export-chat", 1);
+    expect(screen.getByRole("heading", { name: EXPORT_WORDS.title })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await ask("app:repeat-chat", 1);
+    expect(screen.getByRole("heading", { name: SCHEDULES.dialogTitle })).toBeTruthy();
+    expect(screen.getByDisplayValue("Water the plants")).toBeTruthy();
   });
 
   it("B9: a call waiting for an answer shows only its approval card, not its tool card", () => {

@@ -208,6 +208,23 @@ export function ChatView(
   }, [detail]);
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
   const chatKey = detail?.chat.id ?? null;
+  // [1.1.0 V4] The command palette's Export chat… and Repeat on a schedule… open the same dialogs
+  // as More does, for the chat the palette was opened on.
+  useEffect(() => {
+    const isHere = (event: Event) => chatKey !== null && (event as CustomEvent<unknown>).detail === chatKey;
+    const onExport = (event: Event) => {
+      if (isHere(event)) setExportOpen(true);
+    };
+    const onRepeat = (event: Event) => {
+      if (isHere(event)) setRepeatOpen(true);
+    };
+    window.addEventListener("app:export-chat", onExport);
+    window.addEventListener("app:repeat-chat", onRepeat);
+    return () => {
+      window.removeEventListener("app:export-chat", onExport);
+      window.removeEventListener("app:repeat-chat", onRepeat);
+    };
+  }, [chatKey]);
   const extra = earlier.chatId === chatKey ? earlier.count : 0;
   // In-chat Find (Ctrl+F / Cmd+F) state, cleared whenever switching conversations.
   const [findOpen, setFindOpen] = useState(false);
