@@ -8,7 +8,7 @@
     "registeredTauriCommandCount": 464,
     "storeCount": 23,
     "componentFileCount": 238,
-    "frontendTestFiles": 295,
+    "frontendTestFiles": 297,
     "oversizedOver1000": 88,
     "oversizedOver2000": 17
   },
@@ -6136,7 +6136,7 @@
       {
         "path": "src/components/CompareAnswers.tsx",
         "domain": "components",
-        "lines": 235,
+        "lines": 244,
         "components": [
           "CompareAnswers"
         ]
@@ -6334,7 +6334,7 @@
       {
         "path": "src/components/MessageItem.tsx",
         "domain": "components",
-        "lines": 611,
+        "lines": 604,
         "components": [
           "MessageItem"
         ]
@@ -6616,7 +6616,7 @@
       {
         "path": "src/components/Workbench.tsx",
         "domain": "components",
-        "lines": 154,
+        "lines": 166,
         "components": [
           "Workbench"
         ]
@@ -6670,13 +6670,14 @@
       {
         "path": "src/components/chat/ChatParts.tsx",
         "domain": "chat",
-        "lines": 190,
+        "lines": 208,
         "components": [
           "ContextMeter",
           "LiveReply",
           "ReplyAuthor",
           "ReplyChangesUnder",
-          "SummaryDivider"
+          "SummaryDivider",
+          "ThinkingFold"
         ]
       },
       {
@@ -8309,7 +8310,7 @@
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 1127
+        "lines": 1134
       },
       {
         "path": "src/lib/words/connect.ts",
@@ -8350,7 +8351,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 295,
+    "frontendUnitCount": 297,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -8960,7 +8961,7 @@
     {
       "path": "src/lib/words/chat.ts",
       "language": "typescript",
-      "prodLines": 1127,
+      "prodLines": 1134,
       "testLines": 0,
       "tier": "over_1000"
     },
