@@ -31,6 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { newestBranchPoint } from "../lib/branchFrom";
+import { focusInputIfLost, isFocusLost } from "../lib/focusInput";
 import { formatBytes } from "../lib/format";
 import { loadTheme, type ThemeChoice } from "../lib/theme";
 import { switchTheme } from "../lib/themeSwitch";
@@ -73,6 +74,8 @@ interface PaletteItem {
   active?: boolean;
   /** [1.1.0 V4] The app's search found it for what is typed. */
   found?: boolean;
+  /** [1.1.0 V4] It opens a chat, so the keyboard ends in it or where it was, never on the page. */
+  opensChat?: boolean;
   onSelect: () => void;
 }
 
@@ -159,6 +162,11 @@ function dropHeldEnter() {
   window.addEventListener("keyup", done, true);
 }
 
+/** The keyboard to the message box of the chat on screen, when nothing has it. */
+function toMessageBox() {
+  if (useStudio.getState().view === "chat") focusInputIfLost();
+}
+
 /** Universal Mod+P command palette for instant model switching, searching every chat, acting on the
  *  open one, starting a persona, settings, and actions. */
 export function CommandPalette(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -167,7 +175,8 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
   const [theme, setTheme] = useState<ThemeChoice>(() => loadTheme());
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  /** What had the keyboard when the palette opened. */
+  /** What had the keyboard when the palette opened: the page when nothing had it. Null when it goes
+   *  to the message box instead. */
   const cameFrom = useRef<HTMLElement | null>(null);
   const [savedPrompts, setSavedPrompts] = useState<SavedPrompt[]>([]);
   /** A persona whose blanks are being asked for. */
@@ -229,6 +238,16 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
 
   const close = () => props.onOpenChange(false);
 
+  /** The keyboard goes back to where it was, unless what was chosen has it by now (a dialog, the
+   *  message box of another chat). What had it may be gone, as the message box of the chat that was
+   *  left is: then the one on screen has it. */
+  const giveBack = () => {
+    const from = cameFrom.current;
+    if (!isFocusLost()) return;
+    from?.focus();
+    if (from !== document.body && isFocusLost()) toMessageBox();
+  };
+
   const hasMessages = (detail?.messages.length ?? 0) > 0;
   /** The chat that is on screen, for the actions on it: none in Studio or Voice. */
   const chatHere = chatShown && detail !== null && detail.chat.id === activeChatId ? activeChatId : null;
@@ -243,6 +262,13 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
       close();
       void Promise.resolve(fn()).catch((e: unknown) => showError(toErrorInfo(e)));
     };
+    /** Shows the chat that `go` opens. It may come after the palette is gone, and takes the message
+     *  box the keyboard was given back to with the chat that was left. */
+    const runToChat = (go: () => Promise<void>) =>
+      run(() => {
+        showChat();
+        return go().finally(toMessageBox);
+      });
 
     const actions: PaletteItem[] = [
       {
@@ -252,10 +278,8 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
         detail: "Start a fresh conversation",
         keywords: "new chat conversation start",
         icon: <Plus size={14} aria-hidden className="shrink-0 text-accent" />,
-        onSelect: run(() => {
-          showChat();
-          return newChat();
-        }),
+        opensChat: true,
+        onSelect: runToChat(newChat),
       },
       {
         id: "action:hands-free-act",
@@ -539,10 +563,8 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
       icon: <MessageSquare size={14} aria-hidden className="shrink-0 text-fg-muted" />,
       active: c.id === activeChatId,
       found: isFound,
-      onSelect: run(() => {
-        showChat();
-        return openChat(c.id);
-      }),
+      opensChat: true,
+      onSelect: runToChat(() => openChat(c.id)),
     });
     // [1.1.0 V4] The chats a search found take the place of the recent ones. An answer that was cut
     // has only the newest: a recent chat it leaves out (pinned chats are among those however old
@@ -626,7 +648,10 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
   };
   /** Runs a row, once: a second press (a double click's) while the palette fades out runs nothing. */
   const choose = (item: PaletteItem) => {
-    if (open) item.onSelect();
+    if (!open) return;
+    // From the page there is nowhere to go back to, and what is typed next is for that chat.
+    if (item.opensChat && cameFrom.current === document.body) cameFrom.current = null;
+    item.onSelect();
   };
 
   useEffect(() => {
@@ -677,11 +702,9 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
               cameFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
               inputRef.current?.focus();
             }}
-            // The keyboard goes back to where it was, unless what was chosen has it by now (a dialog,
-            // the message box of another chat).
             onCloseAutoFocus={(e) => {
               e.preventDefault();
-              if (document.activeElement === null || document.activeElement === document.body) cameFrom.current?.focus();
+              giveBack();
             }}
             onKeyDownCapture={(e) => {
               if (e.key !== "Enter" || isInputMethods(e.nativeEvent)) return;
@@ -819,7 +842,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
           submitLabel={SAVED_PROMPT_WORDS.fillStartChat}
           onCancel={() => {
             setFilling(null);
-            requestAnimationFrame(() => cameFrom.current?.focus());
+            requestAnimationFrame(giveBack);
           }}
           onSubmit={(values) => {
             setFilling(null);

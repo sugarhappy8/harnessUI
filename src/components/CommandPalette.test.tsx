@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { useEffect, useRef } from "react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ChatSummary, MessageDto, SavedPrompt } from "../lib/types";
 import { CHAT_WORDS, COMMAND_PALETTE, EXPORT_WORDS, SAVED_PROMPT_WORDS, SCHEDULES } from "../lib/words";
 
@@ -218,7 +219,7 @@ describe("the palette's search in every chat (1.1.0 V4)", () => {
   /** Each search the app was asked for, to be answered when the test says so. */
   let asked: { query: unknown; found: (chats: ChatSummary[]) => Promise<void>; fails: () => Promise<void> }[] = [];
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     asked = [];
     ipcMock.listChats.mockImplementation(
       (query) =>
@@ -420,27 +421,40 @@ describe("the palette's search in every chat (1.1.0 V4)", () => {
   });
 });
 
-describe("the palette while it fades out (1.1.0 V4)", () => {
-  /** In the app a dialog that closed stays on the page while its exit animation runs (styles.css,
-   *  130 ms). jsdom runs none, so the names of the animations are given here, as Radix reads them. */
-  beforeEach(() => {
-    const real = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
-      const style = real(el, pseudo);
-      if (!(el instanceof HTMLElement) || !el.matches("[data-command-palette]")) return style;
-      return new Proxy(style, {
-        get: (at, key) => {
-          if (key === "animationName") return el.dataset.state === "closed" ? "dialog-out" : "dialog-in";
-          const value: unknown = Reflect.get(at, key, at);
-          return typeof value === "function" ? value.bind(at) : value;
-        },
-      });
+/** In the app a dialog that closed stays on the page while its exit animation runs (styles.css,
+ *  130 ms). jsdom runs none: from here on the palette has the names of the two animations, which
+ *  Radix reads, and it stays until `faded`. */
+function withExitAnimation() {
+  const real = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+    const style = real(el, pseudo);
+    if (!(el instanceof HTMLElement) || !el.matches("[data-command-palette]")) return style;
+    return new Proxy(style, {
+      get: (at, key) => {
+        if (key === "animationName") return el.dataset.state === "closed" ? "dialog-out" : "dialog-in";
+        const value: unknown = Reflect.get(at, key, at);
+        return typeof value === "function" ? value.bind(at) : value;
+      },
     });
-    vi.useFakeTimers();
+  });
+}
+/** The palette that closed and is still on screen. */
+const fading = () => document.querySelector<HTMLElement>('[data-command-palette][data-state="closed"]');
+/** Its exit animation ends. */
+function faded() {
+  const ends = createEvent.animationEnd(fading()!);
+  Object.defineProperty(ends, "animationName", { value: "dialog-out" });
+  fireEvent(fading()!, ends);
+  expect(fading()).toBeNull();
+}
+
+describe("the palette while it fades out (1.1.0 V4)", () => {
+  beforeEach(() => {
+    withExitAnimation();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   });
   afterEach(() => void vi.useRealTimers());
 
-  const fading = () => document.querySelector<HTMLElement>('[data-command-palette][data-state="closed"]');
   const shownRows = () => [...fading()!.querySelectorAll<HTMLElement>("[data-palette-item]")].map((r) => r.textContent);
   /** The palette with what a search for `words` found, closed by `press` and still on screen. */
   async function closing(words: string, found: ChatSummary[], press: () => void) {
@@ -666,17 +680,39 @@ describe("the palette's personas (1.1.0 V4)", () => {
 });
 
 describe("the palette's keyboard (1.1.0 V4)", () => {
-  /** The palette over a page with a message box that has the keyboard, as App has it. */
+  /** The palette over a page with a message box that has the keyboard, as App has it. Another chat
+   *  has a message box of its own, as the first screen and a chat with messages do. */
   function Page(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
+    const chatId = useApp((s) => s.activeChatId);
+    const box = useRef<HTMLTextAreaElement>(null);
+    useEffect(() => {
+      const focus = () => box.current?.focus();
+      window.addEventListener("app:focus-input", focus);
+      return () => window.removeEventListener("app:focus-input", focus);
+    }, []);
     return (
       <>
-        <textarea aria-label="Message" />
+        <textarea key={chatId} ref={box} aria-label="Message" />
         <button type="button">Elsewhere</button>
         <CommandPalette open={props.open} onOpenChange={props.onOpenChange} />
       </>
     );
   }
   const closed = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))));
+  /** Long enough for what waits for the next frame, too. */
+  const settled = () => act(async () => void (await new Promise((r) => setTimeout(r, 60))));
+  const messageBox = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')!;
+  /** The page as App has it: the palette closes when it asks to. It was opened from the message box,
+   *  or from where `before` leaves the keyboard. */
+  function openedPage(before?: () => void) {
+    const onOpenChange = vi.fn();
+    const { rerender } = render(<Page open={false} onOpenChange={onOpenChange} />);
+    onOpenChange.mockImplementation((open: boolean) => rerender(<Page open={open} onOpenChange={onOpenChange} />));
+    messageBox().focus();
+    before?.();
+    act(() => onOpenChange(true));
+    expect(document.activeElement).toBe(search());
+  }
 
   it("runs nothing for an Enter that is held down", () => {
     const onOpenChange = vi.fn();
@@ -730,5 +766,92 @@ describe("the palette's keyboard (1.1.0 V4)", () => {
     screen.getByRole("button", { name: "Elsewhere" }).focus();
     await closed();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Elsewhere" }));
+  });
+
+  it("goes to the message box of the chat it opened, when the one it came from went with its chat", async () => {
+    withExitAnimation();
+    /** Opens chat 11, once the test says so. */
+    let arrive = () => undefined as void;
+    const openLater = () =>
+      new Promise<undefined>((done) => {
+        arrive = () => {
+          useApp.setState({ activeChatId: 11 });
+          done(undefined);
+        };
+      });
+    for (const [opens, words] of [[openChat, "borrow checker"], [newChat, "new chat"]] as const) {
+      for (const slow of [false, true]) {
+        act(() => useApp.setState({ activeChatId: 10 }));
+        openedPage();
+        const before = messageBox();
+        opens.mockImplementationOnce(openLater);
+        type(words);
+        fireEvent.keyDown(search(), { key: "Enter" });
+        fireEvent.keyUp(document.activeElement!, { key: "Enter" });
+        if (slow) {
+          // The palette is gone before the chat is there: the old box has the keyboard until then.
+          faded();
+          await settled();
+          expect(document.activeElement).toBe(before);
+          await act(async () => arrive());
+        } else {
+          // The chat is there while the palette still fades out, with the keyboard in it.
+          await act(async () => arrive());
+          await settled();
+          expect(fading()!.contains(document.activeElement)).toBe(true);
+          faded();
+        }
+        expect(before.isConnected).toBe(false);
+        await waitFor(() => expect(document.activeElement).toBe(messageBox()));
+        cleanup();
+      }
+    }
+  });
+
+  it("leaves the keyboard on the page it was opened from, unless a chat was opened", async () => {
+    withExitAnimation();
+    openChat.mockImplementationOnce(async () => {
+      useApp.setState({ activeChatId: 11 });
+      return undefined;
+    });
+    openedPage(() => messageBox().blur());
+    fireEvent.keyDown(search(), { key: "Escape" });
+    faded();
+    await settled();
+    expect(document.activeElement).toBe(document.body);
+    cleanup();
+
+    openedPage(() => messageBox().blur());
+    fireEvent.click(row("chat:11")!);
+    await settled();
+    faded();
+    await waitFor(() => expect(document.activeElement).toBe(messageBox()));
+  });
+
+  it("does not ask for the chat's message box from Studio or Voice", async () => {
+    openedPage();
+    const asked = vi.fn();
+    window.addEventListener("app:focus-input", asked);
+    // The box is hidden with the chat; here it is taken off the page.
+    act(() => useApp.setState({ activeChatId: null }));
+    fireEvent.click(row("action:voice")!);
+    expect(useStudio.getState().view).toBe("voice");
+    await settled();
+    expect(asked).not.toHaveBeenCalled();
+    window.removeEventListener("app:focus-input", asked);
+  });
+
+  it("goes back to where it was when a persona's blanks are cancelled", async () => {
+    ipcMock.listSavedPrompts.mockResolvedValue([
+      { id: "b", name: "Letter writer", text: "Write to {recipient}.", systemPrompt: "Be warm.", modelRef: null, tools: null, starterKey: null } as SavedPrompt,
+    ]);
+    openedPage();
+    fireEvent.click(await screen.findByText("Letter writer"));
+    await settled();
+    const dialog = screen.getByRole("dialog", { name: "Letter writer" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(messageBox()));
   });
 });

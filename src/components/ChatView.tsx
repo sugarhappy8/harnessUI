@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Archive, ArchiveRestore, ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderKanban, PanelLeft, Search } from "lucide-react";
+import { focusInputIfLost } from "../lib/focusInput";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
 import {
@@ -1496,6 +1497,8 @@ export function ChatView(
           mode="single"
           open={exportOpen}
           onOpenChange={setExportOpen}
+          // [1.1.0 V4] The menu or the palette it was chosen in is gone when it closes.
+          onCloseAutoFocus={focusInputIfLost}
           chatId={detail.chat.id}
           chatTitle={detail.chat.title}
         />
@@ -1504,6 +1507,7 @@ export function ChatView(
         <RepeatDialog
           open={repeatOpen}
           onOpenChange={setRepeatOpen}
+          onCloseAutoFocus={focusInputIfLost}
           sourceChatId={detail.chat.id}
           defaultName={detail.chat.title}
           defaultPrompt={[...messages].reverse().find((m) => m.role === "user")?.text ?? ""}

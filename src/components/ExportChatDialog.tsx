@@ -26,6 +26,8 @@ export type ExportChatDialogProps =
       onOpenChange: (open: boolean) => void;
       chatId: number;
       chatTitle: string;
+      /** Where the keyboard goes as it closes: no button opened it that Radix could give it back to. */
+      onCloseAutoFocus?: () => void;
     }
   | {
       mode: "all";
@@ -146,7 +148,10 @@ export function ExportChatDialog(props: ExportChatDialogProps) {
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0 z-40" />
-        <Dialog.Content className="enter fixed top-1/2 left-1/2 z-50 w-[30rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
+        <Dialog.Content
+          onCloseAutoFocus={props.mode === "single" ? props.onCloseAutoFocus : undefined}
+          className="enter fixed top-1/2 left-1/2 z-50 w-[30rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop"
+        >
           <div className="dialog-bar -mx-5 -mt-5 mb-4 flex items-center justify-between gap-2 rounded-t-2xl px-5 py-3">
             <Dialog.Title className="text-title">{title}</Dialog.Title>
             <Dialog.Close
