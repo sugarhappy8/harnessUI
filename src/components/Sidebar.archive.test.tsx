@@ -126,6 +126,22 @@ describe("the Archived switch", () => {
     expect(setShowArchived).toHaveBeenLastCalledWith(false);
   });
 
+  it("never leaves the focus on the page when turning the view off takes the switch with it", () => {
+    for (const [left, after] of [
+      [0, () => screen.getByRole("button", { name: "New chat" })],
+      [2, () => theSwitch()!],
+    ] as const) {
+      // As the store does it.
+      setShowArchived.mockImplementationOnce((on: boolean) => useApp.setState({ showArchived: on, archivedChats: null }));
+      show({ showArchived: true, archivedChats: [], archivedTotal: left });
+      theSwitch()!.focus();
+      fireEvent.click(theSwitch()!);
+      expect(theSwitch() === null, `with ${left} left`).toBe(left === 0);
+      expect(document.activeElement, `with ${left} left`).toBe(after());
+      cleanup();
+    }
+  });
+
   it("reads the number of archived chats itself, and again when the chats change", async () => {
     vi.mocked(ipc.countChats).mockImplementation(async (archived?: boolean) => (archived ? 2 : 3));
     await act(async () => {

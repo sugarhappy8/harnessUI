@@ -720,6 +720,8 @@ export function Sidebar(props: {
               onChange={(on) => {
                 // The other list is read from its top.
                 if (navRef.current) navRef.current.scrollTop = 0;
+                // With nothing archived the switch goes as the view does: the focus goes to New chat.
+                if (!on && !archivedTotal) newChatRef.current?.focus();
                 setShowArchived(on);
               }}
             />
