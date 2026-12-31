@@ -18,7 +18,7 @@ Maps HarnessUI's React 19 UI tree, dialogs, shared primitives, animations, and Z
 | --- | --- | --- |
 | **Model Picker (Chat Header)** | `src/components/ModelPicker.tsx` | Fast inline model filter (when `>= 4` options), active checkmark, empty-state Browse CTA, zero-match Hugging Face search handoff (`app:open-models` `{ tab: "browse", query }`), Enter in the filter picks the first model drawn that can be opened (or takes that handoff), and *Unload to free memory* under the loaded local model's row (`unloadModel`, which asks while the model is in use). |
 | **Models Dialog** | `src/components/ModelsDialog.tsx` | 4-tab segmented pill modal: `Installed` (`models/Installed.tsx`), `Browse` (`models/Browse.tsx` + `RecommendedCard.tsx` + `RepoDetail.tsx`), `Compare` (`models/Compare.tsx`), `Downloads` (`models/Downloads.tsx`) with live active-downloads badge. |
-| **Settings Dialog** | `src/components/SettingsDialog.tsx` | Searchable Settings dialog covering General, Models, Endpoints, Permissions, Tools, MCP (with OAuth sign-in), Skills, Studio, Voice (with *Read aloud on*), My computers (with CN4 memory switches & *Clear shared cache*), Quick Ask (`QuickAskSettings.tsx`), Scheduled tasks (`ScheduleSettings.tsx`), Storage (`DiskSettings.tsx`), Library, Saved Prompts, Browser, Computer, Search, Reverse, Share, Backup, Audit Log, Network Contacts, and Updates. |
+| **Settings Dialog** | `src/components/SettingsDialog.tsx` | Searchable Settings dialog covering General, Models, Endpoints, Permissions, Tools, MCP (with OAuth sign-in), Skills, Studio, Voice (with *Read aloud on*), My computers (with CN4 memory switches & *Clear shared cache*), Quick Ask (`QuickAskSettings.tsx`), Scheduled tasks (`ScheduleSettings.tsx`), Storage (`DiskSettings.tsx`), Library, Saved Prompts, Browser, Computer, Search, Reverse, Share, Backup, Audit Log, Network Contacts, Diagnostics (backend check, *Usage and speed* (`UsageStats.tsx`), coding benchmarks), and Updates. |
 | **Model Load Settings** | `src/components/ModelSettings.tsx` | Context length, GPU offload preview, fine placement controls, thinking limit, sampling ("How it answers"). |
 | **Tools Panel & Approvals** | `src/components/ToolsPanel.tsx`, `src/components/ApprovalCard.tsx`, `src/components/AllowAllButton.tsx` | Per-chat tool toggles, approved folders, working folder, Allow-all mode, and live approval cards. |
 | **Schedules, Projects & Library** | `src/components/RepeatDialog.tsx`, `src/components/ProjectDialog.tsx`, `src/components/settings/LibrarySettings.tsx` | Recurring task scheduling, project management, and Ask My Folder indexing/status. |
@@ -39,6 +39,8 @@ Also free of stores, but for `useLight.ts`, which reads how the model is: `RoomL
 ### Parts of Settings pages (`src/components/settings/`)
 
 `SettingsPage.tsx` (the page's head, `Fold`), `parts.tsx` (`StatusPill`, `PageNotice`), `styles.ts` (button shapes), `icons.ts` (one icon for each page), `sections.ts` (the list of pages).
+
+`UsageStats.tsx` is a card of Diagnostics, between the checks and the benchmarks: what the models have written in 7 days, 30 days or ever (`chat_usage_stats`), in all and for each model. Its rows are named with `replyModelName` (`chat/ChatParts.tsx`), as the replies are signed in the chat.
 
 ## 4. Zustand State Store Ownership (`src/store/`)
 
