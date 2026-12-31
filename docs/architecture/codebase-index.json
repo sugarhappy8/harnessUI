@@ -6331,7 +6331,7 @@
       {
         "path": "src/components/ModelPicker.tsx",
         "domain": "components",
-        "lines": 786,
+        "lines": 826,
         "components": [
           "ModelPicker"
         ]
@@ -8297,7 +8297,7 @@
       },
       {
         "path": "src/lib/words/models.ts",
-        "lines": 985
+        "lines": 989
       },
       {
         "path": "src/lib/words/runtime.ts",
