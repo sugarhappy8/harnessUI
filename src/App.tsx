@@ -30,6 +30,7 @@ import { followProjects } from "./store/projects";
 import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import { useHandsFree } from "./store/handsfree";
+import { focusInputIfLost } from "./lib/focusInput";
 import * as ipc from "./lib/ipc";
 import { listFitsBesidePanel, listFitsWindow, pageWidth, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
 import { usePanelCovers } from "./lib/usePanelCovers";
@@ -64,14 +65,6 @@ function makeRoomForList(): "alone" | "beside" | "closed" {
   if (listFitsBesidePanel(pageWidth())) return "beside";
   useApp.getState().closeWorkbench();
   return "closed";
-}
-/** Sends the keyboard to the chat's message box on the next frame if nothing holds it then. */
-function focusInputIfLost() {
-  requestAnimationFrame(() => {
-    if (document.activeElement === null || document.activeElement === document.body) {
-      window.dispatchEvent(new Event("app:focus-input"));
-    }
-  });
 }
 
 export default function App() {

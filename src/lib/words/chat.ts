@@ -1139,9 +1139,13 @@ export const COMMAND_PALETTE = {
   placeholder: "Search models, chats, settings, or actions…",
   clear: "Clear search",
   empty: "Nothing matches that search.",
+  /** [1.1.0 V4] In place of `empty` while the chats are still being searched. */
+  searching: "Searching your chats…",
+  searchFailed: "Your chats could not be searched. Only the titles of recent ones are matched.",
   groups: {
     actions: "Actions",
     models: "Switch model",
+    personas: PERSONA_WORDS.menu,
     chats: "Recent chats",
     settings: "Settings",
   },
@@ -1150,6 +1154,19 @@ export const COMMAND_PALETTE = {
     computer: "My computer",
     network: "Local network",
     online: "Online",
+  },
+  /** [1.1.0 V4] The heading over the chats a search found, in place of the recent ones. */
+  foundChats: "Chats",
+  /** [1.1.0 V4] The actions on the open chat. Export, Repeat and Branch have the names they have in
+   *  the chat; "Archive" alone would not say what. */
+  chat: {
+    exportDetail: "Save it as Markdown, a web page or a PDF",
+    repeatDetail: "Send a prompt by itself at a time you choose",
+    branchDetail: "Go on in a new chat from the last finished reply",
+    archive: "Archive this chat",
+    archiveDetail: "Take it out of the chat list and keep it under Archived",
+    unarchive: "Unarchive this chat",
+    unarchiveDetail: "Put it back in the chat list",
   },
   active: "Current",
   hint: "Use ↑ ↓ to move, Enter to run, Esc to close",

@@ -2505,6 +2505,97 @@ for (const state of V3_SCREENS) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("v3-")) NOT_STUDIO.add(screen.id);
 
+// [1.1.0 V4] The command palette, at the three sizes, in both themes (`--only 'v4-*'`): as it opens,
+// the open chat's actions, the chats a search finds with the words around it, the same search while
+// it is still looked for (`?chatsearch=slow`) and once it failed (`=fail`), the personas, and the
+// dialogs it opens (Export, a persona's blanks), which keep the keyboard. With --strict a run throws
+// when what is selected, or what has the focus, is not what it should be.
+async function v4Palette(page, query, words) {
+  await open(page, query);
+  await openChat(page, "Refactor the download queue");
+  await settle(page, 600);
+  await page.keyboard.press("ControlOrMeta+p");
+  await page.locator("[data-command-palette]").waitFor();
+  await page.keyboard.type(words);
+  await settle(page, 700);
+}
+const v4Selected = async (page, want) => {
+  const row = await page.locator("[data-palette-item][aria-selected='true']").getAttribute("data-palette-item");
+  if (STRICT && row !== want) throw new Error(`${want} should be selected, not ${row}`);
+};
+/** Enter opened a dialog named `title`, and the keyboard is in it. */
+const v4Opened = async (page, title) => {
+  const dialog = page.getByRole("dialog", { name: title });
+  await dialog.waitFor();
+  await settle(page, 400);
+  if (STRICT && !(await dialog.evaluate((el) => el.contains(document.activeElement)))) throw new Error(`the focus should be in "${title}"`);
+};
+const V4_SCREENS = [
+  { id: "v4-open", run: (page) => v4Palette(page, "personas=1", "") },
+  { id: "v4-chat", run: (page) => v4Palette(page, "", "this chat") },
+  {
+    // Only a message has the word, no title.
+    id: "v4-found",
+    run: async (page) => {
+      await v4Palette(page, "", "fado");
+      await v4Selected(page, "chat:6");
+    },
+  },
+  {
+    id: "v4-found-many",
+    run: async (page) => {
+      await v4Palette(page, "", "the queue");
+      await v4Selected(page, "chat:7");
+    },
+  },
+  {
+    id: "v4-searching",
+    run: async (page) => {
+      await v4Palette(page, "chatsearch=slow", "fado");
+      await page.getByText("Searching your chats…").waitFor();
+    },
+  },
+  {
+    id: "v4-failed",
+    run: async (page) => {
+      await v4Palette(page, "chatsearch=fail", "sourdough");
+      await page.getByText("Your chats could not be searched.").waitFor();
+      await v4Selected(page, "chat:2");
+    },
+  },
+  {
+    id: "v4-personas",
+    run: async (page) => {
+      await v4Palette(page, "personas=1", "persona");
+      await v4Selected(page, "prompt:sp_reviewer");
+    },
+  },
+  {
+    id: "v4-blanks",
+    run: async (page) => {
+      await v4Palette(page, "personas=1", "letter writer");
+      await page.keyboard.press("Enter");
+      await v4Opened(page, "Letter writer");
+    },
+  },
+  {
+    // Enter is held down here: the presses it goes on to make do not close the dialog.
+    id: "v4-export",
+    run: async (page) => {
+      await v4Palette(page, "", "export chat");
+      for (let press = 0; press < 5; press++) await page.keyboard.down("Enter");
+      await v4Opened(page, "Export this chat");
+      await page.keyboard.up("Enter");
+    },
+  },
+];
+for (const state of V4_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({ id: `${state.id}-${size.tag}`, name: `${state.id}-${size.tag}`, viewport: size.viewport, run: state.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v4-")) NOT_STUDIO.add(screen.id);
+
 // [1.1.0 V6] Saved prompts and personas (`?personas=1`): the list and the question before a
 // prompt is deleted (also for a name as long as one can be, with no space to break at: a run notes
 // a question that runs out sideways), the "+" menu's personas, a persona's blanks from it, and

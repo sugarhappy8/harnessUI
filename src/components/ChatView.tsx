@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Archive, ArchiveRestore, ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderKanban, PanelLeft, Search } from "lucide-react";
+import { focusInputIfLost } from "../lib/focusInput";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
 import {
@@ -208,6 +209,23 @@ export function ChatView(
   }, [detail]);
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
   const chatKey = detail?.chat.id ?? null;
+  // [1.1.0 V4] The command palette's Export chat… and Repeat on a schedule… open the same dialogs
+  // as More does, for the chat the palette was opened on.
+  useEffect(() => {
+    const isHere = (event: Event) => chatKey !== null && (event as CustomEvent<unknown>).detail === chatKey;
+    const onExport = (event: Event) => {
+      if (isHere(event)) setExportOpen(true);
+    };
+    const onRepeat = (event: Event) => {
+      if (isHere(event)) setRepeatOpen(true);
+    };
+    window.addEventListener("app:export-chat", onExport);
+    window.addEventListener("app:repeat-chat", onRepeat);
+    return () => {
+      window.removeEventListener("app:export-chat", onExport);
+      window.removeEventListener("app:repeat-chat", onRepeat);
+    };
+  }, [chatKey]);
   const extra = earlier.chatId === chatKey ? earlier.count : 0;
   // In-chat Find (Ctrl+F / Cmd+F) state, cleared whenever switching conversations.
   const [findOpen, setFindOpen] = useState(false);
@@ -1479,6 +1497,8 @@ export function ChatView(
           mode="single"
           open={exportOpen}
           onOpenChange={setExportOpen}
+          // [1.1.0 V4] The menu or the palette it was chosen in is gone when it closes.
+          onCloseAutoFocus={focusInputIfLost}
           chatId={detail.chat.id}
           chatTitle={detail.chat.title}
         />
@@ -1487,6 +1507,7 @@ export function ChatView(
         <RepeatDialog
           open={repeatOpen}
           onOpenChange={setRepeatOpen}
+          onCloseAutoFocus={focusInputIfLost}
           sourceChatId={detail.chat.id}
           defaultName={detail.chat.title}
           defaultPrompt={[...messages].reverse().find((m) => m.role === "user")?.text ?? ""}

@@ -3,6 +3,7 @@ import { AtSign, ChevronLeft, ChevronRight, FileText, Gauge, GitBranch, Palette,
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
 import { CHAT_WORDS, COMPARE_ANSWERS, STUDIO_CHAT_LINK, THINKING_HEADER, TOOL_CARD, VOICE_POLISH } from "../lib/words";
+import { canBranchFrom } from "../lib/branchFrom";
 import { applyReadAloudHighlight, findSentenceRange } from "../lib/speechHighlight";
 import { toErrorInfo } from "../store/app";
 import { openVoice, readState, useReadAloud } from "../store/readAloud";
@@ -489,6 +490,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
   const offersContinue = canRegenerate && m.error?.code === "cut_off" && props.onContinue !== undefined;
   // [0.3.0 W4] A finished reply with words can be read aloud.
   const canRead = m.text !== "" && m.status !== "streaming";
+  // [1.1.0 V4] The command palette offers the same for the newest reply.
+  const canFork = !props.readOnly && canBranchFrom(m, props.busy) && props.onFork !== undefined;
 
   return (
     // No entrance: the words were here a moment ago, as they were written, or long before.
@@ -543,7 +546,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
             </span>
           </Tip>
         )}
-        {(m.text || canRegenerate || (!props.readOnly && !props.busy && m.status !== "streaming" && props.onFork)) && (
+        {(m.text || canRegenerate || canFork) && (
           // The newest reply's buttons stay in sight: it is the one a person copies or asks for
           // again, and after a reply that failed, Regenerate is the way to try again. [0.3.0 W4]
           // So do the buttons of a reply being read aloud (its Stop reading), or that could not be.
@@ -559,7 +562,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               </button>
             )}
             {canRead && <ReadAloudButton messageId={m.id} text={m.text} className={ACTION} />}
-            {!props.readOnly && !props.busy && m.status !== "streaming" && props.onFork && (
+            {canFork && (
               <Tip content={CHAT_WORDS.forkTip}>
                 <button
                   type="button"

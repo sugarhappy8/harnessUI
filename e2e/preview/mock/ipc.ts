@@ -29,7 +29,7 @@ import {
 } from "./data";
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
-import { answerApproval, chatFor, messagesAfter, REFUSED_MODELS, resolveMentions, searchMentions, setReplyUndone, stopReply, writeReply } from "./chats";
+import { answerApproval, branchInto, chatFor, messagesAfter, REFUSED_MODELS, resolveMentions, searchMentions, setReplyUndone, snippetIn, stopReply, writeReply } from "./chats";
 // [1.1.0 V7] The answers of Compare answers, with `?compare=reasoning` (compare.ts).
 import { answerWithPreview } from "./compare";
 import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
@@ -253,6 +253,8 @@ function initialProjects() {
   }
   return list;
 }
+/** [1.1.0 V4] How a search in the chats answers: `slow`, `fail`, or at once. */
+const chatSearchFlag = new URLSearchParams(location.search).get("chatsearch");
 // [1.1.0 V6] `?personas=1`: three personas beside the starters, for the delete question, the
 // composer's "+" menu and starting one: a model that is not the loaded one, blanks and no model,
 // and a model that is gone, with all tools off.
@@ -2096,7 +2098,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "complete_first_run":
       return null;
     case "list_chats": {
-      // [1.1.0 V1] Every word typed, in any order; the mock looks in the titles only.
+      // [1.1.0 V4] `?chatsearch=slow` and `=fail`: a search that takes three seconds, or cannot be done.
+      if (a.query && chatSearchFlag === "slow") await new Promise((done) => setTimeout(done, 3000));
+      if (a.query && chatSearchFlag === "fail") {
+        throw { code: "storage", message: "The chats could not be read.", nextStep: "Try again.", details: "" };
+      }
+      // [1.1.0 V1] Every word typed, in any order, in the title or (V4) in one message.
       const words = String(a.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
       const filterProjectId = typeof a.projectId === "number" ? a.projectId : null;
       const all = [
@@ -2119,7 +2126,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       ].filter((c) => c.archived === Boolean(a.archived));
       const scoped = filterProjectId !== null ? all.filter((c) => c.projectId === filterProjectId) : all;
       const found = words.length
-        ? scoped.filter((c) => words.every((w) => c.title.toLowerCase().includes(w)))
+        ? scoped
+            .map((c) => ({ ...c, snippet: snippetIn(c.id, words.join(" ")) }))
+            .filter((c) => c.snippet !== null || words.every((w) => c.title.toLowerCase().includes(w)))
+            .sort((x, y) => y.updatedAt - x.updatedAt || y.id - x.id)
         : [...scoped].sort((x, y) => {
             const xp = x.pinnedAt != null ? 0 : 1;
             const yp = y.pinnedAt != null ? 0 : 1;
@@ -2271,6 +2281,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     // [0.4.0 A3] The preview has one list of chats: carrying a chat over opens that same chat.
     case "continue_in_new_chat":
       return { chat: chatFor(Number(a.chatId)).chat };
+    case "fork_chat": {
+      const from = Number(a.chatId);
+      const id = 9000 + state.createdChats.length + 1;
+      const old = state.createdChats.find((c) => c.id === from) ?? CHATS.find((c) => c.id === from);
+      const chat = chatFor(from).chat;
+      const modelRef = state.chatModel[from] ?? chat.modelRef;
+      const created = { id, title: `${old?.title ?? "New chat"} (branch)`.slice(0, 48), updatedAt: Date.now(), modelRef };
+      branchInto(id, from, Number(a.upToMessageId));
+      state.createdChats.unshift(created);
+      return { ...chat, id, title: created.title, modelRef };
+    }
     // 0.4.0 B1 + 0.6.5 B8: "Undo file changes", Redo, and View changes diff.
     case "undo_reply_changes":
       setReplyUndone(Number(a.chatId), Number(a.firstMessageId), true);
