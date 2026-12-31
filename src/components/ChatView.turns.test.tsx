@@ -412,6 +412,23 @@ describe("a reply running in another chat", () => {
       ipcMock.listChats.mockImplementation(async () => []);
     }
   });
+
+  // [1.1.0 V2] The chat list leaves the archived chats out: one that is answering keeps its name.
+  it("is named when its chat is archived", async () => {
+    ipcMock.listChats.mockImplementation((async (_query: string | null, _limit?: number, _project?: number, archived?: boolean) =>
+      archived ? [summary(1, INSTALL.chat.title)] : [summary(2, OTHER.chat.title)]) as never);
+    try {
+      start(OTHER, { generation: generation(1), chats: [summary(2, OTHER.chat.title)] });
+      await act(async () => {
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+      });
+      expect(document.querySelector("[data-turn-elsewhere]")?.textContent).toBe(
+        "A reply is running in “Install the toolchain”. Open it",
+      );
+    } finally {
+      ipcMock.listChats.mockImplementation(async () => []);
+    }
+  });
 });
 
 // [0.0.7 P6a review] Each chat gets a Tools panel of its own: nothing the panel held for the
