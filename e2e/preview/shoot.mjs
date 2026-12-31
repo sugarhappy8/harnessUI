@@ -2152,10 +2152,14 @@ for (const size of TALK_SIZES) {
 for (const screen of SCREENS) if (screen.id.startsWith("c2-")) NOT_STUDIO.add(screen.id);
 
 // [1.1.0 V6] Saved prompts and personas (`?personas=1`): the list and the question before a
-// prompt is deleted, the "+" menu's personas, a persona's blanks from it, and starting one whose
-// model is not loaded (the question, since a reply is being written) or is gone. At the three
-// sizes, both themes; `--only 'v6-*'` takes all of them, before and after the change (before it,
-// "+" lists no persona, so those screens show the menu as it was, and the blanks come from "/").
+// prompt is deleted (also for a name as long as one can be, with no space to break at: a run notes
+// a question that runs out sideways), the "+" menu's personas, a persona's blanks from it, and
+// starting one whose model is not loaded (the question, since a reply is being written) or is
+// gone. At the three sizes, both themes; `--only 'v6-*'` takes all of them, before and after the
+// change (before it, "+" lists no persona, so those screens show the menu as it was, and the
+// blanks come from "/").
+/** 60 characters, the longest name a saved prompt can have. */
+const V6_LONG_NAME = "Translate_into_French_and_keep_every_technical_term_as_it_is";
 async function v6Chat(page, query = "personas=1") {
   await open(page, query);
   await openChat(page, "Refactor the download queue");
@@ -2200,6 +2204,20 @@ const V6_SCREENS = [
       await v6Prompts(page);
       await page.getByRole("button", { name: "Delete Translate" }).click();
       await settle(page, 500);
+    },
+  },
+  {
+    id: "v6-delete-long",
+    run: async (page) => {
+      await v6Prompts(page);
+      await page.getByRole("button", { name: "Edit Translate" }).click();
+      await page.locator("#saved-prompt-name").fill(V6_LONG_NAME);
+      await page.getByRole("button", { name: "Save" }).click();
+      await settle(page, 600);
+      await page.getByRole("button", { name: `Delete ${V6_LONG_NAME}` }).click();
+      await settle(page, 500);
+      const out = await page.getByRole("alertdialog").evaluate((el) => el.scrollWidth - el.clientWidth);
+      if (out > 0) note(page, `the question runs ${out}px out sideways`);
     },
   },
   {

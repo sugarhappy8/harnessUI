@@ -136,6 +136,14 @@ describe("deleting a saved prompt", () => {
     expect(ipcMock.deleteSavedPrompt).not.toHaveBeenCalled();
   });
 
+  // (jsdom lays nothing out: the preview screen `v6-delete-long` measures the question itself.)
+  it("lets the longest name, with no space in it, wrap inside the question", async () => {
+    const name = "x".repeat(60);
+    ipcMock.listSavedPrompts.mockResolvedValue([{ ...STARTERS[0]!, name }]);
+    const { dialog } = await ask(name);
+    expect(within(dialog).getByRole("heading").classList).toContain("wrap-anywhere");
+  });
+
   it("deletes on Delete, and moves the keyboard to the next prompt's Delete", async () => {
     const { dialog } = await ask("Summarise");
     await press(dialog, SAVED_PROMPT_WORDS.delete);

@@ -31,7 +31,8 @@ export function ConfirmDialog(props: {
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
         <AlertDialog.Content onCloseAutoFocus={props.onCloseAutoFocus} className="fixed top-1/2 left-1/2 w-[26rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
-          <AlertDialog.Title className="text-title">{props.title}</AlertDialog.Title>
+          {/* [1.1.0 V6] A title may name something with no space in it to break at. */}
+          <AlertDialog.Title className="text-title wrap-anywhere">{props.title}</AlertDialog.Title>
           {note === undefined ? (
             <AlertDialog.Description className="mt-2 text-fg-muted">{props.body}</AlertDialog.Description>
           ) : (
