@@ -2271,6 +2271,39 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("v6-")) NOT_STUDIO.add(screen.id);
 
+// [1.1.0 V7] Compare answers, opened on the chat's message as a person opens it (its Compare
+// button), with `?compare=reasoning` (mock/compare.ts): the first answer has its reasoning and its
+// words, the second has only its reasoning so far, and its column must not look empty or stuck.
+// `v7-compare-open` also opens the first column's reasoning. At the three sizes.
+async function v7Compare(page) {
+  await open(page, "compare=reasoning");
+  await openChat(page, "Refactor the download queue");
+  await settle(page, 600);
+  await page.getByRole("button", { name: "Compare", exact: true }).last().click();
+  await settle(page, 500);
+  await page.getByRole("button", { name: "Compare answers", exact: true }).click();
+  await settle(page, 2500);
+}
+const V7_SCREENS = [
+  { id: "v7-compare", run: v7Compare },
+  {
+    id: "v7-compare-open",
+    run: async (page) => {
+      await v7Compare(page);
+      // Looked for in the dialog: the chat behind it may have a stored reply's thinking too.
+      const fold = page.getByRole("dialog", { name: "Compare answers" }).getByText("Thinking", { exact: true });
+      if (await fold.count()) await fold.first().click();
+      await settle(page, 400);
+    },
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of V7_SCREENS) {
+    SCREENS.push({ id: `${screen.id}-${size.tag}`, name: `${screen.id}-${size.tag}`, viewport: size.viewport, run: screen.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v7-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {

@@ -983,6 +983,13 @@ export const COMPARE_ANSWERS = {
   compareModelsTab: "Compare models",
 } as const;
 
+// [1.1.0 V7] A Compare answer's reasoning, folded above the answer. Its line says "Thinking…" while
+// only the reasoning has come, and "Thinking" once the answer's words have.
+export const COMPARE_REASONING = {
+  thinking: "Thinking",
+  thinkingNow: "Thinking…",
+} as const;
+
 /** [0.7.0 C14] Scheduled tasks (while harnessUI is open). */
 export const SCHEDULES = {
   menuItem: "Repeat on a schedule…",

@@ -30,6 +30,8 @@ import {
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
 import { answerApproval, chatFor, messagesAfter, REFUSED_MODELS, resolveMentions, searchMentions, setReplyUndone, stopReply, writeReply } from "./chats";
+// [1.1.0 V7] The answers of Compare answers, with `?compare=reasoning` (compare.ts).
+import { answerWithPreview } from "./compare";
 import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
 import {
   type ChecksMode,
@@ -2939,8 +2941,14 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
     }
     // Who uses the loaded model, for the waiting line (`?wait=line`): one reply being written.
+    // [1.1.0 V7] Not with `?compare=reasoning`: a model switch in Compare then asks nothing.
     case "model_busy":
-      return { chatTurns: 1, modelChecks: 0, otherApps: 0, pairedComputers: connectFlag === "busy" ? 1 : 0 };
+      return {
+        chatTurns: new URLSearchParams(location.search).get("compare") === "reasoning" ? 0 : 1,
+        modelChecks: 0,
+        otherApps: 0,
+        pairedComputers: connectFlag === "busy" ? 1 : 0,
+      };
     // Read by the chat screen; nothing on the screens taken depends on them.
     case "share_status":
       return {
@@ -3485,7 +3493,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
     }
     // [0.7.0 C10/C14/C15] Compare answers, schedules, Quick ask preview mocks.
+    // [1.1.0 V7] `?compare=reasoning`: the answers stream their reasoning (compare.ts).
     case "answer_with":
+      return new URLSearchParams(location.search).get("compare") === "reasoning" ? answerWithPreview(a.onEvent) : null;
     case "compare_differences":
     case "quickask_open":
       return null;

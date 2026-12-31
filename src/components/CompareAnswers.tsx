@@ -2,11 +2,12 @@
 import { useMemo } from "react";
 import { Dialog } from "radix-ui";
 import { Check, Diff, Eye, Loader2, Square, X } from "lucide-react";
-import { COMPARE_ANSWERS } from "../lib/words";
+import { COMPARE_ANSWERS, COMPARE_REASONING } from "../lib/words";
 import { useApp } from "../store/app";
 import { useCompareAnswers } from "../store/compareAnswers";
 import { Markdown } from "./Markdown";
 import { ErrorBanner } from "./ErrorBanner";
+import { ThinkingFold } from "./chat/ChatParts";
 import { Changing } from "./light/Changing";
 import { DoneMark, FailedMark, useJustHappened } from "./light/Marks";
 import { SkeletonLines } from "./light/Skeleton";
@@ -173,6 +174,14 @@ export function CompareAnswers() {
                       </div>
                       <div className="min-h-0 flex-1 overflow-y-auto text-sm">
                         {col.error && <ErrorBanner error={col.error} />}
+                        {/* [1.1.0 V7] The reasoning, folded, above the answer. While only it has come, its line
+                            says so, and the placeholder lines below stay until the words do. */}
+                        {col.reasoning && (
+                          <ThinkingFold
+                            label={col.status === "streaming" && !col.text ? COMPARE_REASONING.thinkingNow : COMPARE_REASONING.thinking}
+                            text={col.reasoning}
+                          />
+                        )}
                         {col.text ? (
                           <div className={col.status === "streaming" ? "chat-live" : undefined}>
                             <Markdown text={col.text} />
