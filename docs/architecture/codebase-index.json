@@ -6446,7 +6446,7 @@
       {
         "path": "src/components/RuntimeIndicator.tsx",
         "domain": "components",
-        "lines": 1058,
+        "lines": 1064,
         "components": [
           "RuntimeIndicator"
         ]
@@ -8974,7 +8974,7 @@
     {
       "path": "src/components/RuntimeIndicator.tsx",
       "language": "typescript",
-      "prodLines": 1058,
+      "prodLines": 1064,
       "testLines": 0,
       "tier": "over_1000"
     },
