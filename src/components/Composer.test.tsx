@@ -1486,3 +1486,51 @@ describe("the caret when a persona starts", () => {
     caretAtTheEnd();
   });
 });
+
+// [1.1.0 V7] The Enter that chooses in the "/" list may still be held when the keyboard comes to
+// the box of the persona's chat.
+describe("a held Enter that starts a persona", () => {
+  const CLOUD = "remote:3:claude-opus-5-5";
+  const PERSONA = { id: "sp_t", name: "Translator", text: "Translate into French:", modelRef: "remote:3:retired", systemPrompt: "Only the translation.", tools: null };
+  const theBox = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+  const onSend = vi.fn(async () => true);
+  /** The open chat's box, as the app shows it: another chat has a box of its own. */
+  function OpenChat() {
+    const chatId = useApp((s) => s.activeChatId);
+    return <Composer key={chatId} busy={false} disabledReason={null} chatId={chatId} onSend={onSend} onStop={() => undefined} />;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.listSavedPrompts.mockResolvedValue([PERSONA] as never);
+    ipcMock.listModelOptions.mockResolvedValueOnce([{ ref: CLOUD, label: "Claude Opus 5.5 · Anthropic", source: "provider", place: "internet" }] as never);
+    ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9, modelRef: CLOUD });
+    useApp.setState({
+      activeChatId: 3,
+      detail: null,
+      runtime: null,
+      refreshChats: async () => undefined,
+      openChat: async (chatId) => useApp.setState({ activeChatId: chatId }),
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState(INITIAL_APP, true);
+  });
+
+  it("does not send its words by repeating; the next press does", async () => {
+    render(<OpenChat />);
+    type(theBox(), "/Translator");
+    await screen.findByRole("option", { name: /Translator/ });
+    fireEvent.keyDown(theBox(), { key: "Enter" });
+    await waitFor(() => expect(theBox().value).toBe(PERSONA.text));
+    await waitFor(() => expect(document.activeElement).toBe(theBox()));
+    // Nor does it write a new line.
+    for (let i = 0; i < 4; i++) expect(fireEvent.keyDown(theBox(), { key: "Enter", repeat: true })).toBe(false);
+    expect(onSend).not.toHaveBeenCalled();
+    // The person can still read which model the chat has, and where that one runs.
+    expect(useApp.getState().error?.message).toContain("Claude Opus 5.5 · Anthropic, which runs in the cloud");
+    await act(async () => void fireEvent.keyDown(theBox(), { key: "Enter" }));
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(PERSONA.text, [], [], []);
+  });
+});

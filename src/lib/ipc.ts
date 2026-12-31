@@ -806,7 +806,7 @@ export const deleteSavedPrompt = (id: string) => invoke<void>("delete_saved_prom
 export const restoreStarterPrompts = () =>
   invoke<import("./types").SavedPrompt[]>("restore_starter_prompts");
 export const listPromptTools = () => invoke<ToolDto[]>("list_prompt_tools");
-/** `fallbackModelRef`: the model of the new chat when the prompt names none. */
+/** `fallbackModelRef`: the model of the new chat when the prompt names none, or one that is gone. */
 export const startChatWithPrompt = (id: string, fallbackModelRef: string | null = null) =>
   invoke<Chat>("start_chat_with_prompt", { id, fallbackModelRef });
 
