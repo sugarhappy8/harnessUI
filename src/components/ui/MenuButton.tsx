@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Check, ChevronRight } from "lucide-react";
+import { ignoreHeldKeys } from "./heldKeys";
 import { FIELD, OPTION, POPUP } from "./styles";
 import { Tip } from "./Tip";
 
@@ -33,6 +34,8 @@ export function MenuButton(props: {
           align={props.align ?? "start"}
           side={props.side}
           sideOffset={4}
+          // [1.1.0 V5] The key that chose a row can still be held as what it opens takes the focus.
+          onCloseAutoFocus={ignoreHeldKeys}
           className={`${POPUP} min-w-40 ${props.contentClassName ?? ""}`}
         >
           {props.children}

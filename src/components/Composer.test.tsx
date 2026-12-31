@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "../lib/testing/renderWithUi";
@@ -26,6 +27,7 @@ vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
 vi.mock("./studio/api");
 
 const { Composer } = await import("./Composer");
+const { SystemPromptDialog } = await import("./SystemPromptDialog");
 const { PERSONA_WORDS } = await import("../lib/words");
 const studioApi = await import("./studio/api");
 const { useStudio } = await import("../store/studio");
@@ -1220,6 +1222,44 @@ describe("the box's actions and the chat they are for", () => {
     await chooseOnFirstScreen("/instructions");
     await waitFor(() => expect(asked).toEqual([9]));
     window.removeEventListener("app:open-chat-instructions", onAsk);
+  });
+
+  // [1.1.0 V5] The dialog opens on its Close, which the held key would press.
+  it.each([
+    ["the / list", "Enter"],
+    ["the + menu", "Enter"],
+    ["the + menu", " "],
+  ])("Instructions… from %s stays open while the key that chose it (%j) is held", async (from, key) => {
+    function Page() {
+      const [open, setOpen] = useState(false);
+      useEffect(() => {
+        const onAsk = () => setOpen(true);
+        window.addEventListener("app:open-chat-instructions", onAsk);
+        return () => window.removeEventListener("app:open-chat-instructions", onAsk);
+      }, []);
+      return (
+        <>
+          {ui(3)}
+          <SystemPromptDialog open={open} initial="" onOpenChange={setOpen} onSave={() => undefined} />
+        </>
+      );
+    }
+    render(<Page />);
+    if (from === "the / list") {
+      theBox().focus();
+      type(theBox(), "/instructions");
+      await list();
+      fireEvent.keyDown(theBox(), { key });
+    } else {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Add to this message" }), { key: "Enter" });
+      fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Instructions for this chat…" }), { key });
+    }
+    const dialog = await screen.findByRole("dialog");
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    await waitFor(() => expect(fireEvent.keyDown(close, { key, repeat: true })).toBe(false));
+    // A press of its own works.
+    expect(fireEvent.keyDown(close, { key })).toBe(true);
   });
 
   it("the dialog for a prompt's blanks goes when another chat is opened, and writes nothing there", async () => {

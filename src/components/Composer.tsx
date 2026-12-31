@@ -101,6 +101,7 @@ import { COMPOSER_CHIP } from "./studio/styles";
 import { TalkButton } from "./talk/TalkButton";
 import { TalkPanel, talkHint, type ChatFix } from "./talk/TalkPanel";
 import { MenuButton, MenuItem, MenuSub } from "./ui/MenuButton";
+import { ignoreHeldKeys } from "./ui/heldKeys";
 import { runGlint } from "./light/glint";
 import { DropVeil, useFilesOver } from "./light/DropVeil";
 import { ListMotion } from "./light/ListMotion";
@@ -672,6 +673,8 @@ export function Composer(props: {
   }
 
   function chooseSlashRow(row: ComposerActionRow) {
+    // [1.1.0 V5] The Enter that chose the row can still be held as its dialog opens on a button.
+    ignoreHeldKeys();
     const box = ref.current;
     const caret = box?.selectionStart ?? text.length;
     const removed = slash ? removeSlashQuery(text, slash.start, caret) : { text, caret };

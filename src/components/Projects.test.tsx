@@ -51,6 +51,7 @@ const contextApi = await import("./context/api");
 const { useProjects } = await import("../store/projects");
 const { ProjectList } = await import("./ProjectList");
 const { ProjectDialog } = await import("./ProjectDialog");
+const { MoveToProjectMenu } = await import("./MoveToProjectMenu");
 const { PermissionsSettings } = await import("./PermissionsSettings");
 const { PROJECT_WORDS } = await import("../lib/words");
 
@@ -126,6 +127,18 @@ describe("Projects UI (0.6.5 C3.4)", () => {
       expect(fireEvent.keyDown(document.activeElement!, { key: "Enter" }), row).toBe(true);
       view.unmount();
     }
+  });
+
+  it("asks before a chat moves to a project with a folder, also with the key that chose it still held", async () => {
+    useProjects.setState({ projects: makeProjects(1), loaded: true });
+    render(<MoveToProjectMenu chat={{ ...makeChats(1, 1)[0]!, projectId: null }} />);
+    fireEvent.keyDown(screen.getByRole("button", { name: `${PROJECT_WORDS.moveToProject} Chapter 1` }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Project 1" }));
+    const question = await screen.findByRole("alertdialog");
+    const cancel = within(question).getByRole("button", { name: PROJECT_WORDS.cancel });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    await waitFor(() => expect(fireEvent.keyDown(cancel, { key: "Enter", repeat: true })).toBe(false));
+    expect(fireEvent.keyDown(cancel, { key: "Enter" })).toBe(true);
   });
 
   it("offers Show all while chats of a project are missing from the newest ones, also when none of them is there", async () => {
