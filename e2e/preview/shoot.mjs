@@ -2151,6 +2151,126 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("c2-")) NOT_STUDIO.add(screen.id);
 
+// [1.1.0 V8] Studio Remix (the ingredients bin, the visual bible) and the Studio engine's line
+// while the Windows pack downloads (`?engine=`), at the three sizes. `v8-base-*` also run on a build
+// from before the change; `v8-new-*` are the states the change adds. `--only 'v8-*'`.
+async function openRemix(page) {
+  await open(page);
+  await page.getByRole("tab", { name: "Remix" }).click();
+  await page.locator("[data-remix-ingredient]").first().waitFor();
+  await settle(page, 1200);
+}
+const v8Card = (page, name) => page.locator("[data-remix-ingredient]", { hasText: `@${name}` });
+const v8Bible = (page) => page.getByRole("button", { name: "Visual bible", exact: true });
+async function v8EngineInModels(page, query) {
+  await open(page, `view=studio&${query}`);
+  await openLocalModels(page);
+  await mainToTop(page);
+  await settle(page, 300);
+}
+async function v8EngineInSettings(page, query) {
+  await open(page, `view=studio&${query}`);
+  await openAppSettings(page);
+  await settle(page, 400);
+  // A narrow Settings has its pages in a menu, not in tabs.
+  if (await page.getByRole("tab", { name: "Studio" }).count()) await page.getByRole("tab", { name: "Studio" }).click();
+  else {
+    await page.getByRole("dialog").getByRole("combobox").click();
+    await page.getByRole("option", { name: "Studio" }).click();
+  }
+  await settle(page, 500);
+  await page.getByRole("dialog").getByText(/^Studio engine:/).first().scrollIntoViewIfNeeded();
+  await settle(page, 300);
+}
+const V8_SCREENS = [
+  { id: "v8-base-remix", run: openRemix },
+  {
+    id: "v8-base-active",
+    run: async (page) => {
+      await openRemix(page);
+      await v8Card(page, "Maya").locator("button[aria-pressed]").click();
+      await v8Card(page, "RainyAlley").locator("button[aria-pressed]").click();
+      await page.mouse.move(1, 1);
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v8-base-bible",
+    run: async (page) => {
+      await openRemix(page);
+      await v8Bible(page).click();
+      await settle(page, 500);
+    },
+  },
+  { id: "v8-base-engine-models", run: (page) => v8EngineInModels(page, "engine=downloading") },
+  { id: "v8-base-engine-partial", run: (page) => v8EngineInModels(page, "engine=partial") },
+  { id: "v8-base-engine-settings", settings: true, run: (page) => v8EngineInSettings(page, "engine=downloading") },
+  {
+    id: "v8-new-cancelled",
+    run: async (page) => {
+      await v8EngineInModels(page, "engine=downloading");
+      await page.getByRole("button", { name: "Cancel downloading the Studio engine" }).click();
+      await settle(page, 500);
+    },
+  },
+  {
+    id: "v8-new-rename",
+    run: async (page) => {
+      await openRemix(page);
+      await v8Card(page, "Maya").hover();
+      await page.getByRole("button", { name: "Rename Maya" }).click();
+      await settle(page, 300);
+    },
+  },
+  {
+    id: "v8-new-role",
+    run: async (page) => {
+      await openRemix(page);
+      await page.getByRole("button", { name: "Role of Maya: Character" }).click();
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v8-new-project",
+    run: async (page) => {
+      await openRemix(page);
+      await page.getByRole("button", { name: "Rename project" }).click();
+      await settle(page, 300);
+    },
+  },
+  {
+    id: "v8-new-mention",
+    run: async (page) => {
+      await openRemix(page);
+      await page.getByRole("textbox", { name: "Shot prompt" }).fill("@Maya walks through the neon rain");
+      await v8Card(page, "Maya").hover();
+      await page.getByRole("button", { name: "Rename Maya" }).click();
+      await page.getByRole("textbox", { name: "New name for Maya" }).fill("Mia");
+      await page.keyboard.press("Enter");
+      await settle(page, 600);
+    },
+  },
+  {
+    id: "v8-new-bible-question",
+    run: async (page) => {
+      await openRemix(page);
+      await v8Bible(page).click();
+      await settle(page, 400);
+      await page.getByRole("textbox", { name: "Visual bible" }).fill("Hand-held 16mm, pale morning fog, soft greens");
+      await v8Bible(page).click();
+      await page.getByRole("alertdialog", { name: "Save the changes to the visual bible?" }).waitFor();
+      await settle(page, 400);
+    },
+  },
+];
+for (const state of V8_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({ id: `${state.id}-${size.tag}`, name: `${state.id}-${size.tag}`, viewport: size.viewport, run: state.run });
+    // Settings is not Studio's own screen: no body-share rule.
+    if (state.settings) NOT_STUDIO.add(`${state.id}-${size.tag}`);
+  }
+}
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {
