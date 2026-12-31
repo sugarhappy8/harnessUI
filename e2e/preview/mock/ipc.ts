@@ -25,6 +25,7 @@ import {
   searchFor,
   USAGE,
   zimageDownload,
+  chatUsage,
 } from "./data";
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
@@ -290,9 +291,16 @@ const state = {
   chatModel: {} as Record<number, string | null>,
   /** [0.6.5 B13] Pinned timestamps overridden in preview mode. */
   pinned: {} as Record<number, number | null>,
+  /** [1.1.0 V1] Chats archived or brought back in preview mode, over what `CHATS` says. */
+  archived: {} as Record<number, boolean>,
   /** Chats created during preview interaction (e.g. picking a model from the Welcome screen). */
   createdChats: [] as { id: number; title: string; updatedAt: number; modelRef: string | null }[],
 };
+
+/** [1.1.0 V1] Whether a chat is archived: as last set here, else as `CHATS` has it. */
+function chatArchived(c: { id: number; archived?: boolean }): boolean {
+  return state.archived[c.id] ?? c.archived ?? false;
+}
 
 const previewVideoOutputs = RUNS.filter((r) => r.kind === "video").flatMap((r) =>
   r.outputs.map((o) => ({ run: r, output: o })),
@@ -2024,7 +2032,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "complete_first_run":
       return null;
     case "list_chats": {
-      const q = a.query ? String(a.query).toLowerCase() : "";
+      // [1.1.0 V1] Every word typed, in any order; the mock looks in the titles only.
+      const words = String(a.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
       const filterProjectId = typeof a.projectId === "number" ? a.projectId : null;
       const all = [
         ...state.createdChats.map((c) => ({
@@ -2034,17 +2043,19 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           snippet: null,
           pinnedAt: state.pinned[c.id] ?? null,
           projectId: wave3State.chatProject[c.id] ?? null,
+          archived: chatArchived(c),
         })),
         ...CHATS.map((c) => ({
           ...c,
           snippet: null,
           pinnedAt: c.id in state.pinned ? state.pinned[c.id] : (c.pinnedAt ?? null),
           projectId: c.id in wave3State.chatProject ? wave3State.chatProject[c.id] : null,
+          archived: chatArchived(c),
         })),
-      ];
+      ].filter((c) => c.archived === Boolean(a.archived));
       const scoped = filterProjectId !== null ? all.filter((c) => c.projectId === filterProjectId) : all;
-      const found = q
-        ? scoped.filter((c) => c.title.toLowerCase().includes(q))
+      const found = words.length
+        ? scoped.filter((c) => words.every((w) => c.title.toLowerCase().includes(w)))
         : [...scoped].sort((x, y) => {
             const xp = x.pinnedAt != null ? 0 : 1;
             const yp = y.pinnedAt != null ? 0 : 1;
@@ -2063,9 +2074,15 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       state.pinned[id] = a.pinned ? (state.pinned[id] ?? Date.now()) : null;
       return null;
     }
+    case "set_chat_archived":
+      state.archived[Number(a.chatId)] = Boolean(a.archived);
+      return null;
     case "count_chats":
       // [0.5.0 A6] How many chats there are in all (`?chats=734` makes the list that long).
-      return CHATS.length + state.createdChats.length;
+      // [1.1.0 V1] The archived ones are left out, or counted alone.
+      return [...CHATS, ...state.createdChats].filter((c) => chatArchived(c) === Boolean(a.archived)).length;
+    case "chat_usage_stats":
+      return chatUsage(typeof a.sinceDays === "number" ? a.sinceDays : null);
     case "create_chat": {
       const now = Date.now();
       const id = 9000 + state.createdChats.length + 1;
@@ -2143,6 +2160,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           thinking,
           thinkingLevel: thinking ? thinkingLevel : null,
           browserKeepSignins: Boolean(state.browserKeepSignins[id]),
+          archived: chatArchived({ id, archived: CHATS.find((c) => c.id === id)?.archived }),
           ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}),
           ...(computer ? { computer } : {}),
         },

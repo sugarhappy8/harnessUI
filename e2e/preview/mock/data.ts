@@ -44,6 +44,7 @@ import type {
 import type {
   ChatDetail,
   ChatSummary,
+  ChatUsageStats,
   DownloadGroup,
   InstalledModel,
   ModelOption,
@@ -1119,6 +1120,32 @@ export const CHATS: ChatSummary[] = [
   { id: 1, title: "Autumn trip packing list", updatedAt: now - 40 * 24 * 3600_000, snippet: null, pinnedAt: null },
   { id: 0, title: "Home router VLAN notes", updatedAt: now - 400 * 24 * 3600_000, snippet: null, pinnedAt: null },
 ];
+
+/** [1.1.0 V1] What the models have written, for `chat_usage_stats`: more models the further back it
+ *  looks, one whose replies recorded no numbers, and replies that name no model. The totals are the
+ *  sums of the rows, as the app's are. */
+export function chatUsage(sinceDays: number | null): ChatUsageStats {
+  // The days since each was last used, and its row.
+  const rows: [number, ChatUsageStats["models"][number]][] = [
+    [0, { modelRef: `local:${MODEL_PATH}`, replies: 214, promptTokens: 612_480, completionTokens: 98_310, thinkingMs: 1_284_000, lastUsedAt: now - minutes(25), tokensPerSecond: 41.7 }],
+    [1, { modelRef: `local:${LONG_MODEL_PATH}`, replies: 38, promptTokens: 201_900, completionTokens: 31_020, thinkingMs: 0, lastUsedAt: now - 26 * 3600_000, tokensPerSecond: 12.4 }],
+    [9, { modelRef: `local:${OTHER_MODEL_PATH}`, replies: 61, promptTokens: 88_400, completionTokens: 20_775, thinkingMs: 95_000, lastUsedAt: now - 9 * 24 * 3600_000, tokensPerSecond: 28.05 }],
+    [40, { modelRef: null, replies: 4, promptTokens: 2_100, completionTokens: 890, thinkingMs: 0, lastUsedAt: now - 40 * 24 * 3600_000, tokensPerSecond: null }],
+    [400, { modelRef: "remote:3:llama3.2", replies: 2, promptTokens: 0, completionTokens: 0, thinkingMs: 0, lastUsedAt: now - 400 * 24 * 3600_000, tokensPerSecond: null }],
+  ];
+  const models = rows
+    .filter(([days]) => sinceDays === null || days < sinceDays)
+    .map(([, row]) => row);
+  const sum = (key: "replies" | "promptTokens" | "completionTokens" | "thinkingMs") =>
+    models.reduce((total, row) => total + row[key], 0);
+  return {
+    replies: sum("replies"),
+    promptTokens: sum("promptTokens"),
+    completionTokens: sum("completionTokens"),
+    thinkingMs: sum("thinkingMs"),
+    models,
+  };
+}
 
 /** [0.5.0 A6] `?chats=734`: that many chats in all. The six above come first; the rest are made-up
  *  older ones, nine hours apart, so that the list is longer than the 500 the sidebar first asks
