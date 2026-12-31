@@ -27,6 +27,25 @@ export const SIDEBAR_WORDS = {
   showOlder: "Show older chats",
 } as const;
 
+// [1.1.0 V2] Archiving a chat: the chat list's Archived switch, its row buttons and the chat's More
+// menu, and what the list says while it shows the archived chats.
+export const ARCHIVE_WORDS = {
+  switch: "Archived",
+  archive: "Archive",
+  unarchive: "Unarchive",
+  archiveChat: (title: string) => `Archive ${title}`,
+  unarchiveChat: (title: string) => `Unarchive ${title}`,
+  none: "No archived chats.",
+  noMatch: "No archived chats match.",
+  searchLabel: "Search archived chats",
+  /** The search box's placeholder in the archived view, with their number when it is known. It
+   *  is shorter than the other view's, to fit the box. */
+  search: (total: number | null, mac: boolean) =>
+    total === null
+      ? `Search archived (${shortcut("Mod+K", mac)})`
+      : `Search ${count(total)} archived (${shortcut("Mod+K", mac)})`,
+} as const;
+
 // 0.6.5 (E2.1, E2.5): the delete question in the chat list.
 export const DELETE_CHAT = {
   title: "Delete this chat?",
