@@ -23,7 +23,7 @@ const { QuestionHost } = await import("./ModelSettings");
 const { ModelPicker } = await import("./ModelPicker");
 const { clearModelFitCache } = await import("./models/fitCache");
 const { useApp } = await import("../store/app");
-const { answerQuestion, ask, useQuestion } = await import("../store/modelChange");
+const { answerQuestion, ask, unloadModel, useQuestion } = await import("../store/modelChange");
 
 /** Asks "Load it?" with the choice "Load anyway"; `then` runs with the answer. */
 function askToLoad(then: (answer: string | null) => void = () => undefined) {
@@ -42,6 +42,7 @@ afterEach(() => {
     if (question) answerQuestion(question.id, null);
   });
   cleanup();
+  vi.useRealTimers();
 });
 
 describe("the question: keys held from what asked it (1.1.0 V5)", () => {
@@ -132,5 +133,24 @@ describe("the question: the focus after it (1.1.0 V5)", () => {
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Load anyway" })));
     await settle();
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Next" }));
+  });
+});
+
+describe("the question: an unload says unload (1.1.0 V5)", () => {
+  it("keeps saying unload as what uses the model changes while the question is open", async () => {
+    vi.useFakeTimers();
+    ipcMock.modelBusy.mockResolvedValue({ chatTurns: 1, modelChecks: 0, otherApps: 0 });
+    await act(async () => void render(<QuestionHost />));
+    await act(async () => {
+      void unloadModel({ state: "ready", modelPath: "/models/b.gguf" } as RuntimeStatus);
+    });
+    expect(screen.getByRole("alertdialog").textContent).toContain("A reply is being written. Stop it and unload the model?");
+    expect(screen.getByRole("button", { name: "Unload when it ends" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop and unload" })).toBeTruthy();
+    ipcMock.modelBusy.mockResolvedValue({ chatTurns: 0, modelChecks: 0, otherApps: 1 });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1500)));
+    expect(screen.getByRole("alertdialog").textContent).toContain(
+      "Another app is using the model. Stop its request and unload the model?",
+    );
   });
 });

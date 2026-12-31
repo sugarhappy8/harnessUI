@@ -213,7 +213,8 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     expect(ipcMock.reloadLocalModel).not.toHaveBeenCalled();
     await openMenu();
     await click(screen.getByRole("menuitem", { name: /Unload to free memory/ }));
-    await click(screen.getByRole("button", { name: "Stop and restart" }));
+    expect(screen.getByText("A reply is being written. Stop it and unload the model?")).toBeTruthy();
+    await click(screen.getByRole("button", { name: "Stop and unload" }));
     expect(ipcMock.unloadModel).toHaveBeenCalledWith(false);
   });
 
@@ -1083,9 +1084,9 @@ describe("RuntimeIndicator: freeing the loaded model's memory from a chat on ano
     await show(status(), chat(B));
     await openMenu();
     await click(screen.getByRole("menuitem", { name: "Unload a.gguf to free memory" }));
-    expect(screen.getByText("A reply is being written. Stop it and restart the model?")).toBeTruthy();
+    expect(screen.getByText("A reply is being written. Stop it and unload the model?")).toBeTruthy();
     expect(ipcMock.unloadModel).not.toHaveBeenCalled();
-    await click(screen.getByRole("button", { name: "Stop and restart" }));
+    await click(screen.getByRole("button", { name: "Stop and unload" }));
     expect(ipcMock.unloadModel).toHaveBeenCalledWith(false);
   });
 

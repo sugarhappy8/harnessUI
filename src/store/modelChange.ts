@@ -1,8 +1,8 @@
 // Changing what is loaded (0.0.6 D3): Reload, Apply and restart, Unload and picking another
 // local model ask first when the model is busy ("A reply is being written. Stop it and
-// restart the model?"). The backend does the waiting (`when_idle`); this module asks the
-// question, remembers which change waits (for the indicator's waiting line) and notes a
-// restart (the first reply after it is slower).
+// restart the model?", or "unload the model?" before an unload). The backend does the
+// waiting (`when_idle`); this module asks the question, remembers which change waits (for the
+// indicator's waiting line) and notes a restart (the first reply after it is slower).
 //
 // No React here: questions are shown by a `QuestionHost` (ModelSettings.tsx) that is on
 // screen with the chat or the first-run screen. Callers pass the runtime status. The app
@@ -12,7 +12,7 @@ import { create } from "zustand";
 import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
 import type { RuntimeStatus } from "../lib/types";
-import { busyQuestion, TOO_LARGE_QUESTION, type WaitingChange } from "../lib/words";
+import { busyQuestion, TOO_LARGE_QUESTION, UNLOAD_CHOICES, type WaitingChange } from "../lib/words";
 import { useApp } from "./app";
 
 // ---- Questions -------------------------------------------------------------------------
@@ -32,6 +32,8 @@ export interface Question {
   choices: QuestionChoice[];
   /** The D3 question: the host re-asks `model_busy` while it is open and keeps the text current. */
   busy: boolean;
+  /** [1.1.0 V5] The D3 question before an unload: its words say unload, also when re-asked. */
+  change?: "unload";
 }
 
 interface QuestionState {
@@ -107,13 +109,13 @@ export function backendWhenIdle(answer: ChangeAnswer): boolean {
  * The D3 question, asked only when a local model is loaded (or loading) and something uses
  * it. Resolves `{}` when nothing uses it (no question; see `backendWhenIdle`),
  * `{whenIdle: true}` for "Restart when it ends", `{whenIdle: false}` for "Stop and
- * restart", and null for Cancel.
+ * restart", and null for Cancel. Before an unload (`change`) the words say unload.
  */
-export async function askBeforeChange(runtime: RuntimeStatus | null): Promise<ChangeAnswer | null> {
+export async function askBeforeChange(runtime: RuntimeStatus | null, change?: "unload"): Promise<ChangeAnswer | null> {
   if (!runtime || (runtime.state !== "ready" && runtime.state !== "starting")) return {};
   let text: string | null;
   try {
-    text = busyQuestion(await ipc.modelBusy());
+    text = busyQuestion(await ipc.modelBusy(), change);
   } catch {
     // The counter could not be read. No question (its text would be a guess); the change
     // is sent to wait, so it stops nothing (see `backendWhenIdle`).
@@ -124,10 +126,11 @@ export async function askBeforeChange(runtime: RuntimeStatus | null): Promise<Ch
     text,
     cancel: "Cancel",
     choices: [
-      { label: "Restart when it ends", value: "wait" },
-      { label: "Stop and restart", value: "now", tone: "danger" },
+      { label: change ? UNLOAD_CHOICES.wait : "Restart when it ends", value: "wait" },
+      { label: change ? UNLOAD_CHOICES.now : "Stop and restart", value: "now", tone: "danger" },
     ],
     busy: true,
+    change,
   });
   if (choice === "wait") return { whenIdle: true };
   if (choice === "now") return { whenIdle: false };
@@ -231,7 +234,7 @@ export async function reloadModel(
 
 /** "Unload to free memory". Resolves true when it unloaded. */
 export async function unloadModel(runtime: RuntimeStatus | null): Promise<boolean> {
-  const answer = await askBeforeChange(runtime);
+  const answer = await askBeforeChange(runtime, "unload");
   if (!answer) return false;
   return runChange("unload", answer.whenIdle, () => ipc.unloadModel(backendWhenIdle(answer)));
 }

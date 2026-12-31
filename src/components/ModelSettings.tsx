@@ -1134,6 +1134,7 @@ export function QuestionHost() {
   const focusBack = useFocusBack();
   const id = question?.id ?? null;
   const watch = question?.busy ?? false;
+  const change = question?.change;
   useEffect(() => {
     if (id === null || !watch) return;
     const timer = window.setInterval(() => {
@@ -1141,13 +1142,13 @@ export function QuestionHost() {
       ipc
         .modelBusy()
         .then((busy) => {
-          const text = busyQuestion(busy);
+          const text = busyQuestion(busy, change);
           if (text) updateQuestionText(id, text);
         })
         .catch(() => undefined);
     }, 1500);
     return () => window.clearInterval(timer);
-  }, [id, watch]);
+  }, [id, watch, change]);
   if (!question) return null;
   const last = question.choices.length - 1;
   return (

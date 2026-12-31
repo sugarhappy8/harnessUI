@@ -1018,7 +1018,8 @@ describe("ModelPicker: Unload in the loaded model's row (1.1.0 V5)", () => {
       fireEvent.click(item);
     });
     const question = useQuestion.getState().question!;
-    expect(question.text).toContain("A reply is being written.");
+    expect(question.text).toBe("A reply is being written. Stop it and unload the model?");
+    expect(question.choices.map((c) => c.label)).toEqual(["Unload when it ends", "Stop and unload"]);
     expect(ipcMock.unloadModel).not.toHaveBeenCalled();
     await act(async () => answerQuestion(question.id, "now"));
     expect(ipcMock.unloadModel).toHaveBeenCalledWith(false);
