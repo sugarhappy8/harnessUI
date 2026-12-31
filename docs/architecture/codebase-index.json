@@ -6502,7 +6502,7 @@
       {
         "path": "src/components/Sidebar.tsx",
         "domain": "components",
-        "lines": 862,
+        "lines": 889,
         "components": [
           "SECTION_BUTTON",
           "Sidebar"
@@ -8302,7 +8302,7 @@
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 1132
+        "lines": 1134
       },
       {
         "path": "src/lib/words/connect.ts",
@@ -8953,7 +8953,7 @@
     {
       "path": "src/lib/words/chat.ts",
       "language": "typescript",
-      "prodLines": 1132,
+      "prodLines": 1134,
       "testLines": 0,
       "tier": "over_1000"
     },
