@@ -213,7 +213,7 @@ describe("archiving from a row", () => {
     }
   });
 
-  it("goes past the same chat's other row (a pinned chat of a project is listed twice)", async () => {
+  it("goes to another chat's row when both rows of a pinned project chat go at once", async () => {
     const pinned = chat(1, "Alpha", { pinnedAt: now, projectId: 4 });
     const { container } = { container: document.body };
     show({ chats: [pinned, BETA] }, [{ ...BOOK, chats: 1 }]);
@@ -225,6 +225,24 @@ describe("archiving from a row", () => {
     });
     expect(within(container).queryByRole("button", { name: "Alpha" })).toBeNull();
     expect(document.activeElement).toBe(rowOf("Beta"));
+  });
+
+  // A pinned chat of a project has a row in the list and one in its project, which is read again
+  // later than the list: the focus must not go to the row that is still on its way out.
+  it("goes past the same chat's other row, which stays until the project's list is read", async () => {
+    const pinned = chat(1, "Alpha", { pinnedAt: now, projectId: 4 });
+    show({ chats: [pinned] }, [{ ...BOOK, chats: 1 }]);
+    act(() => useProjects.setState({ allChatsByProject: { 4: [pinned] } }));
+    const inList = within(document.querySelector<HTMLElement>('nav li[data-item="1"]')!);
+    const button = inList.getByRole("button", { name: "Archive Alpha" });
+    button.focus();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(screen.getAllByRole("button", { name: "Archive Alpha" })).toHaveLength(1);
+    act(() => useProjects.setState({ allChatsByProject: { 4: [] } }));
+    expect(screen.queryByRole("button", { name: "Archive Alpha" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "New chat" }));
   });
 });
 
