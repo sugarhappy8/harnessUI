@@ -270,7 +270,7 @@ export const SETTINGS_PLAIN_WORDS = {
     myComputers: "Use a model on another computer you own, on your network or over a relay.",
     audit: "A record of every tool the model used.",
     network: "Every server this app has contacted, and why.",
-    diagnostics: "Checks and logs to look at, or send, when something goes wrong.",
+    diagnostics: "Checks and logs for when something goes wrong, and how models are used.",
   },
   sameCall: {
     legend: "Stop a model that repeats itself",
@@ -334,6 +334,63 @@ export const DISK_WORDS = {
   empty: "No models on this computer yet.",
   loading: "Adding up the models folder…",
   seeAll: "See everything on this computer",
+} as const;
+
+/** [1.1.0 V3] Settings -> Diagnostics: how much the models have written, and how fast. */
+export const USAGE_WORDS = {
+  title: "Usage and speed",
+  intro: "What your models have written, counted on this computer from its chats. The numbers stay here.",
+  range: "Time",
+  ranges: { week: "7 days", month: "30 days", all: "All time" },
+  loading: "Counting…",
+  tryAgain: "Try again",
+  /** Read out when the numbers have come. */
+  counted: {
+    week: (replies: number) => `Last 7 days: ${plural(replies, "reply", "replies")}`,
+    month: (replies: number) => `Last 30 days: ${plural(replies, "reply", "replies")}`,
+    all: (replies: number) => `All time: ${plural(replies, "reply", "replies")}`,
+  },
+  empty: {
+    week: "No replies in the last 7 days.",
+    month: "No replies in the last 30 days.",
+    all: "No replies yet. Once a model has answered in a chat, its numbers are here.",
+  },
+  replies: "Replies",
+  read: "Tokens read",
+  written: "Tokens written",
+  thinking: "Thinking time",
+  model: "Model",
+  speed: "Tokens per second",
+  /** What the table is, for a screen reader. */
+  table: {
+    week: "Each model in the last 7 days, the one that wrote most first",
+    month: "Each model in the last 30 days, the one that wrote most first",
+    all: "Each model for all time, the one that wrote most first",
+  },
+  /** What a reply is here, and which chats count. */
+  counts:
+    "A reply that used tools counts one for each step. Archived chats count and deleted ones do not. Replies copied into a branched chat count again.",
+  notRecorded: "Not recorded",
+  noThinking: "None recorded",
+  /** A thinking time: "45 s", "21 min 24 s", "2 h 5 min". */
+  time: (ms: number): string => {
+    if (ms < 1000) return "Under 1 s";
+    const seconds = Math.round(ms / 1000);
+    if (seconds < 60) return `${seconds} s`;
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return seconds % 60 === 0 ? `${minutes} min` : `${minutes} min ${seconds % 60} s`;
+    const hours = Math.floor(minutes / 60);
+    return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
+  },
+  tooSlow: "Under 0.1",
+  /** The row of the replies that do not say which model wrote them. */
+  noModel: "Model not recorded",
+  /** A paired computer's row: its replies say which computer wrote them, not which model it had. */
+  onComputer: (computer: string) => `Models on ${computer}`,
+  /** The same for a computer that is not paired any more. */
+  otherComputer: "Models on another computer",
+  /** Two models of one name, told apart by their folder. */
+  inFolder: (model: string, folder: string) => `${model} · ${folder}`,
 } as const;
 
 /** Plain-words relative date for Settings -> Models and disk (0.7.0 B19). */
