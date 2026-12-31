@@ -20,6 +20,7 @@ vi.mock("../lib/confirm", () => confirmMock);
 const { startPersona } = await import("./startPersona");
 const { useApp } = await import("./app");
 const { useDrafts } = await import("./drafts");
+const { useStudio } = await import("./studio");
 const { PERSONA_WORDS } = await import("../lib/words");
 const INITIAL = useApp.getState();
 
@@ -59,7 +60,10 @@ beforeEach(() => {
     pickModel,
   });
 });
-afterEach(() => useApp.setState(INITIAL, true));
+afterEach(() => {
+  useApp.setState(INITIAL, true);
+  useStudio.setState({ view: "chat" });
+});
 
 describe("starting a persona", () => {
   it("makes the chat, writes the words in its box and opens it", async () => {
@@ -68,6 +72,12 @@ describe("starting a persona", () => {
     expect(ipcMock.startChatWithPrompt).toHaveBeenCalledWith("sp_1", LOADED);
     expect(useApp.getState().activeChatId).toBe(9);
     expect(draftText(9)).toBe("Look at this");
+  });
+
+  it.each(["studio", "voice"] as const)("shows the chat when it is chosen in %s", async (view) => {
+    useStudio.setState({ view });
+    await startPersona(persona({ modelRef: null }), "w");
+    expect(useStudio.getState().view).toBe("chat");
   });
 
   it("puts the keyboard in the message box", async () => {

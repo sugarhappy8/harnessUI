@@ -1,12 +1,14 @@
 // [1.1.0 V6] Starting a persona: a saved prompt that starts a new chat with its own model,
 // instructions and tools. The composer's "+" menu and "/" list start one here; so can anything
-// else, such as the command palette: it takes the prompt and its words, nothing of the message box.
+// else, such as the command palette: it takes the prompt and its words, nothing of the message box,
+// and it shows the chat also when it is chosen in Studio or Voice.
 import * as ipc from "../lib/ipc";
 import type { Chat, ModelOption, SavedPrompt } from "../lib/types";
 import { PERSONA_WORDS } from "../lib/words";
 import { newChatModel, toErrorInfo, useApp } from "./app";
 import { editDraft } from "./drafts";
 import { isLoadedNow } from "./modelChange";
+import { useStudio } from "./studio";
 
 /** What `app:focus-input` may carry: the keyboard to the message box, the caret after its text. */
 export type FocusInputDetail = { caretAtEnd: boolean };
@@ -15,8 +17,8 @@ export type FocusInputDetail = { caretAtEnd: boolean };
 const underWay = new Map<string, Promise<number | null>>();
 
 /**
- * Starts `persona` as a new chat, opens it and writes `text` (the prompt, its blanks filled) in its
- * message box; nothing is sent.
+ * Starts `persona` as a new chat, shows and opens it and writes `text` (the prompt, its blanks
+ * filled) in its message box; nothing is sent.
  *
  * - A local model it names that is not the loaded one is loaded as a pick in the model list loads
  *   it (`pickModel`): a model in use is asked about first, and Cancel keeps the chat and its words.
@@ -42,6 +44,7 @@ export function startPersona(persona: SavedPrompt, text: string): Promise<number
 }
 
 async function start(persona: SavedPrompt, text: string): Promise<number> {
+  useStudio.getState().showChat();
   // The chat on screen when it was chosen.
   const from = useApp.getState().activeChatId;
   const model = persona.modelRef || null;
