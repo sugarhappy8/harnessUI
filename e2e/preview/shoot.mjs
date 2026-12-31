@@ -2435,6 +2435,162 @@ for (const state of V2_SCREENS) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("v2-")) NOT_STUDIO.add(screen.id);
 
+// [1.1.0 V6] Saved prompts and personas (`?personas=1`): the list and the question before a
+// prompt is deleted (also for a name as long as one can be, with no space to break at: a run notes
+// a question that runs out sideways), the "+" menu's personas, a persona's blanks from it, and
+// starting one whose model is not loaded (the question, since a reply is being written) or is
+// gone. At the three sizes, both themes; `--only 'v6-*'` takes all of them, before and after the
+// change (before it, "+" lists no persona, so those screens show the menu as it was, and the
+// blanks come from "/").
+/** 60 characters, the longest name a saved prompt can have. */
+const V6_LONG_NAME = "Translate_into_French_and_keep_every_technical_term_as_it_is";
+async function v6Chat(page, query = "personas=1") {
+  await open(page, query);
+  await openChat(page, "Refactor the download queue");
+  await settle(page, 600);
+}
+async function v6Plus(page) {
+  await page.getByRole("button", { name: "Add to this message" }).click();
+  await settle(page, 300);
+  const personas = page.getByRole("menuitem", { name: "Start a persona" });
+  if (await personas.count()) {
+    await personas.press("ArrowRight");
+    await settle(page, 400);
+  }
+}
+/** The "/" list's row for `words`, chosen with Enter. */
+async function v6Slash(page, words) {
+  const box = page.getByRole("combobox", { name: "Message" });
+  await box.click();
+  await box.pressSequentially(`/${words}`);
+  await settle(page, 500);
+  await box.press("Enter");
+  await settle(page, 900);
+}
+async function v6Prompts(page) {
+  await open(page, "personas=1");
+  await openAppSettings(page);
+  await settle(page, 400);
+  // (A narrow window lists the sections in a menu, not in tabs.)
+  const tab = page.getByRole("tab", { name: "Saved prompts" });
+  if (await tab.count()) await tab.click();
+  else {
+    await page.getByRole("combobox", { name: "Settings section" }).click();
+    await page.getByRole("option", { name: "Saved prompts" }).click();
+  }
+  await settle(page, 600);
+}
+const V6_SCREENS = [
+  { id: "v6-list", run: v6Prompts },
+  {
+    id: "v6-delete",
+    run: async (page) => {
+      await v6Prompts(page);
+      await page.getByRole("button", { name: "Delete Translate" }).click();
+      await settle(page, 500);
+    },
+  },
+  {
+    id: "v6-delete-long",
+    run: async (page) => {
+      await v6Prompts(page);
+      await page.getByRole("button", { name: "Edit Translate" }).click();
+      await page.locator("#saved-prompt-name").fill(V6_LONG_NAME);
+      await page.getByRole("button", { name: "Save" }).click();
+      await settle(page, 600);
+      await page.getByRole("button", { name: `Delete ${V6_LONG_NAME}` }).click();
+      await settle(page, 500);
+      const out = await page.getByRole("alertdialog").evaluate((el) => el.scrollWidth - el.clientWidth);
+      if (out > 0) note(page, `the question runs ${out}px out sideways`);
+    },
+  },
+  {
+    id: "v6-plus",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Plus(page);
+    },
+  },
+  {
+    id: "v6-plus-none",
+    run: async (page) => {
+      await v6Chat(page, "");
+      await v6Plus(page);
+    },
+  },
+  {
+    id: "v6-blanks",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Plus(page);
+      const letter = page.getByRole("menuitem", { name: /Letter writer/ });
+      if (await letter.count()) {
+        await letter.click();
+      } else {
+        await page.keyboard.press("Escape");
+        await v6Slash(page, "Letter");
+      }
+      await settle(page, 600);
+    },
+  },
+  {
+    id: "v6-model",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Slash(page, "reviewer");
+    },
+  },
+  {
+    id: "v6-gone",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Slash(page, "translator");
+    },
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of V6_SCREENS) {
+    SCREENS.push({ id: `${screen.id}-${size.tag}`, name: `${screen.id}-${size.tag}`, viewport: size.viewport, run: screen.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v6-")) NOT_STUDIO.add(screen.id);
+
+// [1.1.0 V7] Compare answers, opened on the chat's message as a person opens it (its Compare
+// button), with `?compare=reasoning` (mock/compare.ts): the first answer has its reasoning and its
+// words, the second has only its reasoning so far, and its column must not look empty or stuck.
+// `v7-compare-open` also opens the first column's reasoning. At the three sizes. At 720 x 480 the
+// second column is below the fold: the sheet scrolls to it (where both columns show, nothing moves).
+async function v7Compare(page) {
+  await open(page, "compare=reasoning");
+  await openChat(page, "Refactor the download queue");
+  await settle(page, 600);
+  await page.getByRole("button", { name: "Compare", exact: true }).last().click();
+  await settle(page, 500);
+  await page.getByRole("button", { name: "Compare answers", exact: true }).click();
+  await settle(page, 2500);
+  await page.getByRole("dialog", { name: "Compare answers" }).locator("section[aria-label]").nth(1).scrollIntoViewIfNeeded();
+  await settle(page, 300);
+}
+const V7_SCREENS = [
+  { id: "v7-compare", run: v7Compare },
+  {
+    id: "v7-compare-open",
+    run: async (page) => {
+      await v7Compare(page);
+      // Looked for in the dialog: the chat behind it may have a stored reply's thinking too.
+      const fold = page.getByRole("dialog", { name: "Compare answers" }).getByText("Thinking", { exact: true });
+      if (await fold.count()) await fold.first().click();
+      await settle(page, 400);
+    },
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of V7_SCREENS) {
+    SCREENS.push({ id: `${screen.id}-${size.tag}`, name: `${screen.id}-${size.tag}`, viewport: size.viewport, run: screen.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v7-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {

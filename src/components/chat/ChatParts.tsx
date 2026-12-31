@@ -1,5 +1,6 @@
 // Self-contained presentation subcomponents extracted from ChatView.tsx.
 import { memo, useDeferredValue, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { formatCount } from "../../lib/format";
 import { modelRefName } from "../../lib/modelName";
 import type { MessageDto, ModelOption } from "../../lib/types";
@@ -81,6 +82,23 @@ export function LiveReply(props: { text: string }) {
     <div data-live-caret={text ? "" : undefined} className={text ? "chat-text chat-live" : "chat-text"}>
       <Markdown text={text} />
     </div>
+  );
+}
+
+/** [1.1.0 V7] The model's reasoning, folded: a quiet card that opens. A stored reply's thinking
+ *  (MessageItem.tsx) and a Compare answer's (CompareAnswers.tsx) are this, so they look alike. The
+ *  label is all the card adds to the reasoning's own words. */
+export function ThinkingFold(props: { label: string; text: string }) {
+  return (
+    <details className="niche group/thinking mb-2 rounded-lg text-sm">
+      <summary
+        className={`flex cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 py-1.5 text-fg-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}
+      >
+        <ChevronRight size={14} className="shrink-0 transition-transform group-open/thinking:rotate-90" aria-hidden />
+        {props.label}
+      </summary>
+      <div className="border-t border-border px-3 py-2 wrap-anywhere whitespace-pre-wrap text-fg-muted">{props.text}</div>
+    </details>
   );
 }
 

@@ -470,6 +470,9 @@ export default function App() {
       // A key something on screen already took: Esc that closed a dialog (Radix prevents its
       // default but lets it reach the window) or a popup, never also the reply being written.
       if (event.defaultPrevented) return;
+      // [1.1.0 V7] The key that ends an input method's word is the method's, not a shortcut and not
+      // the Esc that stops the reply (Safari and Chromium report it as key 229).
+      if (event.isComposing || event.keyCode === 229) return;
       // On a Mac only ⌘: Control+N, P, F, B and K move and cut in its text boxes.
       const mod = isMacNow() ? event.metaKey && !event.ctrlKey : event.metaKey || event.ctrlKey;
       if (mod && event.key === ",") {

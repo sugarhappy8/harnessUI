@@ -85,6 +85,17 @@ export function Workbench() {
     if (back?.isConnected) back.focus();
     else window.dispatchEvent(new Event("app:focus-input"));
   };
+  // [1.1.0 V7] Esc with the focus in the panel closes it, as Close does, and takes the key: the
+  // window's Esc would stop the reply, and App.tsx leaves a key that was taken alone. Not an Esc that
+  // a control in the panel already took, nor one from a dialog or menu the panel opened (a portal:
+  // React passes its key up through the panel, but it is not in the panel on the page), nor one that
+  // ends an input method's word.
+  const onEscape = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
+    e.preventDefault();
+    close();
+  };
   const current = TABS.find((t) => t.id === workbench.tab) ?? TABS[0]!;
   const View = current.view;
   return (
@@ -96,10 +107,15 @@ export function Workbench() {
     // lib/layout.ts) there is no room beside the chat: it covers the chat, and Close shows the chat
     // again. That is a small window at a big zoom or Text size (720 px at 150% is 480), never one at
     // 100%. `covers` and not a media query here, whose rem does not follow the Text size.
+    // [1.1.0 V7] The panel itself takes the focus (tabIndex -1, no ring) where a click lands on its
+    // text, as a click on a control does. Without it the focus would fall to the page after such a
+    // click, and Esc there would stop the reply instead of closing the panel.
     <aside
       data-covers={covers || undefined}
-      className="@container workbench-enter relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface data-covers:absolute data-covers:inset-0 data-covers:w-auto data-covers:min-w-0"
+      tabIndex={-1}
+      className="@container workbench-enter relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface outline-none data-covers:absolute data-covers:inset-0 data-covers:w-auto data-covers:min-w-0"
       aria-label="Workbench"
+      onKeyDown={onEscape}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 @max-md:px-2">
         {/* [0.3.0 P1] Where the four do not fit (a wider font, larger text), they scroll inside

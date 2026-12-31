@@ -104,7 +104,9 @@ describe("ShortcutsDialog", () => {
       "Ctrl+BShow or hide the chat list",
       "EnterSend (Shift+Enter: new line)",
       "Ctrl+Shift+SpaceHold to speak instead of typing",
-      "EscStop the reply and any running tool",
+      // [1.1.0 V7] Esc stops the reply with the focus in the chat, and closes the panel with it in the panel.
+      "EscStop the reply and any running tool, with the focus in the chat",
+      "EscClose the panel, with the focus in it",
     ]);
   });
 

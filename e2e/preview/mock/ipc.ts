@@ -30,6 +30,8 @@ import {
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
 import { answerApproval, chatFor, messagesAfter, REFUSED_MODELS, resolveMentions, searchMentions, setReplyUndone, stopReply, writeReply } from "./chats";
+// [1.1.0 V7] The answers of Compare answers, with `?compare=reasoning` (compare.ts).
+import { answerWithPreview } from "./compare";
 import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
 import {
   type ChecksMode,
@@ -247,8 +249,22 @@ function initialProjects() {
   }
   return list;
 }
+// [1.1.0 V6] `?personas=1`: three personas beside the starters, for the delete question, the
+// composer's "+" menu and starting one: a model that is not the loaded one, blanks and no model,
+// and a model that is gone.
+const personasFlag = new URLSearchParams(location.search).get("personas") === "1";
+function personaPrompts(): ReturnType<typeof defaultSavedPrompts> {
+  if (!personasFlag) return [];
+  const persona = (id: string, name: string, text: string, modelRef: string | null, systemPrompt: string) =>
+    ({ id, name, text, modelRef, systemPrompt, tools: null, starterKey: null }) as unknown as ReturnType<typeof defaultSavedPrompts>[number];
+  return [
+    persona("sp_reviewer", "Code reviewer", "Review the change below and cite line numbers.\n\n", MODEL_OPTIONS[1]!.ref, "Be concise."),
+    persona("sp_letter", "Letter writer", "Write a letter to {recipient} about {topic}.", null, "Write warmly."),
+    persona("sp_translator", "Old translator", "Translate into French:\n\n", "local:/models/removed/translator-7b.gguf", "You translate."),
+  ];
+}
 const wave3State = {
-  savedPrompts: defaultSavedPrompts(),
+  savedPrompts: [...defaultSavedPrompts(), ...personaPrompts()],
   nextPromptId: 10,
   nextPreviewId: 1,
   projects: initialProjects(),
@@ -2115,6 +2131,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         ...(computer ? { computer } : {}),
       };
     }
+    // [1.1.0 V6] A persona whose model is gone gets its instructions this way.
+    case "set_system_prompt":
+      return null;
     case "set_chat_model": {
       const id = Number(a.chatId);
       state.chatModel[id] = typeof a.modelRef === "string" ? a.modelRef : null;
@@ -2937,8 +2956,14 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
     }
     // Who uses the loaded model, for the waiting line (`?wait=line`): one reply being written.
+    // [1.1.0 V7] Not with `?compare=reasoning`: a model switch in Compare then asks nothing.
     case "model_busy":
-      return { chatTurns: 1, modelChecks: 0, otherApps: 0, pairedComputers: connectFlag === "busy" ? 1 : 0 };
+      return {
+        chatTurns: new URLSearchParams(location.search).get("compare") === "reasoning" ? 0 : 1,
+        modelChecks: 0,
+        otherApps: 0,
+        pairedComputers: connectFlag === "busy" ? 1 : 0,
+      };
     // Read by the chat screen; nothing on the screens taken depends on them.
     case "share_status":
       return {
@@ -3238,6 +3263,15 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "start_chat_with_prompt": {
       const id = String(a.id ?? "");
       const found = wave3State.savedPrompts.find((x) => x.id === id);
+      // [1.1.0 V6] As the backend does: a model that is not listed makes no chat.
+      if (found?.modelRef && !MODEL_OPTIONS.some((o) => o.ref === found.modelRef)) {
+        throw {
+          code: "bad_request",
+          message: "That model is no longer available. Edit the saved prompt to pick another model.",
+          nextStep: "",
+          details: "",
+        };
+      }
       const now = Date.now();
       const chatId = 9000 + state.createdChats.length + 1;
       const modelRef = found?.modelRef ?? (a.fallbackModelRef as string | null | undefined) ?? null;
@@ -3474,7 +3508,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
     }
     // [0.7.0 C10/C14/C15] Compare answers, schedules, Quick ask preview mocks.
+    // [1.1.0 V7] `?compare=reasoning`: the answers stream their reasoning (compare.ts).
     case "answer_with":
+      return new URLSearchParams(location.search).get("compare") === "reasoning" ? answerWithPreview(a.onEvent) : null;
     case "compare_differences":
     case "quickask_open":
       return null;

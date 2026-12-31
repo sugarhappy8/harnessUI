@@ -103,6 +103,23 @@ describe("PinnedList", () => {
     expect(screen.getByText("2 of 20")).toBeTruthy();
   });
 
+  // [1.1.0 V7] Escape with text in the new-pin box keeps the text and takes the key, so the panel
+  // (which closes on an Escape nothing took) stays open. An empty box leaves Escape to the panel.
+  it("keeps the typed text on Escape, and takes the key so the panel stays open", async () => {
+    await show([]);
+    const box = screen.getByLabelText("New pinned instruction");
+    fireEvent.change(box, { target: { value: "Answer in French." } });
+    // An input method's Escape is the method's: not taken here.
+    expect(fireEvent.keyDown(box, { key: "Escape", isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(box, { key: "Escape" })).toBe(false);
+    expect((box as HTMLTextAreaElement).value).toBe("Answer in French.");
+  });
+
+  it("leaves Escape to the panel while the new-pin box is empty", async () => {
+    await show([]);
+    expect(fireEvent.keyDown(screen.getByLabelText("New pinned instruction"), { key: "Escape" })).toBe(true);
+  });
+
   it("shows three scopes and the project heading when in a project", async () => {
     await show([EVERY, PROJ, OWN], 7, "Atlas");
     expect(screen.getByText('From the project "Atlas"')).toBeTruthy();

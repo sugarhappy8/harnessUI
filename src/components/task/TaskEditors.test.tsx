@@ -58,6 +58,27 @@ it("does not apply on the Enter that takes an input method's word", () => {
   expect(onApply).toHaveBeenCalledWith("ほん");
 });
 
+// [1.1.0 V7] Apply and Cancel take Escape as their field does: the edit is left, and the window's
+// Esc (which closes the panel, or stops the reply) does not see the key. The panel would drop the edit.
+it("leaves the edit on Escape with the focus on Apply or Cancel, in each editor", () => {
+  const onCancel = vi.fn();
+  const shared = { busy: false, onApply: vi.fn(), onCancel };
+  render(
+    <>
+      <TextEditor label="Goal" value="Ship it" {...shared} />
+      <ConstraintsEditor value={["No new dependencies"]} {...shared} />
+      <StepsEditor value={[{ text: "Read it", status: "todo", byUser: false }]} {...shared} />
+    </>,
+  );
+  const buttons = [...screen.getAllByRole("button", { name: "Apply" }), ...screen.getAllByRole("button", { name: "Cancel" })];
+  expect(buttons).toHaveLength(6);
+  buttons.forEach((button, i) => {
+    button.focus();
+    expect(fireEvent.keyDown(button, { key: "Escape" }), String(i)).toBe(false);
+    expect(onCancel).toHaveBeenCalledTimes(i + 1);
+  });
+});
+
 // The window's Esc stops the reply being written unless the field took the key.
 it("takes Escape in the editors of more than one line too", () => {
   const onCancel = vi.fn();

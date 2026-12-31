@@ -426,6 +426,14 @@ export const SHORTCUT_WORDS = {
   talkEnd: "End Talk",
 } as const;
 
+// [1.1.0 V7] The chat's Esc, as the sheet's two rows: with the focus in the chat it stops the reply,
+// and with the focus in the panel beside the chat it closes the panel (App.tsx, Workbench.tsx). The
+// sheet writes the key itself (shortcutKeys()).
+export const SHORTCUT_ESC = {
+  stopReply: "Stop the reply and any running tool, with the focus in the chat",
+  closePanel: "Close the panel, with the focus in it",
+} as const;
+
 // 0.5.0 (E1.2): Settings → General → Text size, and the zoom keys in the Shortcuts dialog. E1.1
 // wrote `keys`, the words of the sheet's three rows; E1.2 adds the Settings words to this block.
 // The sheet writes the keys themselves with shortcutKeys() (src/lib/shortcut.ts), so none of
@@ -713,6 +721,20 @@ export const SAVED_PROMPT_WORDS = {
   tooLongForModel: "That attached item is too long for this model's memory.",
 } as const;
 
+// [1.1.0 V6] Deleting a saved prompt, and personas in the "+" menu and when they start.
+export const PERSONA_WORDS = {
+  /** Under the title of the question before a prompt is deleted (SAVED_PROMPT_WORDS.deleteConfirm). */
+  deleteBody: "It is removed from your saved prompts. This cannot be undone.",
+  /** The "+" menu's list of personas, and the line in it when there is none. */
+  menu: "Start a persona",
+  none: "No personas yet. Make one in Settings, Saved prompts.",
+  /** A persona's chat starts also when its model is gone or cannot be opened; then it says so. */
+  modelGone: (name: string) => `The model of “${name}” is no longer available, so this chat started without it.`,
+  modelGoneNext: "Edit the saved prompt to pick another model.",
+  modelCantOpen: (name: string) => `This version can't open the model of “${name}” yet.`,
+  modelCantOpenNext: "Pick another model for this chat, or edit the saved prompt.",
+} as const;
+
 // [0.6.5 C3] Projects.
 export const PROJECT_WORDS = {
   newProject: "New project",
@@ -988,6 +1010,12 @@ export const COMPARE_ANSWERS = {
   alreadyQueued: "Waiting its turn…",
   failed: "This model could not answer.",
   compareModelsTab: "Compare models",
+} as const;
+
+// [1.1.0 V7] A Compare answer's reasoning, folded above the answer. Its line says "Thinking…" while
+// only the reasoning has come, and THINKING_HEADER.thinking ("Thinking") once the answer's words have.
+export const COMPARE_REASONING = {
+  thinkingNow: "Thinking…",
 } as const;
 
 /** [0.7.0 C14] Scheduled tasks (while harnessUI is open). */

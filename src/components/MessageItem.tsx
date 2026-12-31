@@ -8,6 +8,7 @@ import { toErrorInfo } from "../store/app";
 import { openVoice, readState, useReadAloud } from "../store/readAloud";
 import { useStudio } from "../store/studio";
 import { Markdown } from "./Markdown";
+import { ThinkingFold } from "./chat/ChatParts";
 import { useCitations } from "./sources/useCitations";
 import { ErrorBanner } from "./ErrorBanner";
 import { MEMORY_ERRORS } from "./MemoryErrorActions";
@@ -493,17 +494,9 @@ export const MessageItem = memo(function MessageItem(props: Props) {
     // No entrance: the words were here a moment ago, as they were written, or long before.
     <div className="group">
       {m.reasoning && (
-        // The model's thinking, kept with its reply: a quiet card that opens. The same look as
-        // the thinking of a reply being written (ChatView.tsx).
-        <details className="niche group/thinking mb-2 rounded-lg text-sm">
-          <summary
-            className={`flex cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 py-1.5 text-fg-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}
-          >
-            <ChevronRight size={14} className="shrink-0 transition-transform group-open/thinking:rotate-90" aria-hidden />
-            {THINKING_HEADER.thoughtFor(m.thinkingMs)}
-          </summary>
-          <div className="border-t border-border px-3 py-2 wrap-anywhere whitespace-pre-wrap text-fg-muted">{m.reasoning}</div>
-        </details>
+        // The model's thinking, kept with its reply: a quiet card that opens (ThinkingFold, as a
+        // Compare answer's is). The same look as the thinking of a reply being written (ChatView.tsx).
+        <ThinkingFold label={THINKING_HEADER.thoughtFor(m.thinkingMs)} text={m.reasoning} />
       )}
       <div ref={bodyRef} className="chat-text">
         {m.text ? (
