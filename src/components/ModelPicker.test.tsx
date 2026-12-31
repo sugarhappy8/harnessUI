@@ -886,6 +886,23 @@ describe("ModelPicker: Enter picks (1.1.0 V5)", () => {
     expect(screen.getByRole("menu")).toBeTruthy();
   });
 
+  it("presses no row with the repeats of a held Enter or Space, such as the one that opened the menu", async () => {
+    await openMenu();
+    const row = screen.getByRole("menuitem", { name: "llama.gguf" });
+    for (const key of ["Enter", " "]) {
+      await act(async () => {
+        fireEvent.keyDown(row, { key, repeat: true });
+      });
+      expect(screen.getByRole("menu"), key).toBeTruthy();
+    }
+    expect(pickModel).not.toHaveBeenCalled();
+    // A press of its own still picks.
+    await act(async () => {
+      fireEvent.keyDown(row, { key: "Enter" });
+    });
+    expect(pickModel).toHaveBeenCalledWith("local:/models/llama.gguf");
+  });
+
   // Every group's rows say they are what Enter presses, not only this computer's.
   it.each([
     ["online", "qwen-online", "provider:1:qwen-online"],

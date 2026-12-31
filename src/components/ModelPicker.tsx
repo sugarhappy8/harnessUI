@@ -402,6 +402,12 @@ export function ModelPicker() {
           className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] w-[22.5rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-pop [&:has([data-model-picker-filter]:focus)_[role=menuitem]:not([data-disabled]):hover]:bg-bg-muted"
           onPointerMoveCapture={keepTyping}
           onPointerOutCapture={keepTyping}
+          // [1.1.0 V5] A held Enter or Space presses no row: the one that opened the menu from its
+          // button repeats on the first row, which may not be this chat's model.
+          onKeyDownCapture={(e) => {
+            const onRow = (e.target as Element).getAttribute("role") === "menuitem";
+            if (onRow && e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+          }}
           onKeyDown={(e) => {
             // Up from the first row goes to the filter: the menu takes Tab, so this is its way in.
             if (e.key === "ArrowUp" && filterRef.current && e.target === menuRows()[0]) {
