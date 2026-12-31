@@ -1,7 +1,7 @@
 // [1.1.0 V7] The keyboard in the Workbench panel while a reply is written, with the panel's real tabs:
 // their controls go away and are turned off as they do in the app (App.workbenchEsc.test.tsx has tabs
 // that never change). Only the message box and what the backend answers are made up here.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ArtifactDetail, ArtifactDto } from "./components/artifacts/types";
@@ -14,17 +14,43 @@ vi.mock("./lib/ipc", async () => ({
   appInfo: vi.fn(async () => ({ upgradeCopies: 0 })),
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-vi.mock("./components/ChatView", () => ({
-  ChatView: () => {
-    const box = useRef<HTMLTextAreaElement>(null);
-    useEffect(() => {
-      const toBox = () => box.current?.focus();
-      window.addEventListener("app:focus-input", toBox);
-      return () => window.removeEventListener("app:focus-input", toBox);
-    }, []);
-    return <textarea ref={box} aria-label="Message box" />;
-  },
-}));
+/** Whether the page is under 680 px, where the panel covers the chat. */
+const page = vi.hoisted(() => ({ narrow: false }));
+vi.mock("./components/ChatView", async () => {
+  const { HeaderMoreMenu } = await import("./components/HeaderMoreMenu");
+  const { useApp } = await import("./store/app");
+  return {
+    ChatView: () => {
+      const box = useRef<HTMLTextAreaElement>(null);
+      const { workbench, openWorkbench, closeWorkbench } = useApp();
+      // The panel beside the chat takes room from the header, which is measured and then drawn in its
+      // other form, with another More button.
+      const [header, setHeader] = useState("wide");
+      useEffect(() => setHeader(workbench.open && !page.narrow ? "compact" : "wide"), [workbench.open]);
+      useEffect(() => {
+        const toBox = () => box.current?.focus();
+        window.addEventListener("app:focus-input", toBox);
+        return () => window.removeEventListener("app:focus-input", toBox);
+      }, []);
+      return (
+        <>
+          <HeaderMoreMenu
+            key={header}
+            chatId={1}
+            items={["panel"]}
+            toolsUnsupported={false}
+            fullAccess={false}
+            thinking={null}
+            onSystemPrompt={() => undefined}
+            panelOpen={workbench.open}
+            onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
+          />
+          <textarea ref={box} aria-label="Message box" />
+        </>
+      );
+    },
+  };
+});
 vi.mock("./components/workbench/SourcesTab", () => ({ SourcesTab: () => <p>sources</p> }));
 vi.mock("./components/context/ContextInspector", () => ({ ContextInspector: () => null }));
 vi.mock("./components/studio/StudioView", () => ({ StudioView: () => <div data-testid="studio-view" /> }));
@@ -117,6 +143,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  page.narrow = false;
   useTalk.setState(talk, true);
   useApp.setState({ stop: original.stop, activeChatId: null, runningTurn: null, workbench: { open: false, tab: "artifacts" } });
 });
@@ -126,6 +153,12 @@ const inPanel = () => panel()?.contains(document.activeElement) === true;
 const messageBox = () => screen.getByRole("textbox", { name: "Message box" });
 const button = (name: string) => screen.getByRole("button", { name });
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+
+function pageIs(narrow: boolean) {
+  page.narrow = narrow;
+  const media = (query: string) => ({ matches: narrow && query === "(width < 42.5rem)", addEventListener: () => undefined, removeEventListener: () => undefined });
+  vi.stubGlobal("matchMedia", vi.fn(media));
+}
 
 /** The app with the panel open on `tab`, as the message box asked for it. */
 async function open(tab: "artifacts" | "task" | "context") {
@@ -293,6 +326,33 @@ describe("the focus stays in the panel when the control that had it is gone or t
     await press("Escape");
     expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
     focus.mockRestore();
+  });
+});
+
+// The menu's own hold on the focus pulled it back from the panel, and then gave it to a More button
+// that is inert under the panel, or gone: Esc stopped the reply.
+describe("Panel beside the chat, in the real More menu", () => {
+  it.each([
+    ["over the chat", true],
+    ["beside it", false],
+  ])("opens the panel %s with the focus in it, and Esc closes it", async (_, narrow) => {
+    pageIs(narrow);
+    render(<App />);
+    button("More for this chat").focus();
+    await press("Enter");
+    screen.getByRole("menuitemcheckbox", { name: "Panel beside the chat" }).focus();
+    await press("Enter");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Artifacts" }));
+    // The Enter still held closes nothing.
+    expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false);
+    await press("Escape");
+    expect(panel()).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+    // Back to the button that opened it, else to the message box.
+    expect(document.activeElement).toBe(narrow ? button("More for this chat") : messageBox());
+    // Without the button's hint, which would take the next Esc.
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });
 

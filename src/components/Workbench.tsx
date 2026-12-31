@@ -10,6 +10,7 @@ import { usePanelFocus } from "./workbench/usePanelFocus";
 import { PanelBoundary } from "./CrashNotice";
 import { MovingLight } from "./light/MovingLight";
 import { ICON_BUTTON } from "./studio/styles";
+import { focusQuietly } from "./ui/quietFocus";
 import { FOCUS_RING } from "./ui/styles";
 import { usePanelCovers } from "../lib/usePanelCovers";
 import { Tip } from "./ui/Tip";
@@ -63,7 +64,9 @@ export function Workbench() {
   const opener = useRef<HTMLElement | null>(null);
   // [0.5.0 E1.1] Opened over the chat (a page under 680 px, where the chat goes inert under it:
   // App.tsx), what had the focus is covered and the focus would fall to the page: it goes to the
-  // selected tab. Beside the chat it stays where it was.
+  // selected tab. Beside the chat it stays where it was. [1.1.0 V7] Not on the header's More, which
+  // opened it: the panel takes room from the header, whose narrow form has another More button, and
+  // the focus would fall to the page.
   const covers = usePanelCovers();
   const tabs = useRef<HTMLDivElement>(null);
   const selectedTab = useRef<HTMLButtonElement | null>(null);
@@ -71,7 +74,7 @@ export function Workbench() {
     if (!workbench.open) return;
     const now = document.activeElement;
     opener.current = now instanceof HTMLElement && now !== document.body ? now : null;
-    if (covers) selectedTab.current?.focus();
+    if (covers || opener.current?.matches("[data-header-more]")) selectedTab.current?.focus();
     // Only as the panel opens: a window that narrows later does not move the keyboard.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workbench.open]);
@@ -86,7 +89,7 @@ export function Workbench() {
     // element takes no focus: the panel comes off the page, and the chat is no longer inert, before
     // the focus goes back to the button in it that opened the panel (or to the message box).
     flushSync(closeWorkbench);
-    if (back?.isConnected) back.focus();
+    if (back?.isConnected) focusQuietly(back);
     else window.dispatchEvent(new Event("app:focus-input"));
   };
   // [1.1.0 V7] Esc with the focus in the panel closes it, as Close does, and takes the key: the

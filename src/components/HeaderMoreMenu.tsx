@@ -8,6 +8,8 @@ import { openToolsPanel, useHeader } from "../store/header";
 import { setThinkingLevel, thinkingLevelWord, type ThinkingMenuKey } from "./chatThinking";
 import { chooseFolder, useChatFolders, useWorkingFolderName } from "./FolderChip";
 import { UsageText } from "./UsageLine";
+import { ignoreHeldKeys } from "./ui/heldKeys";
+import { focusQuietly } from "./ui/quietFocus";
 import { HEADER_CONTROL } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
@@ -44,7 +46,8 @@ export function HeaderMoreMenu(props: {
   const shown = new Set(props.items ?? ALL_ITEMS);
   const toolCount = useHeader((s) => s.toolCount);
   const folderName = useWorkingFolderName(chatId);
-  const pending = useRef<"tools" | "prompt" | null>(null);
+  const pending = useRef<"tools" | "prompt" | "panel" | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
 
   const showFolder = shown.has("folder") && !fullAccess;
 
@@ -72,6 +75,7 @@ export function HeaderMoreMenu(props: {
       <Tip content={HEADER.more}>
         <DropdownMenu.Trigger asChild>
           <button
+            ref={trigger}
             type="button"
             data-header-more
             aria-label={HEADER.more}
@@ -86,12 +90,20 @@ export function HeaderMoreMenu(props: {
           align="end"
           sideOffset={4}
           onCloseAutoFocus={(e) => {
+            // The Enter that chose a row can still be held: it presses nothing in what the row opened.
+            ignoreHeldKeys();
             const action = pending.current;
             if (action !== null) {
               pending.current = null;
               e.preventDefault();
               if (action === "tools") openToolsPanel();
               else if (action === "prompt") onSystemPrompt();
+              else {
+                // [1.1.0 V7] The panel takes the focus from here as it opens, and gives it back here.
+                // Opened sooner, the menu would pull the focus back out of it.
+                if (trigger.current) focusQuietly(trigger.current);
+                onPanel(true);
+              }
               return;
             }
             if (document.querySelector('[role="dialog"]')) e.preventDefault();
@@ -176,7 +188,10 @@ export function HeaderMoreMenu(props: {
             <DropdownMenu.CheckboxItem
               className={ITEM}
               checked={panelOpen}
-              onCheckedChange={(checked) => onPanel(checked === true)}
+              onCheckedChange={(checked) => {
+                if (checked === true) pending.current = "panel";
+                else onPanel(false);
+              }}
             >
               <PanelRight size={14} aria-hidden className="shrink-0 text-fg-muted" />
               <span className="min-w-0 flex-1 truncate">{HEADER.panel}</span>
