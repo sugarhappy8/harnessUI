@@ -981,5 +981,9 @@ export const MODEL_MENU = {
   searchHub: (q: string) => `Search Hugging Face for “${q}”`,
   emptyHint: "No models on this computer yet.",
   browseModels: "Browse models to download…",
+  // [1.1.0 V5] Under the loaded model's row, in the words of the header's menu; `unloadName`
+  // says to a screen reader which model it unloads.
+  unload: "Unload to free memory",
+  unloadName: (name: string) => `Unload to free memory: ${name}`,
 } as const;
 

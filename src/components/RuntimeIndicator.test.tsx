@@ -213,7 +213,8 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     expect(ipcMock.reloadLocalModel).not.toHaveBeenCalled();
     await openMenu();
     await click(screen.getByRole("menuitem", { name: /Unload to free memory/ }));
-    await click(screen.getByRole("button", { name: "Stop and restart" }));
+    expect(screen.getByText("A reply is being written. Stop it and unload the model?")).toBeTruthy();
+    await click(screen.getByRole("button", { name: "Stop and unload" }));
     expect(ipcMock.unloadModel).toHaveBeenCalledWith(false);
   });
 
@@ -1083,9 +1084,9 @@ describe("RuntimeIndicator: freeing the loaded model's memory from a chat on ano
     await show(status(), chat(B));
     await openMenu();
     await click(screen.getByRole("menuitem", { name: "Unload a.gguf to free memory" }));
-    expect(screen.getByText("A reply is being written. Stop it and restart the model?")).toBeTruthy();
+    expect(screen.getByText("A reply is being written. Stop it and unload the model?")).toBeTruthy();
     expect(ipcMock.unloadModel).not.toHaveBeenCalled();
-    await click(screen.getByRole("button", { name: "Stop and restart" }));
+    await click(screen.getByRole("button", { name: "Stop and unload" }));
     expect(ipcMock.unloadModel).toHaveBeenCalledWith(false);
   });
 
@@ -1617,5 +1618,112 @@ describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
     render(<RuntimeIndicator />);
     expect(screen.getByText("Unloaded to free memory")).toBeTruthy();
     expect(screen.queryByText(/not used for/)).toBeNull();
+  });
+});
+
+// [1.1.0 V5] An Enter or Space held down presses nothing in the header's Model menus. The one that
+// opens a menu repeats on its first row (Reload, or Unload), and the one that picks a row repeats on
+// the button the focus goes back to. A browser's first keydown has `repeat` false, the repeats true.
+describe("RuntimeIndicator: a held Enter or Space on the Model menu (1.1.0 V5)", () => {
+  const A = "local:/models/a.gguf";
+  const B = "local:/models/b.gguf";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.shareStatus.mockResolvedValue(SHARE_OFF);
+    useWaiting.setState({ change: null, kind: null, path: null });
+    useRestartNote.setState({ shown: false });
+    useStudio.setState({ live: {} });
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ detail: null, runtime: null });
+  });
+
+  const press = (el: Element, key: string, repeat = false) =>
+    act(async () => void fireEvent.keyDown(el, { key, repeat }));
+  /** A menu gives the focus back to its button a moment after it closes. */
+  const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+
+  it.each([
+    ["the ready line", "wide", A, ipcMock.reloadLocalModel],
+    ["the ready line", "narrow", A, ipcMock.reloadLocalModel],
+    ["a chat on another model", "wide", B, ipcMock.unloadModel],
+    ["a chat on another model", "narrow", B, ipcMock.unloadModel],
+    ["that chat's quiet line", "wide", B, ipcMock.unloadModel],
+  ])("picks only with a press of its own: %s, %s header", async (where, header, chatRef, change) => {
+    for (const key of ["Enter", " "]) {
+      useApp.setState({ runtime: status(), detail: chat(chatRef), modelOptions: [], generation: null, error: null });
+      await act(async () =>
+        void render(
+          <UiProviders>
+            <RuntimeIndicator compact={header === "narrow"} quiet={where.endsWith("quiet line")} />
+          </UiProviders>,
+        ),
+      );
+      if (header === "narrow") {
+        await click(screen.getByRole("button", { name: chatRef === A ? "Model ready" : "Not loaded" }));
+      }
+      const button = screen.getByRole("button", { name: "Model menu" });
+      // The narrow header's popover gives this button the focus: a key held on its chip lands here.
+      if (header === "narrow") expect(document.activeElement).toBe(button);
+
+      // The press opens the menu; its repeats land on the first row, which has the focus.
+      await press(button, key);
+      const first = screen.getAllByRole("menuitem")[0]!;
+      expect(document.activeElement, key).toBe(first);
+      await press(first, key, true);
+      await press(first, key, true);
+      expect(change, key).not.toHaveBeenCalled();
+      expect(screen.getByRole("menu"), key).toBeTruthy();
+
+      // A new press picks at once. Its repeats on the button the focus goes back to open nothing,
+      // and another press opens the menu.
+      await press(first, key);
+      expect(change, key).toHaveBeenCalledTimes(1);
+      await settle();
+      expect(document.activeElement, key).toBe(button);
+      await press(button, key, true);
+      expect(screen.queryByRole("menu"), key).toBeNull();
+      await press(button, key);
+      expect(screen.getByRole("menu"), key).toBeTruthy();
+      cleanup();
+      vi.clearAllMocks();
+    }
+  });
+
+  // With nothing loaded, the popover gives Load the focus, so a key held on the chip repeats on
+  // Load. A browser clicks a button on a repeat of Enter; jsdom does not, so what is checked is
+  // that the repeat's default action (that click) is prevented.
+  it("presses no Load with a held key: the narrow header's popover after an idle unload", async () => {
+    useApp.setState({
+      runtime: status({
+        state: "stopped",
+        modelPath: null,
+        modelName: null,
+        unloadedPath: "/models/a.gguf",
+        unloadReason: { kind: "idle", minutes: 15 },
+      }),
+      detail: chat(A),
+      modelOptions: [],
+      generation: null,
+      error: null,
+    });
+    await act(async () =>
+      void render(
+        <UiProviders>
+          <RuntimeIndicator compact />
+        </UiProviders>,
+      ),
+    );
+    await click(screen.getByRole("button", { name: "Not loaded" }));
+    const load = screen.getByRole("button", { name: "Load" });
+    expect(document.activeElement).toBe(load);
+    for (const key of ["Enter", " "]) {
+      expect(fireEvent.keyDown(load, { key, repeat: true }), key).toBe(false);
+      // A press of its own is not stopped.
+      expect(fireEvent.keyDown(load, { key }), key).toBe(true);
+    }
   });
 });

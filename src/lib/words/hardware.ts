@@ -156,12 +156,22 @@ export const BUSY_QUESTIONS = {
   check: "A model check is running. Stop it and restart the model?",
 } as const;
 
+// [1.1.0 V5] Before an unload the question and its two buttons say unload, not restart.
+export const UNLOAD_BUSY_QUESTIONS: Record<keyof typeof BUSY_QUESTIONS, string> = {
+  reply: "A reply is being written. Stop it and unload the model?",
+  otherApp: "Another app is using the model. Stop its request and unload the model?",
+  pairedComputer: "One of your other computers is using the model. Stop its request and unload the model?",
+  check: "A model check is running. Stop it and unload the model?",
+};
+export const UNLOAD_CHOICES = { wait: "Unload when it ends", now: "Stop and unload" } as const;
+
 /** The D3 question for these counts; null when nothing uses the model. */
-export function busyQuestion(busy: ModelBusy): string | null {
-  if (busy.chatTurns > 0) return BUSY_QUESTIONS.reply;
-  if (busy.otherApps > 0) return BUSY_QUESTIONS.otherApp;
-  if ((busy.pairedComputers ?? 0) > 0) return BUSY_QUESTIONS.pairedComputer;
-  if (busy.modelChecks > 0) return BUSY_QUESTIONS.check;
+export function busyQuestion(busy: ModelBusy, change?: "unload"): string | null {
+  const questions = change === "unload" ? UNLOAD_BUSY_QUESTIONS : BUSY_QUESTIONS;
+  if (busy.chatTurns > 0) return questions.reply;
+  if (busy.otherApps > 0) return questions.otherApp;
+  if ((busy.pairedComputers ?? 0) > 0) return questions.pairedComputer;
+  if (busy.modelChecks > 0) return questions.check;
   return null;
 }
 

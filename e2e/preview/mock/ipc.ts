@@ -2305,6 +2305,21 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "keep_chat_model_awake":
       previewCounters.keepAwake += 1;
       return null;
+    // [1.1.0 V5] Unload, from the header's menu or the loaded model's row in the model menu: the
+    // model leaves memory.
+    case "unload_model": {
+      const now = previewRuntime ?? RUNTIME;
+      previewRuntime = {
+        ...now,
+        state: "stopped" as const,
+        modelPath: null,
+        modelName: null,
+        unloadedPath: now.modelPath,
+        unloadReason: { kind: "user" },
+      };
+      void emit("runtime-status", previewRuntime);
+      return true;
+    }
     case "load_local_model":
       if (loadFlag === "progress") {
         const path = String(a.path ?? "");

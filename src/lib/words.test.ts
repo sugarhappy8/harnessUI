@@ -390,6 +390,19 @@ describe("plain words", () => {
     expect(waitingWords("switch", busy({ chatTurns: 1 }))).toBe("Changes the model when the reply ends");
   });
 
+  it("says unload, not restart, in the D3 question before an unload (1.1.0 V5)", () => {
+    const busy = (b: Partial<ModelBusy>): ModelBusy => ({ chatTurns: 0, modelChecks: 0, otherApps: 0, ...b });
+    expect(busyQuestion(busy({}), "unload")).toBeNull();
+    expect(busyQuestion(busy({ chatTurns: 1 }), "unload")).toBe("A reply is being written. Stop it and unload the model?");
+    expect(busyQuestion(busy({ otherApps: 1 }), "unload")).toBe(
+      "Another app is using the model. Stop its request and unload the model?",
+    );
+    expect(busyQuestion(busy({ pairedComputers: 1 }), "unload")).toBe(
+      "One of your other computers is using the model. Stop its request and unload the model?",
+    );
+    expect(busyQuestion(busy({ modelChecks: 1 }), "unload")).toBe("A model check is running. Stop it and unload the model?");
+  });
+
   it("[0.3.0 F2] the message box of the chat a waiting switch loads says what the header's line says", () => {
     const busy = (b: Partial<ModelBusy>): ModelBusy => ({ chatTurns: 0, modelChecks: 0, otherApps: 0, ...b });
     expect(switchWaitingReason(busy({ chatTurns: 1 }))).toBe("The model changes when the reply ends.");

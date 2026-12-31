@@ -2151,6 +2151,105 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("c2-")) NOT_STUDIO.add(screen.id);
 
+// [1.1.0 V5] The chat's model menu, with Unload in the loaded model's row, at the three sizes:
+// - v5-picker: as it opens, on the chat whose model (Qwen3 8B) is loaded;
+// - v5-long: the loaded model is the one with the long file name (`loaded=long`): a cut name, the
+//   gear, and Unload under them;
+// - v5-filter: "qwen" typed in the filter, where Enter now picks the first match;
+// - v5-keys: the arrow keys on Unload, under its row (a build without it, the "before" run, goes
+//   on to the next model);
+// - v5-asks: Enter on Unload while a reply is being written (the mock's `model_busy` says one is),
+//   so the app asks first;
+// - v5-header-asks: the same question from the header's menu (also in a "before" run).
+// With --strict the run notes an Unload cut off at the window's edge or missed by the arrow keys,
+// and a menu that scrolls sideways. `--only 'v5-*'` takes them all. Not Studio's own screens: no
+// body-share rule.
+async function openModelMenu(page, query = "", chat = "Refactor the download queue") {
+  await open(page, query);
+  await openChat(page, chat);
+  await settle(page, 600);
+  await page.getByRole("button", { name: "Model for this chat" }).click();
+  await page.getByRole("menu").waitFor();
+  await settle(page, 500);
+}
+const unloadRow = (page) => page.getByRole("menuitem", { name: /^Unload / });
+/** What --strict checks of the open menu. */
+async function checkModelMenu(page) {
+  if (await unloadRow(page).count()) await insideWindow(page, unloadRow(page), "Unload in the model's row");
+  const sideways = await page.getByRole("menu").evaluate((el) => el.scrollWidth > el.clientWidth);
+  if (sideways) note(page, "the model menu scrolls sideways");
+}
+/** Down the menu from its button to the loaded model's Unload, by keyboard: the first model (the
+ *  loaded one), its gear, then Unload under them. */
+async function arrowToUnload(page) {
+  // The menu moves the focus a moment after a key, so each press is given its moment.
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("ArrowDown");
+    await settle(page, 150);
+  }
+  await settle(page, 400);
+}
+const V5_SCREENS = [
+  { id: "v5-picker", run: (page) => openModelMenu(page) },
+  { id: "v5-long", run: (page) => openModelMenu(page, "loaded=long", "Vulkan or ROCm on a 7600?") },
+  {
+    id: "v5-filter",
+    run: async (page) => {
+      await openModelMenu(page);
+      await page.getByRole("textbox", { name: "Filter models in this list" }).fill("qwen");
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v5-keys",
+    run: async (page) => {
+      await openModelMenu(page);
+      await arrowToUnload(page);
+      const on = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+      if ((await unloadRow(page).count()) && !/^Unload /.test(on)) note(page, `the arrow keys stopped on "${on}", not on Unload`);
+    },
+  },
+  {
+    id: "v5-asks",
+    run: async (page) => {
+      await openModelMenu(page);
+      await arrowToUnload(page);
+      await page.keyboard.press("Enter");
+      await page.getByText("A reply is being written.").waitFor({ timeout: 4000 });
+      await settle(page, 500);
+    },
+  },
+  {
+    id: "v5-header-asks",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      // A narrow header folds its model line, and the menu, behind its "Model ready" button.
+      const menu = page.getByRole("button", { name: "Model menu" }).first();
+      if (!(await menu.isVisible())) await page.getByRole("button", { name: "Model ready" }).click();
+      await menu.click();
+      await page.getByRole("menuitem", { name: /Unload to free memory/ }).click();
+      await page.getByText("A reply is being written.").waitFor({ timeout: 4000 });
+      await settle(page, 500);
+    },
+  },
+];
+for (const state of V5_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({
+      id: `${state.id}-${size.tag}`,
+      name: `${state.id}-${size.tag}`,
+      viewport: size.viewport,
+      run: async (page) => {
+        await state.run(page);
+        if (!state.id.endsWith("asks")) await checkModelMenu(page);
+      },
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v5-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {
