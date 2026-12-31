@@ -14,6 +14,35 @@ export interface ChatSummary {
   projectId?: number | null;
   /** [0.7.0 C14/C15] Origin badge when created by `"schedule"` or `"quickAsk"`. */
   startedBy?: string | null;
+  /** [1.1.0 V1] The chat is archived; absent reads as not. */
+  archived?: boolean;
+}
+
+/** [1.1.0 V1] What the models have written, from `chat_usage_stats`. */
+export interface ChatUsageStats {
+  /** Messages the models wrote: a reply that used tools is one for each step. */
+  replies: number;
+  /** Tokens the models read. */
+  promptTokens: number;
+  /** Tokens the models wrote. */
+  completionTokens: number;
+  thinkingMs: number;
+  /** A row for each model, the one that wrote most first. The rows add up to the totals. */
+  models: ChatModelUsage[];
+}
+
+/** [1.1.0 V1] One model's row of `ChatUsageStats`. */
+export interface ChatModelUsage {
+  /** Null for the replies that do not say which model wrote them. */
+  modelRef: string | null;
+  replies: number;
+  promptTokens: number;
+  completionTokens: number;
+  thinkingMs: number;
+  /** Unix ms. */
+  lastUsedAt: number;
+  /** Weighted by how long each reply took; null when no reply recorded its speed. */
+  tokensPerSecond: number | null;
 }
 
 /** [0.6.0 C18] Per-chat thinking menu value sent to `set_chat_thinking_level`. */
@@ -46,6 +75,8 @@ export interface Chat {
   computer?: ChatComputerMark | null;
   /** [0.6.5 C3] The project this chat belongs to; null/absent for standalone chats. */
   projectId?: number | null;
+  /** [1.1.0 V1] The chat is archived; absent reads as not. */
+  archived?: boolean;
 }
 
 export type Role = "system" | "user" | "assistant" | "tool";

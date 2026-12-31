@@ -10,6 +10,7 @@ const events = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/event", () => events);
 
 import {
+  chatUsageStats,
   countChats,
   killCommand,
   listChats,
@@ -18,6 +19,7 @@ import {
   onToolsRefusalChanged,
   previewModelLoadSettings,
   reloadLocalModel,
+  setChatArchived,
   toolsRefusalForget,
   toolsRefusedModels,
   undoReplyChanges,
@@ -144,6 +146,52 @@ describe("the chat list's size", () => {
     core.invoke.mockResolvedValue(734);
     await expect(countChats()).resolves.toBe(734);
     expect(core.invoke).toHaveBeenLastCalledWith("count_chats");
+  });
+});
+
+// [1.1.0 V1] Archived chats, and what the models have written.
+describe("archived chats and usage", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("listChats asks for archived chats only when told to, with a search, a limit and a project", async () => {
+    core.invoke.mockResolvedValue([]);
+    await listChats(null, undefined, undefined, true);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_chats", { query: null, archived: true });
+    await listChats("ferry lisbon", 20, 4, true);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_chats", {
+      query: "ferry lisbon",
+      limit: 20,
+      projectId: 4,
+      archived: true,
+    });
+    // Left out, the call is the one it was.
+    await listChats(null, 500, 4);
+    expect(core.invoke.mock.lastCall).toEqual(["list_chats", { query: null, limit: 500, projectId: 4 }]);
+  });
+
+  it("countChats counts the archived chats when asked", async () => {
+    core.invoke.mockResolvedValue(3);
+    await expect(countChats(true)).resolves.toBe(3);
+    expect(core.invoke).toHaveBeenLastCalledWith("count_chats", { archived: true });
+    await countChats(false);
+    expect(core.invoke.mock.lastCall).toEqual(["count_chats"]);
+  });
+
+  it("setChatArchived invokes set_chat_archived with the chat and the state", async () => {
+    core.invoke.mockResolvedValue(undefined);
+    await setChatArchived(42, true);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_archived", { chatId: 42, archived: true });
+    await setChatArchived(42, false);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_archived", { chatId: 42, archived: false });
+  });
+
+  it("chatUsageStats sends the days, or null for all time", async () => {
+    const stats = { replies: 0, promptTokens: 0, completionTokens: 0, thinkingMs: 0, models: [] };
+    core.invoke.mockResolvedValue(stats);
+    await expect(chatUsageStats(7)).resolves.toEqual(stats);
+    expect(core.invoke).toHaveBeenLastCalledWith("chat_usage_stats", { sinceDays: 7 });
+    await chatUsageStats(null);
+    expect(core.invoke).toHaveBeenLastCalledWith("chat_usage_stats", { sinceDays: null });
   });
 });
 

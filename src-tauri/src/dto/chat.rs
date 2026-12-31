@@ -17,6 +17,62 @@ pub struct ChatSummaryDto {
     pub project_id: Option<ProjectId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
+    /// [1.1.0 V1] The chat is archived: the list leaves it out unless it is asked for.
+    pub archived: bool,
+}
+
+/// [1.1.0 V1] What the models have written, from `chat_usage_stats`. Every number is counted on
+/// this computer from its own chats.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatUsageStatsDto {
+    /// Messages the models wrote: a reply that used tools is one for each step.
+    pub replies: u64,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub thinking_ms: u64,
+    /// The model that wrote most first.
+    pub models: Vec<ChatModelUsageDto>,
+}
+
+/// [1.1.0 V1] One model's row of [`ChatUsageStatsDto`].
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatModelUsageDto {
+    /// `None` for the replies that do not say which model wrote them.
+    pub model_ref: Option<String>,
+    pub replies: u64,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub thinking_ms: u64,
+    /// Unix ms.
+    pub last_used_at: i64,
+    /// Weighted by how long each reply took; `None` when no reply recorded its speed.
+    pub tokens_per_second: Option<f64>,
+}
+
+impl From<store::ChatUsageStats> for ChatUsageStatsDto {
+    fn from(s: store::ChatUsageStats) -> Self {
+        Self {
+            replies: s.replies,
+            prompt_tokens: s.prompt_tokens,
+            completion_tokens: s.completion_tokens,
+            thinking_ms: s.thinking_ms,
+            models: s
+                .models
+                .into_iter()
+                .map(|m| ChatModelUsageDto {
+                    model_ref: m.model_ref,
+                    replies: m.replies,
+                    prompt_tokens: m.prompt_tokens,
+                    completion_tokens: m.completion_tokens,
+                    thinking_ms: m.thinking_ms,
+                    last_used_at: m.last_used_at,
+                    tokens_per_second: m.tokens_per_second,
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,6 +112,8 @@ pub struct ChatDto {
     pub computer: Option<ChatComputerMarkDto>,
     /// [0.6.5 C3] The project this chat belongs to, if any.
     pub project_id: Option<ProjectId>,
+    /// [1.1.0 V1] The chat is archived: the list leaves it out unless it is asked for.
+    pub archived: bool,
 }
 
 /// [0.6.0 CN1.8b] The paired computer running a chat's model (for the chat header chip).

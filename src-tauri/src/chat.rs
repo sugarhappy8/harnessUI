@@ -9,7 +9,7 @@ use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
-use crate::dto::{ChatDetailDto, ChatDto, ChatSummaryDto, MessageDto};
+use crate::dto::{ChatDetailDto, ChatDto, ChatSummaryDto, ChatUsageStatsDto, MessageDto};
 use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Generation};
 use crate::turns::TurnStreamEvent;
@@ -300,6 +300,7 @@ pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
         browser_keep_signins: prefs.browser_keep_signins,
         computer: None,
         project_id: c.project_id,
+        archived: c.archived,
     }
 }
 
@@ -521,7 +522,47 @@ fn list_request(
         limit: list_limit(limit),
         offset: 0,
         include_archived: false,
+        only_archived: false,
         project_id,
+    }
+}
+
+/// The chats `list_chats` answers with. [1.1.0 V1] `archived: Some(true)` lists the archived chats
+/// only, with or without a search or a project; `None` and `Some(false)` leave them out.
+async fn listed_chats(
+    store: &store::Store,
+    query: Option<String>,
+    limit: Option<u32>,
+    project_id: Option<store::ProjectId>,
+    archived: Option<bool>,
+) -> Result<Vec<store::ChatSummary>, store::StoreError> {
+    let only_archived = archived.unwrap_or(false);
+    let searching = query.as_deref().is_some_and(|q| !q.trim().is_empty());
+    match project_id {
+        // A project's own list never has archived chats.
+        Some(pid) if !searching && !only_archived => {
+            store.list_project_chats(pid, list_limit(limit), 0).await
+        }
+        _ => {
+            let request = store::ListChats {
+                only_archived,
+                ..list_request(query, limit, project_id)
+            };
+            store.list_chats(request).await
+        }
+    }
+}
+
+fn chat_summary_dto(c: store::ChatSummary) -> ChatSummaryDto {
+    ChatSummaryDto {
+        id: c.id,
+        title: c.title,
+        updated_at: c.updated_at,
+        snippet: c.snippet,
+        pinned_at: c.pinned_at,
+        project_id: c.project_id,
+        started_by: c.started_by,
+        archived: c.archived,
     }
 }
 
@@ -531,31 +572,10 @@ pub async fn list_chats(
     query: Option<String>,
     limit: Option<u32>,
     project_id: Option<store::ProjectId>,
+    archived: Option<bool>,
 ) -> AppResult<Vec<ChatSummaryDto>> {
-    let rows = match project_id {
-        Some(pid) if query.as_deref().is_none_or(|q| q.trim().is_empty()) => {
-            state
-                .store
-                .list_project_chats(pid, list_limit(limit), 0)
-                .await?
-        }
-        _ => {
-            let request = list_request(query, limit, project_id);
-            state.store.list_chats(request).await?
-        }
-    };
-    Ok(rows
-        .into_iter()
-        .map(|c| ChatSummaryDto {
-            id: c.id,
-            title: c.title,
-            updated_at: c.updated_at,
-            snippet: c.snippet,
-            pinned_at: c.pinned_at,
-            project_id: c.project_id,
-            started_by: c.started_by,
-        })
-        .collect())
+    let rows = listed_chats(&state.store, query, limit, project_id, archived).await?;
+    Ok(rows.into_iter().map(chat_summary_dto).collect())
 }
 
 /// [0.6.5 B13.3] Pins or unpins a chat to the top of the sidebar list. Main window only.
@@ -571,16 +591,53 @@ pub async fn set_chat_pinned(
     Ok(())
 }
 
+/// [1.1.0 V1] Archives a chat, or brings it back. Nothing else about it changes: not when it was
+/// last used, not its pin, not its project, and a reply it is writing goes on. Main window only.
+#[tauri::command]
+pub async fn set_chat_archived(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    chat_id: store::ChatId,
+    archived: bool,
+) -> AppResult<()> {
+    crate::commands::only_main_window(window.label())?;
+    let patch = store::ChatPatch {
+        archived: Some(archived),
+        ..Default::default()
+    };
+    state.store.update_chat(chat_id, patch).await?;
+    Ok(())
+}
+
 /// [0.5.0 A6] How many chats there are in all, the archived ones left out as the list leaves them
 /// out. The search box says the number ("Search 734 chats"), and the list ends with *Show older
-/// chats* while it is longer than what is shown.
+/// chats* while it is longer than what is shown. [1.1.0 V1] `archived: Some(true)` counts the
+/// archived ones only.
 #[tauri::command]
 pub async fn count_chats(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
+    archived: Option<bool>,
 ) -> AppResult<u64> {
     crate::commands::only_main_window(window.label())?;
-    Ok(state.store.count_chats(false).await?)
+    Ok(if archived.unwrap_or(false) {
+        state.store.count_archived_chats().await?
+    } else {
+        state.store.count_chats(false).await?
+    })
+}
+
+/// [1.1.0 V1] What the models have written in the last `since_days` days, or ever: replies,
+/// tokens, thinking time, and a row with the speed of each model. Read from the chats on this
+/// computer (archived ones too), and kept nowhere else. Main window only.
+#[tauri::command]
+pub async fn chat_usage_stats(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    since_days: Option<u32>,
+) -> AppResult<ChatUsageStatsDto> {
+    crate::commands::only_main_window(window.label())?;
+    Ok(state.store.chat_usage_stats(since_days).await?.into())
 }
 
 #[tauri::command]
@@ -1520,6 +1577,168 @@ mod tests {
         let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
         assert_eq!(first, "crate::commands::only_main_window(window.label())?;");
         assert!(include_str!("../../src/lib/ipc.ts").contains("invoke<number>(\"count_chats\")"));
+    }
+
+    /// [1.1.0 V1] What `list_chats` answers: archived chats only when asked for them, with and
+    /// without a search, inside a project too; and as before when the option is left out or off.
+    #[tokio::test]
+    async fn the_list_can_be_of_the_archived_chats() {
+        let store = store::Store::open_in_memory().unwrap();
+        let project = store.create_project("Book".into()).await.unwrap().id;
+        // [here, archived] outside the project, then the same inside it.
+        let mut chats = Vec::new();
+        for inside in [false, true] {
+            for archived in [false, true] {
+                let new = store::NewChat {
+                    title: "Budget plan".into(),
+                    model_ref: None,
+                    system_prompt: None,
+                };
+                let id = if inside {
+                    store.create_chat_in_project(project, new).await.unwrap()
+                } else {
+                    store.create_chat(new).await.unwrap()
+                };
+                let patch = store::ChatPatch {
+                    archived: Some(archived),
+                    ..Default::default()
+                };
+                store.update_chat(id, patch).await.unwrap();
+                chats.push(id);
+            }
+        }
+        for query in [None, Some("  "), Some("budget"), Some("plan budget")] {
+            let ask = |project_id, archived| {
+                let store = store.clone();
+                async move {
+                    let mut found: Vec<_> =
+                        listed_chats(&store, query.map(str::to_owned), None, project_id, archived)
+                            .await
+                            .unwrap()
+                            .iter()
+                            .map(|c| (c.id, c.archived))
+                            .collect();
+                    found.sort_by_key(|(id, _)| id.0);
+                    found
+                }
+            };
+            for before in [None, Some(false)] {
+                assert_eq!(
+                    ask(None, before).await,
+                    [(chats[0], false), (chats[2], false)],
+                    "{query:?}"
+                );
+                assert_eq!(ask(Some(project), before).await, [(chats[2], false)]);
+            }
+            assert_eq!(
+                ask(None, Some(true)).await,
+                [(chats[1], true), (chats[3], true)],
+                "{query:?}"
+            );
+            assert_eq!(ask(Some(project), Some(true)).await, [(chats[3], true)]);
+        }
+        // The limit holds for the archived list as it does for the other.
+        let one = listed_chats(&store, None, Some(1), None, Some(true)).await;
+        assert_eq!(one.unwrap().len(), 1);
+    }
+
+    /// [1.1.0 V1] The list's row and the chat both say whether the chat is archived.
+    #[tokio::test]
+    async fn the_chat_and_its_row_say_whether_it_is_archived() {
+        let store = store::Store::open_in_memory().unwrap();
+        let id = store.create_chat(store::NewChat::default()).await.unwrap();
+        for archived in [true, false] {
+            let patch = store::ChatPatch {
+                archived: Some(archived),
+                ..Default::default()
+            };
+            store.update_chat(id, patch).await.unwrap();
+            let chat = store.get_chat(id).await.unwrap().unwrap();
+            let v = serde_json::to_value(chat_dto(&chat)).unwrap();
+            assert_eq!(v["archived"], json!(archived));
+            let rows = listed_chats(&store, None, None, None, Some(archived)).await;
+            let row = rows.unwrap().remove(0);
+            let v = serde_json::to_value(chat_summary_dto(row)).unwrap();
+            assert_eq!(v["archived"], json!(archived));
+        }
+    }
+
+    /// [1.1.0 V1] `set_chat_archived` and `chat_usage_stats` are the main window's alone: granted
+    /// there only, registered, and each checks the calling window first.
+    #[test]
+    fn archiving_and_usage_are_for_the_main_window_only() {
+        for command in ["set_chat_archived", "chat_usage_stats"] {
+            let permission = command.replace('_', "-");
+            assert!(
+                include_str!("../capabilities/main.json")
+                    .contains(&format!("\"allow-{permission}\"")),
+                "{command}"
+            );
+            for other in [
+                include_str!("../capabilities/overlay.json"),
+                include_str!("../capabilities/indicator.json"),
+                include_str!("../capabilities/handsfree.json"),
+                include_str!("../capabilities/quickask.json"),
+            ] {
+                assert!(!other.contains(&permission), "{command}");
+            }
+            assert!(
+                include_str!("../commands.list")
+                    .lines()
+                    .any(|l| l.trim() == command),
+                "{command}"
+            );
+            assert!(include_str!("lib.rs").contains(&format!("chat::{command},")));
+            let body = include_str!("chat.rs")
+                .split_once(&format!("pub async fn {command}("))
+                .unwrap()
+                .1;
+            let body = body.split_once('{').unwrap().1;
+            let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
+            assert_eq!(first, "crate::commands::only_main_window(window.label())?;");
+            assert!(
+                include_str!("../../src/lib/ipc.ts").contains(&format!("\"{command}\"")),
+                "{command}"
+            );
+        }
+    }
+
+    /// [1.1.0 V1] The usage numbers as src/lib/types/chat.ts `ChatUsageStats` names them.
+    #[test]
+    fn the_usage_stats_keep_their_names_on_the_wire() {
+        let stats = store::ChatUsageStats {
+            replies: 3,
+            prompt_tokens: 40,
+            completion_tokens: 50,
+            thinking_ms: 600,
+            models: vec![store::ModelUsage {
+                model_ref: None,
+                replies: 3,
+                prompt_tokens: 40,
+                completion_tokens: 50,
+                thinking_ms: 600,
+                last_used_at: 7,
+                tokens_per_second: Some(12.5),
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(ChatUsageStatsDto::from(stats)).unwrap(),
+            json!({
+                "replies": 3,
+                "promptTokens": 40,
+                "completionTokens": 50,
+                "thinkingMs": 600,
+                "models": [{
+                    "modelRef": null,
+                    "replies": 3,
+                    "promptTokens": 40,
+                    "completionTokens": 50,
+                    "thinkingMs": 600,
+                    "lastUsedAt": 7,
+                    "tokensPerSecond": 12.5,
+                }],
+            })
+        );
     }
 
     /// The chat sent to the webview carries its working folder as `workingFolder`
