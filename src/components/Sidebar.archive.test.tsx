@@ -328,6 +328,40 @@ describe("the archived view", () => {
     expect(document.activeElement).toBe(theSwitch());
   });
 
+  /** As the store does it when New chat's key, not the list, leaves the view. */
+  async function leaveTheView() {
+    act(() => useApp.setState({ showArchived: false, archivedChats: null }));
+    await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  }
+
+  it("sends a row's focus to the message box when the view is left from elsewhere", async () => {
+    const asked = vi.fn();
+    window.addEventListener("app:focus-input", asked);
+    try {
+      view();
+      (rowId(8) as HTMLElement).focus();
+      await leaveTheView();
+      expect(asked).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("app:focus-input", asked);
+    }
+  });
+
+  it("leaves a focus that is not in the list where it is when the view is left", async () => {
+    const asked = vi.fn();
+    window.addEventListener("app:focus-input", asked);
+    try {
+      view();
+      const box = screen.getByRole("textbox", { name: "Search archived chats" });
+      box.focus();
+      await leaveTheView();
+      expect(asked).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(box);
+    } finally {
+      window.removeEventListener("app:focus-input", asked);
+    }
+  });
+
   it("gives the focus after a delete to the next archived row, else to the switch", async () => {
     const deleteChat = vi.fn(async (id: number) => {
       useApp.setState({ archivedChats: (useApp.getState().archivedChats ?? []).filter((c) => c.id !== id) });

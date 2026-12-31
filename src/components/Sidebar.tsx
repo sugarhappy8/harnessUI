@@ -301,6 +301,21 @@ export function Sidebar(props: {
       fail(e);
     });
   }
+  // [1.1.0 V2] The archived view left from elsewhere (New chat by its key) takes its rows with it:
+  // one that had the focus hands it to the message box, never to the page. The store is heard before
+  // the list is drawn again, while that row is still there.
+  useEffect(
+    () =>
+      useApp.subscribe((s, before) => {
+        if (!before.showArchived || s.showArchived || !navRef.current?.contains(document.activeElement)) return;
+        requestAnimationFrame(() => {
+          if (!document.activeElement || document.activeElement === document.body) {
+            window.dispatchEvent(new Event("app:focus-input"));
+          }
+        });
+      }),
+    [],
+  );
   // [0.6.5 E2.5] Show the upgrade-copies line in the delete dialog only when upgrade copies exist.
   useEffect(() => {
     if (confirmDelete === null || typeof ipc.appInfo !== "function") return;
