@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { RuntimeStatus } from "../lib/types";
 
 // The question asked before what is loaded changes (0.0.6 D3), as its host shows it.
 
@@ -19,6 +20,9 @@ vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 const { QuestionHost } = await import("./ModelSettings");
+const { ModelPicker } = await import("./ModelPicker");
+const { clearModelFitCache } = await import("./models/fitCache");
+const { useApp } = await import("../store/app");
 const { answerQuestion, ask, useQuestion } = await import("../store/modelChange");
 
 /** Asks "Load it?" with the choice "Load anyway"; `then` runs with the answer. */
@@ -27,6 +31,9 @@ function askToLoad(then: (answer: string | null) => void = () => undefined) {
     void ask({ text: "Load it?", cancel: "Cancel", choices: [{ label: "Load anyway", value: "load" }], busy: false }).then(then);
   });
 }
+
+/** Lets the closing menu and question hand the focus on. */
+const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => {
@@ -48,5 +55,82 @@ describe("the question: keys held from what asked it (1.1.0 V5)", () => {
     expect(fireEvent.keyDown(screen.getByRole("button", { name: "Load anyway" }), { key: " ", repeat: true })).toBe(false);
     expect(fireEvent.keyDown(cancel, { key: "Enter" })).toBe(true);
     expect(fireEvent.keyDown(cancel, { key: "Tab", repeat: true })).toBe(true);
+  });
+});
+
+describe("the question: the focus after it (1.1.0 V5)", () => {
+  const B = "/models/b.gguf";
+  const busy = { chatTurns: 1, modelChecks: 0, otherApps: 0 };
+
+  beforeEach(() => {
+    clearModelFitCache();
+    ipcMock.unloadModel.mockResolvedValue(true);
+    useApp.setState({
+      detail: null,
+      refreshModelOptions: async () => undefined,
+      runtime: { state: "ready", modelPath: B } as RuntimeStatus,
+      modelOptions: [{ ref: `local:${B}`, label: "b.gguf", source: "local", contextLength: null }],
+    });
+  });
+  afterEach(() => useApp.setState({ runtime: null }));
+
+  // The picker's menu closes as its question is asked, and hands the focus back to its button a
+  // moment later: after the question opens when the count is there at once, before it when the
+  // count takes a while (as over the app's IPC).
+  it.each([
+    ["at once", () => Promise.resolve(busy)],
+    ["after a while", () => new Promise((resolve) => setTimeout(() => resolve(busy), 20))],
+  ])("goes back to the model button, cancelled or confirmed, when the count is there %s", async (_, count) => {
+    ipcMock.modelBusy.mockImplementation(count);
+    await act(async () => void render(
+      <>
+        <ModelPicker />
+        <QuestionHost />
+      </>,
+    ));
+    const button = () => screen.getByRole("button", { name: "Model for this chat" });
+    for (const answer of ["cancel", "confirm"] as const) {
+      await act(async () => void fireEvent.keyDown(button(), { key: "Enter" }));
+      await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: /^Unload / })));
+      const dialog = await screen.findByRole("alertdialog");
+      await settle();
+      const buttons = within(dialog).getAllByRole("button");
+      await act(async () => void fireEvent.click(answer === "cancel" ? buttons[0]! : buttons.at(-1)!));
+      await settle();
+      expect(screen.queryByRole("alertdialog"), answer).toBeNull();
+      expect(document.activeElement, answer).toBe(button());
+    }
+    expect(ipcMock.unloadModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes back to what had it, and stays where the answer itself put it", async () => {
+    const withNext = (opened: boolean) => (
+      <>
+        <button type="button">Opener</button>
+        {opened && <input aria-label="Next" ref={(el) => el?.focus()} />}
+        <QuestionHost />
+      </>
+    );
+    const view = render(withNext(false));
+    const opener = screen.getByRole("button", { name: "Opener" });
+    for (const choice of ["Cancel", "Load anyway"]) {
+      act(() => opener.focus());
+      askToLoad();
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: choice })));
+      await settle();
+      expect(document.activeElement, choice).toBe(opener);
+    }
+    // A second question straight after a first one goes back where the first would have.
+    act(() => opener.focus());
+    askToLoad(() => askToLoad());
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Load anyway" })));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+    await settle();
+    expect(document.activeElement, "after two questions").toBe(opener);
+    act(() => opener.focus());
+    askToLoad(() => view.rerender(withNext(true)));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Load anyway" })));
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Next" }));
   });
 });

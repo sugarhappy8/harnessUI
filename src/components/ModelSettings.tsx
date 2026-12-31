@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertDialog, Dialog } from "radix-ui";
 import { ChevronRight, X } from "lucide-react";
 import * as ipc from "../lib/ipc";
@@ -1079,6 +1079,51 @@ export function ModelSettingsHost() {
 }
 
 /**
+ * [1.1.0 V5] A question has no button of its own that opened it, so the focus fell to the page
+ * as it closed. Gives it back to what had it when the question opened, or to the button of the
+ * menu it was asked from (the menu hands the focus back a moment after it closes, which can be
+ * once the question is open), unless the answer itself put the focus somewhere.
+ */
+function useFocusBack(): (e: Event) => void {
+  const back = useRef<HTMLElement | null>(null);
+  /** A question was answered and its dialog has not handed the focus on yet. */
+  const closing = useRef(false);
+  useEffect(() => {
+    const unsubscribe = useQuestion.subscribe((now, before) => {
+      if (before.question && !now.question) closing.current = true;
+      // A question that follows straight on another keeps the first one's place to go back to.
+      if (!now.question || before.question || closing.current) return;
+      const at = document.activeElement;
+      back.current = at instanceof HTMLElement && at !== document.body && !at.closest('[role="menu"]') ? at : null;
+    });
+    // The menu's hand-back while the question is open is turned away by the question's focus
+    // trap before the button has the focus, so it is read where the focus was going.
+    const note = (at: EventTarget | null) => {
+      if (useQuestion.getState().question && at instanceof HTMLElement && at.getAttribute("aria-haspopup") === "menu") {
+        back.current = at;
+      }
+    };
+    const going = (e: FocusEvent) => note(e.relatedTarget);
+    const came = (e: FocusEvent) => note(e.target);
+    document.addEventListener("focusout", going, true);
+    document.addEventListener("focusin", came, true);
+    return () => {
+      unsubscribe();
+      document.removeEventListener("focusout", going, true);
+      document.removeEventListener("focusin", came, true);
+    };
+  }, []);
+  return useCallback((e: Event) => {
+    closing.current = false;
+    const to = back.current;
+    if (to?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+      e.preventDefault();
+      to.focus();
+    }
+  }, []);
+}
+
+/**
  * Shows the questions of `store/modelChange` (D3, Too large). Mounted once with the chat,
  * and on the first-run screen. While the D3 question is open it re-asks what uses the
  * model every 1.5 seconds, so the question names what is running now.
@@ -1086,6 +1131,7 @@ export function ModelSettingsHost() {
 export function QuestionHost() {
   const question = useQuestion((s) => s.question);
   useEffect(() => registerQuestionHost(), []);
+  const focusBack = useFocusBack();
   const id = question?.id ?? null;
   const watch = question?.busy ?? false;
   useEffect(() => {
@@ -1110,6 +1156,7 @@ export function QuestionHost() {
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
         <AlertDialog.Content
           aria-describedby={undefined}
+          onCloseAutoFocus={focusBack}
           // [1.1.0 V5] A key still held from what asked the question (Enter on a row of the model
           // menu) would answer it with its repeats.
           onKeyDown={(e) => {
