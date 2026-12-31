@@ -2146,6 +2146,16 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       // [1.1.0 V1] The archived ones are left out, or counted alone.
       return [...CHATS, ...state.createdChats].filter((c) => chatArchived(c) === Boolean(a.archived)).length;
     case "chat_usage_stats":
+      // [1.1.0 V3] `?usage=slow`: every count takes four seconds; `?usage=fail`: none can be made.
+      if (voiceQuery.get("usage") === "slow") await new Promise((r) => setTimeout(r, 4000));
+      if (voiceQuery.get("usage") === "fail") {
+        throw {
+          code: "storage",
+          message: "The app could not read or write its local database.",
+          nextStep: "Make sure the disk is not full, then restart the app.",
+          details: "database is locked",
+        };
+      }
       return chatUsage(typeof a.sinceDays === "number" ? a.sinceDays : null);
     case "create_chat": {
       const now = Date.now();

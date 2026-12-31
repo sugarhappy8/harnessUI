@@ -2435,6 +2435,76 @@ for (const state of V2_SCREENS) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("v2-")) NOT_STUDIO.add(screen.id);
 
+// [1.1.0 V3] Settings, Diagnostics: Usage and speed, at the three sizes, in both themes (`--only
+// 'v3-*'`): the last 30 days as it opens (`v3-usage`) and all time (`v3-all`), more models than the
+// table's box holds (`v3-many`), nothing recorded (`v3-none`), the first count under way (`v3-slow`)
+// and one that failed (`v3-fail`). With --strict a run throws when the table does not scroll inside
+// its card, or the card is wider than the page.
+async function v3Usage(page, query = "") {
+  await open(page, query);
+  await openAppSettings(page);
+  await settle(page, 400);
+  // (A narrow window lists the sections in a menu, not in tabs.)
+  const tab = page.getByRole("tab", { name: "Diagnostics" });
+  if (await tab.count()) await tab.click();
+  else {
+    await page.getByRole("combobox", { name: "Settings section" }).click();
+    await page.getByRole("option", { name: "Diagnostics" }).click();
+  }
+  const card = page.getByRole("region", { name: "Usage and speed" });
+  await card.waitFor();
+  await settle(page, 600);
+  await card.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await settle(page, 300);
+  return card;
+}
+/** The table's box is inside the card and whole on the page, and with `higher` its rows scroll in it. */
+async function v3Check(card, higher = false) {
+  if (!STRICT) return;
+  const wrong = await card.evaluate((el, more) => {
+    const out = [];
+    let page = el.parentElement;
+    while (page && getComputedStyle(page).overflowY !== "auto") page = page.parentElement;
+    if (page.scrollWidth > page.clientWidth) out.push("the page scrolls sideways");
+    const box = el.querySelector("table").parentElement;
+    if (box.getBoundingClientRect().right > el.getBoundingClientRect().right + 1) out.push("the table is wider than its card");
+    if (box.clientHeight > page.clientHeight) out.push("the table's box is higher than the page");
+    if (more && box.scrollHeight <= box.clientHeight) out.push("the table does not scroll in its box");
+    return out;
+  }, higher);
+  if (wrong.length) throw new Error(wrong.join("; "));
+}
+const V3_SCREENS = [
+  { id: "v3-usage", run: async (page) => v3Check(await v3Usage(page)) },
+  {
+    id: "v3-all",
+    run: async (page) => {
+      const card = await v3Usage(page);
+      await card.getByRole("button", { name: "All time" }).click();
+      await settle(page, 400);
+      await v3Check(card);
+    },
+  },
+  {
+    id: "v3-many",
+    run: async (page) => {
+      const card = await v3Usage(page, "usage=many");
+      await card.locator("table").evaluate((el) => el.parentElement.scrollBy(0, 60));
+      await settle(page, 300);
+      await v3Check(card, true);
+    },
+  },
+  { id: "v3-none", run: (page) => v3Usage(page, "usage=none") },
+  { id: "v3-slow", run: (page) => v3Usage(page, "usage=slow") },
+  { id: "v3-fail", run: (page) => v3Usage(page, "usage=fail") },
+];
+for (const state of V3_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({ id: `${state.id}-${size.tag}`, name: `${state.id}-${size.tag}`, viewport: size.viewport, run: state.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v3-")) NOT_STUDIO.add(screen.id);
+
 // [1.1.0 V6] Saved prompts and personas (`?personas=1`): the list and the question before a
 // prompt is deleted (also for a name as long as one can be, with no space to break at: a run notes
 // a question that runs out sideways), the "+" menu's personas, a persona's blanks from it, and
