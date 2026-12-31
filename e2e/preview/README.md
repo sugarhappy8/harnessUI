@@ -79,6 +79,9 @@ returns a finished Vulkan vs ROCm report (`done`), with multi-engine measured sp
 model picker and Installed rows.
 `?talklive=1` (0.6.0 D7.3) opens Talk in the `hearing` phase with live partial words shown muted
 under the circle (`Words heard so far`).
+`?compare=reasoning` (1.1.0 V7) gives Compare answers a first column with its reasoning and its words,
+and a second with only its reasoning so far (`mock/compare.ts`). `shoot.mjs --only 'v7-*'` shoots the sheet
+at the three sizes; at 720 x 480 it scrolls to the second column.
 `?connect=sharing|paired|unreachable|busy|blocked|window|pair-request` (0.6.0 CN1) exercises
 Settings → My computers, the model menu's *My computers* group (including remote model load),
 the chat header computer chip, the host *Using* bar + *Used by* status indicator, the blocked
