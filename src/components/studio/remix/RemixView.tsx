@@ -292,8 +292,9 @@ export function RemixView() {
                 />
               )}
             </div>
-            {/* Hidden, not gone, while the box is open, so the bar does not move. */}
-            <Tip content={STUDIO_REMIX.renameProject}>
+            {/* Unseen, not gone, while the box is open: the bar does not move, and the second press
+                of a double-click lands on it instead of taking the focus out of the box. */}
+            <Tip content={renaming ? null : STUDIO_REMIX.renameProject}>
               <button
                 ref={(el) => {
                   if (el && !renaming && backToRename.current) {
@@ -303,8 +304,13 @@ export function RemixView() {
                 }}
                 type="button"
                 aria-label={STUDIO_REMIX.renameProject}
+                aria-hidden={renaming || undefined}
+                tabIndex={renaming ? -1 : undefined}
+                onMouseDown={(e) => {
+                  if (renaming) e.preventDefault();
+                }}
                 onClick={() => setRenaming(true)}
-                className={`${CARD_BUTTON} p-1.5 text-fg-muted hover:text-fg ${renaming ? "invisible" : ""}`}
+                className={`${CARD_BUTTON} p-1.5 text-fg-muted hover:text-fg ${renaming ? "opacity-0" : ""}`}
               >
                 <Pencil size={13} aria-hidden />
               </button>

@@ -430,22 +430,31 @@ export function IngredientsBin(props: {
                   <div className="pointer-events-none absolute inset-x-0 top-0 aspect-square">
                     <RoleChip item={item} onChoose={(role) => void changeRole(item, role)} />
                   </div>
-                  {!renamed && (
-                    <button
-                      ref={(el) => {
-                        if (el && backTo.current === item.id) {
-                          backTo.current = null;
-                          el.focus();
-                        }
-                      }}
-                      type="button"
-                      aria-label={STUDIO_REMIX.renameIngredient(item.name)}
-                      onClick={() => setRenaming(item.id)}
-                      className={`absolute top-1.5 right-8 rounded-full bg-surface/85 p-1 text-fg-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-surface hover:text-fg ${FOCUS_RING}`}
-                    >
-                      <Pencil size={11} aria-hidden />
-                    </button>
-                  )}
+                  {/* Unseen, not gone, while the box is open: the second press of a double-click
+                      lands on it instead of on the picture, and the box keeps the focus. */}
+                  <button
+                    ref={(el) => {
+                      if (el && !renamed && backTo.current === item.id) {
+                        backTo.current = null;
+                        el.focus();
+                      }
+                    }}
+                    type="button"
+                    aria-label={STUDIO_REMIX.renameIngredient(item.name)}
+                    aria-hidden={renamed || undefined}
+                    tabIndex={renamed ? -1 : undefined}
+                    onMouseDown={(e) => {
+                      if (renamed) e.preventDefault();
+                    }}
+                    onClick={() => setRenaming(item.id)}
+                    className={clsx(
+                      "absolute top-1.5 right-8 rounded-full bg-surface/85 p-1 text-fg-muted opacity-0 transition-opacity",
+                      !renamed && "group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-surface hover:text-fg",
+                      FOCUS_RING,
+                    )}
+                  >
+                    <Pencil size={11} aria-hidden />
+                  </button>
                   <button
                     type="button"
                     aria-label={`${STUDIO_REMIX.ingredients.remove} ${item.name}`}

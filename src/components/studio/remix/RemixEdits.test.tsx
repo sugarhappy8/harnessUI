@@ -178,6 +178,20 @@ describe("renaming an ingredient", () => {
     expect(textbox("Project name").maxLength).toBe(120);
   });
 
+  // A double-click: the second press lands where the pencil was, and must not take the focus out
+  // of the box, which would end it again.
+  it.each(["Rename Maya", "Rename project"])("stays open after a double-click on %s", async (name) => {
+    await show();
+    const pencil = button(name);
+    fireEvent.click(pencil, { detail: 1 });
+    // Still where it was, out of sight and out of the Tab order, so the press lands on it.
+    expect(pencil.isConnected).toBe(true);
+    expect([pencil.getAttribute("aria-hidden"), pencil.tabIndex]).toEqual(["true", -1]);
+    const second = createEvent.mouseDown(pencil, { detail: 2 });
+    fireEvent(pencil, second);
+    expect(second.defaultPrevented).toBe(true);
+  });
+
   it("is given up with Esc, which reaches nothing behind the box", async () => {
     await show();
     const box = typeName("Maya", "Mia");
