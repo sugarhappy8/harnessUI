@@ -112,8 +112,9 @@ const cantOpen = new URLSearchParams(location.search).get("cantopen") === "1";
 const checksFlag = new URLSearchParams(location.search).get("checks");
 const checksMode: ChecksMode = checksFlag === "slow" || checksFlag === "mixed" || checksFlag === "limited" ? checksFlag : null;
 
-/** [1.1.0 V8] `?engine=missing|partial|downloading`: the Windows engine pack's states (30 MB to
- *  download, 13 MB of it here when partial or downloading), which a Mac never has. */
+/** [1.1.0 V8] `?engine=missing|partial|downloading|unpacking`: the Windows engine pack's states
+ *  (30 MB to download, 13 MB of it here when partial or downloading, all of it when unpacking,
+ *  which reads as downloading), which a Mac never has. */
 const engineFlag = new URLSearchParams(location.search).get("engine");
 /** `?empty=1`: Studio as a new user finds it: nothing installed, no endpoint, no runs. */
 const empty = new URLSearchParams(location.search).get("empty") === "1";
@@ -301,16 +302,16 @@ const state = {
 };
 
 // [1.1.0 V8] The engine as `?engine=` asks for it.
-if (engineFlag === "missing" || engineFlag === "partial" || engineFlag === "downloading") {
+if (engineFlag === "missing" || engineFlag === "partial" || engineFlag === "downloading" || engineFlag === "unpacking") {
   const PACK = 30_303_000;
   state.local = {
     ...state.local,
     engine: {
       ...state.local.engine,
-      state: engineFlag === "missing" ? "notInstalled" : engineFlag,
+      state: engineFlag === "missing" ? "notInstalled" : engineFlag === "unpacking" ? "downloading" : engineFlag,
       downloadBytes: PACK,
       licenseName: "MIT",
-      bytesDone: engineFlag === "missing" ? null : 13 * 1024 * 1024,
+      bytesDone: engineFlag === "missing" ? null : engineFlag === "unpacking" ? PACK : 13 * 1024 * 1024,
     },
   };
 }

@@ -131,6 +131,10 @@ chat: `?chats=500` has none, and `?chats=700` loses its row at the first press. 
 'a6-*'` shoots it: the end of the list as Windows and as a Mac, and the list after two presses,
 when the row is gone.
 
+Studio's engine (1.1.0): `?engine=missing|partial|downloading|unpacking` draws the Windows engine
+pack in that state (30 MB to download), which a Mac never has; Cancel in the preview ends the
+download with no error.
+
 Reading aloud (0.3.0): a finished reply's *Read aloud* speaks it a piece at a time; the flags
 are under Voice's states below (`&speak=`, `&readaloud=1`, `&voiceengine=processor`).
 

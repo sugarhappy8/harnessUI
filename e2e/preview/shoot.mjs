@@ -2205,6 +2205,47 @@ const V8_SCREENS = [
   { id: "v8-base-engine-models", run: (page) => v8EngineInModels(page, "engine=downloading") },
   { id: "v8-base-engine-partial", run: (page) => v8EngineInModels(page, "engine=partial") },
   { id: "v8-base-engine-settings", settings: true, run: (page) => v8EngineInSettings(page, "engine=downloading") },
+  { id: "v8-new-engine-unpacking", run: (page) => v8EngineInModels(page, "engine=unpacking") },
+  {
+    id: "v8-new-long-name",
+    // The bar stays where it is while the name box is open, however long the name (noted).
+    run: async (page) => {
+      await openRemix(page);
+      const at = async () => {
+        const box = await page.locator("[data-remix-view]").getByText("New project").boundingBox();
+        return `${Math.round(box.x)},${Math.round(box.y)}`;
+      };
+      await page.getByRole("button", { name: "Rename project" }).click();
+      await page.getByRole("textbox", { name: "Project name" }).fill("A very long project name that goes on and on past the picker");
+      await page.keyboard.press("Enter");
+      await settle(page, 400);
+      const closed = await at();
+      await page.getByRole("button", { name: "Rename project" }).click();
+      await settle(page, 200);
+      const open = await at();
+      if (open !== closed) note(page, `the bar moved as the name box opened: New project at ${closed}, then ${open}`);
+      await page.keyboard.press("Escape");
+      await page.mouse.move(1, 1);
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v8-new-delete-unsaved",
+    run: async (page) => {
+      await openRemix(page);
+      // The delete button shows with two projects or more.
+      await page.locator("[data-remix-view]").getByText("New project").click();
+      await page.getByRole("textbox", { name: "New project" }).fill("Desert Bloom");
+      await page.keyboard.press("Enter");
+      await settle(page, 400);
+      await v8Bible(page).click();
+      await settle(page, 400);
+      await page.getByRole("textbox", { name: "Visual bible" }).fill("Hand-held 16mm, pale morning fog, soft greens");
+      await page.getByRole("button", { name: "Delete project" }).click();
+      await page.getByRole("alertdialog", { name: 'Delete project "Desert Bloom"?' }).waitFor();
+      await settle(page, 400);
+    },
+  },
   {
     id: "v8-new-cancelled",
     run: async (page) => {
