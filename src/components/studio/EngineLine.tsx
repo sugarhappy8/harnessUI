@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ErrorInfo } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
 import { engineDownloadWords, engineSizeWords, ENGINE_LINE } from "../../lib/words";
@@ -18,8 +18,10 @@ import type { EngineProgress, EngineStatus } from "./types";
 // the model finished), its download as `studio-engine-progress` says it goes, with *Cancel*
 // until it unpacks ([1.1.0 V8]; what is downloaded stays, and no error), or installed with
 // *Remove* (which asks first). Cancel and Download stand in one place, so they are two buttons
-// (keys) and neither takes the second click of a double-click. Every download goes through the
-// store's `downloadEngine`. The
+// (keys) and neither takes the second click of a double-click. While one waits it is off by
+// `aria-disabled`, which keeps the keyboard on it; when it goes, the keyboard goes to the line
+// itself, so a second Enter presses nothing and Tab goes on from there. Every download goes
+// through the store's `downloadEngine`. The
 // engine is read again after a removal (no `finished` event follows one), when a download
 // finishes, and when one could not start.
 
@@ -61,6 +63,18 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
   const [stopping, setStopping] = useState(false);
   // This line stopped one: it is offered again, also before any model is installed.
   const [stopped, setStopped] = useState(false);
+  const lineRef = useRef<HTMLDivElement>(null);
+  // The last of the line's controls that had the keyboard, until something else takes it.
+  const focused = useRef<HTMLElement | null>(null);
+
+  // A control that had the keyboard and is gone leaves it on the page: the line takes it.
+  useLayoutEffect(() => {
+    const was = focused.current;
+    if (was === null || was.isConnected) return;
+    focused.current = null;
+    const at = document.activeElement;
+    if (at === null || at === document.body) lineRef.current?.focus({ preventScroll: true });
+  });
 
   // How the pack's download goes, whoever started it (this line, or the first local model).
   useEffect(
@@ -131,8 +145,8 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
   const missing = engine.state === "notInstalled" || engine.state === "partial";
   const size = engineSizeWords(engine.downloadBytes, engine.licenseName);
   const button = compact
-    ? "rounded-full border border-border bg-surface px-2.5 py-0.5 text-sm text-fg hover:bg-bg-muted disabled:opacity-60"
-    : "rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted disabled:opacity-60";
+    ? "rounded-full border border-border bg-surface px-2.5 py-0.5 text-sm text-fg hover:bg-bg-muted aria-disabled:opacity-60"
+    : "rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted aria-disabled:opacity-60";
   let line: ReactNode;
   if (progress !== null || engine.state === "downloading") {
     line = (
@@ -143,9 +157,9 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
             key="cancel"
             type="button"
             aria-label={ENGINE_LINE.cancelDownload}
-            disabled={stopping}
+            aria-disabled={stopping}
             onClick={(e) => {
-              if (e.detail <= 1) void cancel();
+              if (e.detail <= 1 && !stopping) void cancel();
             }}
             className={`${button} ${FOCUS_RING}`}
           >
@@ -178,11 +192,11 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
           key="download"
           type="button"
           title={engine.licenseName}
-          disabled={busy}
+          aria-disabled={busy}
           onClick={(e) => {
-            if (e.detail <= 1) void download();
+            if (e.detail <= 1 && !busy) void download();
           }}
-          className={button}
+          className={`${button} ${FOCUS_RING}`}
         >
           {engineDownloadWords(engine.downloadBytes, engine.licenseName)}
         </button>
@@ -196,7 +210,18 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
 
   return (
     <div className="space-y-2">
-      <div className={compact ? "flex flex-wrap items-center gap-1.5 text-sm text-fg-muted" : "flex flex-wrap items-center gap-2 text-sm"}>
+      <div
+        ref={lineRef}
+        tabIndex={-1}
+        onFocus={(e) => {
+          focused.current = e.target === e.currentTarget ? null : e.target;
+        }}
+        onBlur={(e) => {
+          // Only when something else took it: a control that goes may say so with a blur too.
+          if (e.relatedTarget !== null) focused.current = null;
+        }}
+        className={`${compact ? "flex flex-wrap items-center gap-1.5 text-sm text-fg-muted" : "flex flex-wrap items-center gap-2 text-sm"} rounded-md ${FOCUS_RING}`}
+      >
         {line}
       </div>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}

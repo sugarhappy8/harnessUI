@@ -62,6 +62,7 @@ async function press(element: HTMLElement, detail = 0) {
 const CANCEL = "Cancel downloading the Studio engine";
 const DOWNLOAD = "Download the Studio engine (30 MB, MIT)";
 const cancel = () => screen.getByRole<HTMLButtonElement>("button", { name: CANCEL });
+const isOff = (button: HTMLElement) => button.getAttribute("aria-disabled") === "true";
 const hasCancel = () => screen.queryByRole("button", { name: CANCEL }) !== null;
 
 beforeEach(() => {
@@ -92,10 +93,10 @@ describe.each([
     await press(button);
     await press(button);
     expect(api.studioEngineCancel).toHaveBeenCalledTimes(1);
-    expect(button.disabled).toBe(true);
+    expect(isOff(button)).toBe(true);
     // Still the same button while the download is ending.
     await says({});
-    expect(cancel().disabled).toBe(true);
+    expect(isOff(cancel())).toBe(true);
   });
 
   // Cancel and Download stand in one place: Enter pressed twice, or a double-click, must not do
@@ -116,6 +117,48 @@ describe.each([
     expect(api.studioEngineDownload).not.toHaveBeenCalled();
     await press(download, 1);
     expect(api.studioEngineDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the keyboard on the line from Cancel to the end of the download", async () => {
+    await show({ state: "downloading", bytesDone: 0 }, compact);
+    const stop = cancel();
+    stop.focus();
+    await press(stop);
+    expect(document.activeElement).toBe(stop);
+    held = engine({ state: "partial", bytesDone: HERE });
+    await says({ finished: true });
+    const download = screen.getByRole("button", { name: DOWNLOAD });
+    // On the line, not on Download: a held or second Enter presses nothing.
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).not.toBe(download);
+    expect(document.activeElement?.contains(download)).toBe(true);
+  });
+
+  it("keeps the keyboard on the line when Download is pressed and when unpacking starts", async () => {
+    await show({ state: "partial", bytesDone: HERE }, compact);
+    const download = screen.getByRole("button", { name: DOWNLOAD });
+    download.focus();
+    held = engine({ state: "downloading", bytesDone: HERE });
+    await press(download);
+    expect(document.activeElement?.contains(cancel())).toBe(true);
+    cancel().focus();
+    await says({ done: PACK, unpacking: true });
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("does not take the keyboard from where it is, or without having had it", async () => {
+    await show({ state: "downloading", bytesDone: 0 }, compact);
+    held = engine({ state: "partial", bytesDone: HERE });
+    await says({ finished: true });
+    expect(document.activeElement).toBe(document.body);
+    screen.getByRole("button", { name: DOWNLOAD }).focus();
+    const other = document.createElement("button");
+    document.body.append(other);
+    other.focus();
+    held = engine({ state: "downloading", bytesDone: HERE });
+    await says({});
+    expect(document.activeElement).toBe(other);
+    other.remove();
   });
 
   it("does not stop the download with the second press on Download", async () => {
@@ -183,7 +226,7 @@ describe.each([
     await says({ finished: true });
     held = engine({ state: "downloading", bytesDone: HERE });
     await press(screen.getByRole("button", { name: DOWNLOAD }));
-    expect(cancel().disabled).toBe(false);
+    expect(isOff(cancel())).toBe(false);
     await press(cancel());
     expect(api.studioEngineCancel).toHaveBeenCalledTimes(2);
   });
@@ -196,7 +239,7 @@ describe.each([
     await act(async () => {
       useStudio.setState({ local: { ...useStudio.getState().local!, engine: engine({ state: "downloading" }) } });
     });
-    expect(cancel().disabled).toBe(false);
+    expect(isOff(cancel())).toBe(false);
   });
 
   it("says why a Cancel could not be sent, and it can be pressed again", async () => {
@@ -209,7 +252,7 @@ describe.each([
     await show({ state: "downloading", bytesDone: 0 }, compact);
     await press(cancel());
     screen.getByText("The download could not be stopped.");
-    expect(cancel().disabled).toBe(false);
+    expect(isOff(cancel())).toBe(false);
   });
 
   it("offers no Cancel while a removal reads as downloading", async () => {
