@@ -1,0 +1,64 @@
+// [1.1.0 V7] The focus stays in the Workbench panel. A control that has it can go away (an edit is
+// left, a pin is unpinned, a dialog closes) or be turned off (while its change is saved): the focus
+// then fell to the page, where Esc stops the reply and the panel stays open. A dialog the panel opened
+// gives the focus back to the control that had it before. For a control that is gone or off, the
+// nearest part of the panel around it takes it, as EngineLine's line does: a second Enter presses
+// nothing, Tab goes on from there, and Esc there leaves the edit it is in, or closes the panel.
+import { useCallback, useEffect, useRef, type FocusEvent, type RefObject } from "react";
+import { ignoreHeldKeys } from "../ui/heldKeys";
+import { focusQuietly } from "../ui/quietFocus";
+
+/** A dialog or menu open over the page, which has its own say about the focus. Not the approval card,
+ *  an alertdialog in the chat's flow. */
+const OPEN_OVER = ["dialog", "alertdialog", "menu"].map((role) => `[role="${role}"][data-state="open"]`).join();
+
+const isLost = (el: Element) => !el.isConnected || el.matches(":disabled");
+
+/** For the panel's own element, on the page while `shown`: its `onFocus` and `onBlur`. */
+export function usePanelFocus(panel: RefObject<HTMLElement | null>, shown: boolean) {
+  /** What had the focus last, in the panel or in a dialog it opened, until something else took it. */
+  const last = useRef<HTMLElement | null>(null);
+  /** The last control in the panel itself, and what is around it, up to the panel. */
+  const place = useRef<HTMLElement[]>([]);
+
+  const keep = useCallback(() => {
+    const was = last.current;
+    const now = document.activeElement;
+    if (was === null || (now === was && !isLost(was)) || document.querySelector(OPEN_OVER)) return;
+    last.current = null;
+    // Something else took it, or it was let go of (a click on the chat's words): it stays there.
+    if ((now !== was && now !== null && now !== document.body) || !isLost(was)) return;
+    for (const el of place.current) {
+      if (isLost(el)) continue;
+      // A part that is no control takes the focus only with a tabindex.
+      if (el.tabIndex < 0) el.tabIndex = -1;
+      focusQuietly(el, { preventScroll: true });
+      if (document.activeElement === el) break;
+    }
+    // The Enter that answered a dialog can still be held on the button that opened it.
+    ignoreHeldKeys();
+  }, []);
+
+  useEffect(() => {
+    if (!shown || !panel.current) return;
+    const watch = new MutationObserver(keep);
+    watch.observe(panel.current, { childList: true, subtree: true, attributeFilter: ["disabled"] });
+    // A dialog goes from here.
+    watch.observe(document.body, { childList: true });
+    return () => watch.disconnect();
+  }, [panel, shown, keep]);
+
+  return {
+    // React passes on the events of the dialogs and menus the panel opened too, which are elsewhere on
+    // the page: they leave the place in the panel as it was.
+    onFocus: (e: FocusEvent<HTMLElement>) => {
+      const box = e.currentTarget;
+      last.current = e.target;
+      if (!box.contains(e.target)) return;
+      place.current = [];
+      for (let el: HTMLElement | null = e.target; el; el = el === box ? null : el.parentElement) place.current.push(el);
+    },
+    // Once the focus is where it was going.
+    onBlur: () => queueMicrotask(keep),
+  };
+}

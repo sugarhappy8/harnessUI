@@ -142,7 +142,7 @@ async function press(key: string, repeat = false) {
 }
 
 /** A control pressed with the keyboard: it has the focus, and Enter clicks it. */
-async function use(control: HTMLElement) {
+async function activate(control: HTMLElement) {
   control.focus();
   await act(async () => void fireEvent.click(control));
   await settle();
@@ -163,7 +163,7 @@ describe("Esc held down", () => {
 
   it("leaves the edit it was pressed in, and not also the panel", async () => {
     await open("task");
-    await use(button("Write a goal"));
+    await activate(button("Write a goal"));
     await press("Escape");
     for (let i = 0; i < 5; i++) await press("Escape", true);
     expect(screen.queryByRole("textbox", { name: "Goal" })).toBeNull();
@@ -186,5 +186,175 @@ describe("Esc held down", () => {
     await press("Escape");
     expect(end).toHaveBeenCalledTimes(1);
     expect(stop).not.toHaveBeenCalled();
+  });
+});
+
+// A control that has the focus goes away (an edit is left, a dialog closes) or is turned off (while its
+// change is saved). The focus fell to the page, where Esc stopped the reply and the panel stayed open.
+describe("the focus stays in the panel when the control that had it is gone or turned off", () => {
+  /** Esc now closes the panel, and the reply goes on. */
+  async function escCloses() {
+    expect(inPanel()).toBe(true);
+    await press("Escape");
+    expect(panel()).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+  }
+
+  it("after Esc in the Goal field", async () => {
+    await open("task");
+    await activate(button("Write a goal"));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Goal" }));
+    await press("Escape");
+    expect(screen.queryByRole("textbox", { name: "Goal" })).toBeNull();
+    await escCloses();
+  });
+
+  it("after the editor's Cancel button", async () => {
+    await open("task");
+    await activate(button("Write a goal"));
+    await activate(button("Cancel"));
+    await escCloses();
+  });
+
+  it("while an edit is saved, and Esc there leaves the edit first when it could not be", async () => {
+    let refuse: (why: unknown) => void = () => undefined;
+    taskApi.editTask.mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+    await open("task");
+    await activate(button("Write a goal"));
+    fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), { target: { value: "Ship it" } });
+    await activate(button("Apply"));
+    expect((button("Apply") as HTMLButtonElement).disabled).toBe(true);
+    expect(inPanel()).toBe(true);
+    await act(async () => refuse({ code: "io", message: "The disk is full.", nextStep: "", details: "" }));
+    await settle();
+    await press("Escape");
+    expect(screen.queryByRole("textbox", { name: "Goal" })).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+    await escCloses();
+  });
+
+  it("after Esc in an artifact's rename", async () => {
+    await open("artifacts");
+    await activate(button("Rename"));
+    await press("Escape");
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+    await escCloses();
+  });
+
+  it("after Esc in a pin's edit, near the pin: Tab goes on from there", async () => {
+    await open("context");
+    const pin = () => screen.getByRole("listitem", { name: "Pinned instruction 2" });
+    await activate(within(pin()).getByRole("button", { name: "Edit pin" }));
+    await press("Escape");
+    expect(document.activeElement).toBe(pin());
+    await escCloses();
+  });
+
+  it("while a pin is moved, and after a new one is pinned", async () => {
+    pinApi.movePin.mockResolvedValue({ ...PINS, pins: [...PINS.pins].reverse() });
+    pinApi.addPin.mockResolvedValue(PINS);
+    await open("context");
+    await activate(within(screen.getByRole("listitem", { name: "Pinned instruction 2" })).getByRole("button", { name: "Move up" }));
+    expect(inPanel()).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: "New pinned instruction" }), { target: { value: "Be brief." } });
+    await activate(button("Pin it"));
+    expect((button("Pin it") as HTMLButtonElement).disabled).toBe(true);
+    await escCloses();
+  });
+
+  it("after Esc in the question before a delete, on the button that asked", async () => {
+    await open("artifacts");
+    await activate(button("Delete artifact"));
+    expect(screen.getByRole("alertdialog").contains(document.activeElement)).toBe(true);
+    await press("Escape");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(button("Delete artifact"));
+    // Its hint would lie over the panel, and the Enter that answered presses it only once let go.
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(fireEvent.keyDown(button("Delete artifact"), { key: "Enter", repeat: true })).toBe(false);
+    await escCloses();
+  });
+
+  it("also while the chat asks to allow a tool", async () => {
+    await open("task");
+    // The approval card, which is an alertdialog in the chat's own flow and not over the page.
+    const card = document.body.appendChild(document.createElement("div"));
+    card.setAttribute("role", "alertdialog");
+    await activate(button("Write a goal"));
+    await press("Escape");
+    card.remove();
+    await escCloses();
+  });
+
+  it("does not scroll the panel", async () => {
+    await open("task");
+    await activate(button("Write a goal"));
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await press("Escape");
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+    focus.mockRestore();
+  });
+});
+
+describe("the panel takes no focus that was not its own", () => {
+  /** The Goal field goes away by itself: the person's own change was saved. */
+  async function goalWithSaving() {
+    let saved: (t: Task | null) => void = () => undefined;
+    taskApi.editTask.mockReturnValue(new Promise((resolve) => (saved = resolve)));
+    await open("task");
+    await activate(button("Write a goal"));
+    const field = screen.getByRole("textbox", { name: "Goal" });
+    fireEvent.change(field, { target: { value: "Ship it" } });
+    await act(async () => void fireEvent.click(button("Apply")));
+    field.focus();
+    return async () => {
+      await act(async () => saved(null));
+      await settle();
+      expect(screen.queryByRole("textbox", { name: "Goal" })).toBeNull();
+    };
+  }
+
+  it("not when the message box has it", async () => {
+    const save = await goalWithSaving();
+    messageBox().focus();
+    await settle();
+    await save();
+    expect(document.activeElement).toBe(messageBox());
+  });
+
+  it("not after a click elsewhere on the page, where Esc stops the reply as before", async () => {
+    const save = await goalWithSaving();
+    // A click on words: the field loses the focus and nothing takes it.
+    (document.activeElement as HTMLElement).blur();
+    await settle();
+    await save();
+    expect(document.activeElement).toBe(document.body);
+    await press("Escape");
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(panel()).not.toBeNull();
+  });
+
+  it("not when a dialog has it", async () => {
+    const save = await goalWithSaving();
+    const dialog = document.body.appendChild(document.createElement("div"));
+    dialog.setAttribute("role", "dialog");
+    dialog.dataset.state = "open";
+    dialog.tabIndex = -1;
+    dialog.focus();
+    await settle();
+    await save();
+    expect(document.activeElement).toBe(dialog);
+    dialog.remove();
+  });
+
+  it("not when the chat had it and a control of the panel goes", async () => {
+    await open("task");
+    await activate(button("Write a goal"));
+    messageBox().focus();
+    await settle();
+    messageBox().blur();
+    await act(async () => void fireEvent.click(button("Cancel")));
+    await settle();
+    expect(document.activeElement).toBe(document.body);
   });
 });

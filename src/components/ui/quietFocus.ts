@@ -6,11 +6,11 @@
 let quiet = false;
 
 /** Focuses `el`, and the hint of a `Tip` on it stays shut until its next hover or focus. */
-export function focusQuietly(el: HTMLElement) {
+export function focusQuietly(el: HTMLElement, options?: FocusOptions) {
   quiet = true;
   try {
     // The focus events run before this returns.
-    el.focus();
+    el.focus(options);
   } finally {
     quiet = false;
   }

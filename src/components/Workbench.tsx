@@ -6,6 +6,7 @@ import { ArtifactsTab } from "./workbench/ArtifactsTab";
 import { TaskTab } from "./workbench/TaskTab";
 import { SourcesTab } from "./workbench/SourcesTab";
 import { ContextTab } from "./workbench/ContextTab";
+import { usePanelFocus } from "./workbench/usePanelFocus";
 import { PanelBoundary } from "./CrashNotice";
 import { MovingLight } from "./light/MovingLight";
 import { ICON_BUTTON } from "./studio/styles";
@@ -74,7 +75,10 @@ export function Workbench() {
     // Only as the panel opens: a window that narrows later does not move the keyboard.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workbench.open]);
-  if (!workbench.open || chatId === null) return null;
+  const shown = workbench.open && chatId !== null;
+  const aside = useRef<HTMLElement>(null);
+  const keepsFocus = usePanelFocus(aside, shown);
+  if (!shown) return null;
   const close = () => {
     const back = opener.current;
     opener.current = null;
@@ -112,11 +116,13 @@ export function Workbench() {
     // text, as a click on a control does. Without it the focus would fall to the page after such a
     // click, and Esc there would stop the reply instead of closing the panel.
     <aside
+      ref={aside}
       data-covers={covers || undefined}
       tabIndex={-1}
       className="@container workbench-enter relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface outline-none data-covers:absolute data-covers:inset-0 data-covers:w-auto data-covers:min-w-0"
       aria-label="Workbench"
       onKeyDown={onEscape}
+      {...keepsFocus}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 @max-md:px-2">
         {/* [0.3.0 P1] Where the four do not fit (a wider font, larger text), they scroll inside
