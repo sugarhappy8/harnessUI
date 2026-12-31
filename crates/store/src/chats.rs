@@ -1965,8 +1965,8 @@ mod tests {
         assert_eq!(others, words[..8]);
     }
 
-    /// [1.1.0 V1] ...and what a long search finds is the same: a message that lacks only one of
-    /// its words, long or short, is not found.
+    /// [1.1.0 V1] A message that lacks only one of the words of a long search, long or short, is
+    /// not found; the one with all of them is.
     #[tokio::test]
     async fn a_long_search_misses_a_message_without_one_of_its_words() {
         let store = Store::open_in_memory().expect("open");
