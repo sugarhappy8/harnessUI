@@ -358,6 +358,10 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();
               void add();
+            } else if (e.key === "Escape" && text !== "" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+              // [1.1.0 V7] Esc with text in the box keeps it: the panel would close and throw it away.
+              // With the box empty, Esc closes the panel as it does anywhere else in it.
+              e.preventDefault();
             }
           }}
           rows={3}
