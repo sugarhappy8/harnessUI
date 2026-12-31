@@ -219,6 +219,16 @@ describe("starting a persona", () => {
     expect(pickModel).not.toHaveBeenCalled();
   });
 
+  it("shows the persona chosen last when two are being started", async () => {
+    ipcMock.startChatWithPrompt.mockImplementation(async (id: string) => ({ id: id === "sp_1" ? 9 : 10 }));
+    await Promise.all([
+      startPersona(persona({ modelRef: null }), "one"),
+      startPersona(persona({ id: "sp_2", modelRef: null }), "two"),
+    ]);
+    expect(useApp.getState().activeChatId).toBe(10);
+    expect([draftText(9), draftText(10)]).toEqual(["one", "two"]);
+  });
+
   it("loads nothing when another chat was opened meanwhile", async () => {
     useApp.setState({ openChat: async () => undefined });
     await startPersona(persona(), "w");

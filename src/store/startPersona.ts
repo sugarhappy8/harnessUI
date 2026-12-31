@@ -15,6 +15,8 @@ export type FocusInputDetail = { caretAtEnd: boolean };
 
 /** The starts under way, by the persona's id. */
 const underWay = new Map<string, Promise<number | null>>();
+/** How many starts there have been: only the newest one takes the screen. */
+let starts = 0;
 
 /**
  * Starts `persona` as a new chat, shows and opens it and writes `text` (the prompt, its blanks
@@ -44,6 +46,7 @@ export function startPersona(persona: SavedPrompt, text: string): Promise<number
 }
 
 async function start(persona: SavedPrompt, text: string): Promise<number> {
+  const mine = ++starts;
   useStudio.getState().showChat();
   // The chat on screen when it was chosen.
   const from = useApp.getState().activeChatId;
@@ -60,9 +63,9 @@ async function start(persona: SavedPrompt, text: string): Promise<number> {
       : await ipc.startChatWithPrompt(persona.id, newChatModel(useApp.getState()));
   editDraft(chat.id, (d) => ({ ...d, text }));
   await useApp.getState().refreshChats();
-  // Another chat was opened while this one was made: it stays on screen. The persona's keeps its
-  // words, and nothing more is done.
-  if (useApp.getState().activeChatId !== from) return chat.id;
+  // Another persona was chosen, or another chat opened, while this chat was made: that one has the
+  // screen. This persona's chat keeps its words, and nothing more is done.
+  if (mine !== starts || useApp.getState().activeChatId !== from) return chat.id;
   await useApp.getState().openChat(chat.id);
   // So does one opened while the persona's was read.
   if (useApp.getState().activeChatId !== chat.id) return chat.id;
