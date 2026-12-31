@@ -84,6 +84,14 @@ interface Selected {
 /** The first row, whichever it is. */
 const FIRST: Selected = { id: null, index: 0 };
 
+/** What the list shows: its rows, and how the search in the chats stands. */
+interface Shown {
+  rows: PaletteItem[];
+  found: boolean;
+  pending: boolean;
+  failed: boolean;
+}
+
 function modelSourceKind(option: ModelOption): "local" | "computer" | "network" | "online" {
   if (option.source === "local") return "local";
   if (option.source === "computer" || option.deviceId) return "computer";
@@ -573,11 +581,22 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
   ]);
 
   const found = search.chats !== null;
-  // The chats the app found stay: it looked in their messages, which are not here to look in.
-  const filtered = useMemo(
-    () => items.filter((item) => (found && item.group === "chats") || matches(item, query)),
-    [items, found, query],
+  const now = useMemo<Shown>(
+    () => ({
+      // The chats the app found stay: it looked in their messages, which are not here to look in.
+      rows: items.filter((item) => (found && item.group === "chats") || matches(item, query)),
+      found,
+      pending: search.pending,
+      failed: search.failed,
+    }),
+    [items, found, search.pending, search.failed, query],
   );
+  // [1.1.0 V4] A palette that closed stays on screen while it fades out (styles.css, 130 ms), as it
+  // was: neither the search that ends with it nor the chat it opened changes a row meanwhile.
+  const [last, setLast] = useState(now);
+  if (open && last !== now) setLast(now);
+  const shown = open ? now : last;
+  const filtered = shown.rows;
   // The selection is a row, not a place: rows that come above it (the chats a search finds, the
   // personas) do not move it to another one. When its row is gone, the one in its place has it.
   const at = active.id === null ? -1 : filtered.findIndex((item) => item.id === active.id);
@@ -588,7 +607,13 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
   if (!turned && chosen && (chosen.id !== active.id || activeIndex !== active.index)) {
     setActive({ id: chosen.id, index: activeIndex });
   }
-  const select = (index: number) => setActive({ id: filtered[index]?.id ?? null, index });
+  const select = (index: number) => {
+    if (open) setActive({ id: filtered[index]?.id ?? null, index });
+  };
+  /** Runs a row, once: a second press (a double click's) while the palette fades out runs nothing. */
+  const choose = (item: PaletteItem) => {
+    if (open) item.onSelect();
+  };
 
   useEffect(() => {
     if (!props.open) return;
@@ -622,7 +647,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
     } else if (e.key === "Enter") {
       if (!chosen) return;
       e.preventDefault();
-      chosen.onSelect();
+      choose(chosen);
     }
   }
 
@@ -713,13 +738,13 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
               <MovingLight within={listRef} watch={`${activeIndex} ${query} ${filtered.map((item) => item.id).join()}`} className="lit-row" />
               {grouped.length === 0 ? (
                 <p role="status" className="px-3 py-8 text-center text-sm text-fg-muted">
-                  {search.pending ? COMMAND_PALETTE.searching : COMMAND_PALETTE.empty}
+                  {shown.pending ? COMMAND_PALETTE.searching : COMMAND_PALETTE.empty}
                 </p>
               ) : (
                 grouped.map(({ group, rows }) => (
                   <div key={group} className="mb-2 last:mb-0">
                     <p className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-fg-muted">
-                      {group === "chats" && found ? COMMAND_PALETTE.foundChats : COMMAND_PALETTE.groups[group]}
+                      {group === "chats" && shown.found ? COMMAND_PALETTE.foundChats : COMMAND_PALETTE.groups[group]}
                     </p>
                     {rows.map(({ item, index }) => {
                       const selected = index === activeIndex;
@@ -736,7 +761,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
                           onMouseMove={(e) => {
                             if (e.movementX !== 0 || e.movementY !== 0) select(index);
                           }}
-                          onClick={item.onSelect}
+                          onClick={() => choose(item)}
                           className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-fg ${selected ? "" : "hover:bg-bg-muted/70"} ${FOCUS_RING}`}
                         >
                           {item.icon}
@@ -760,7 +785,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
               )}
             </div>
 
-            {search.failed && (
+            {shown.failed && (
               <p role="status" className="px-4 py-1.5 text-xs text-warning">
                 {COMMAND_PALETTE.searchFailed}
               </p>

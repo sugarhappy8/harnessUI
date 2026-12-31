@@ -388,6 +388,81 @@ describe("the palette's search in every chat (1.1.0 V4)", () => {
   });
 });
 
+describe("the palette while it fades out (1.1.0 V4)", () => {
+  /** In the app a dialog that closed stays on the page while its exit animation runs (styles.css,
+   *  130 ms). jsdom runs none, so the names of the animations are given here, as Radix reads them. */
+  beforeEach(() => {
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = real(el, pseudo);
+      if (!(el instanceof HTMLElement) || !el.matches("[data-command-palette]")) return style;
+      return new Proxy(style, {
+        get: (at, key) => {
+          if (key === "animationName") return el.dataset.state === "closed" ? "dialog-out" : "dialog-in";
+          const value: unknown = Reflect.get(at, key, at);
+          return typeof value === "function" ? value.bind(at) : value;
+        },
+      });
+    });
+    vi.useFakeTimers();
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  const fading = () => document.querySelector<HTMLElement>('[data-command-palette][data-state="closed"]');
+  const shownRows = () => [...fading()!.querySelectorAll<HTMLElement>("[data-palette-item]")].map((r) => r.textContent);
+  /** The palette with what a search for `words` found, closed by `press` and still on screen. */
+  async function closing(words: string, found: ChatSummary[], press: () => void) {
+    ipcMock.listChats.mockResolvedValue(found);
+    const onOpenChange = vi.fn();
+    const { rerender } = render(<CommandPalette open onOpenChange={onOpenChange} />);
+    onOpenChange.mockImplementation((open: boolean) => rerender(<CommandPalette open={open} onOpenChange={onOpenChange} />));
+    type(words);
+    await pass(200);
+    const before = screen.getAllByRole("option").map((r) => r.textContent);
+    act(press);
+    expect(fading()).not.toBeNull();
+    return before;
+  }
+
+  it("keeps the chats a search found, and never says that nothing matches", async () => {
+    openChat.mockImplementationOnce(async () => {
+      // The chat that opens is the current one from now on, with actions of its own.
+      useApp.setState({ activeChatId: 77, detail: { chat: { id: 77, modelRef: null }, messages: [message(1, "user")] } as never });
+    });
+    const before = await closing("the boat", [chatRow(77, "Summer", "…the boat leaves at nine…")], () =>
+      fireEvent.keyDown(search(), { key: "Enter" }),
+    );
+    await pass(100);
+    expect(openChat).toHaveBeenCalledWith(77);
+    expect(shownRows()).toEqual(before);
+    expect(within(fading()!).queryByRole("status")).toBeNull();
+    expect(within(fading()!).getByText(COMMAND_PALETTE.foundChats)).toBeTruthy();
+  });
+
+  it("runs nothing for a second Enter, nor for an arrow key before it", async () => {
+    await closing("trip", [chatRow(50, "Newer trip"), chatRow(10, "Plan weekend trip")], () =>
+      fireEvent.keyDown(search(), { key: "Enter" }),
+    );
+    const lit = () => fading()!.querySelector<HTMLElement>('[aria-selected="true"]')!.dataset.paletteItem;
+    expect(lit()).toBe("chat:10");
+    const input = fading()!.querySelector("input")!;
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(lit()).toBe("chat:10");
+    fireEvent.keyUp(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(openChat.mock.calls).toEqual([[10]]);
+  });
+
+  it("runs nothing for the second click of a double click", async () => {
+    await closing("trip", [chatRow(50, "Newer trip"), chatRow(10, "Plan weekend trip")], () =>
+      fireEvent.click(row("chat:50")!),
+    );
+    fireEvent.click(row("chat:50")!);
+    fireEvent.click(row("chat:10")!);
+    expect(openChat.mock.calls).toEqual([[50]]);
+  });
+});
+
 function message(id: number, role: MessageDto["role"], over: Partial<MessageDto> = {}): MessageDto {
   return { id, role, text: `Text ${id}`, status: "complete", toolCalls: [], siblingIds: [id], error: null, reasoning: null, ...over } as MessageDto;
 }
