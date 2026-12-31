@@ -250,10 +250,12 @@ export function RemixView() {
         {projects.length > 0 && active && (
           <>
             {/* [1.1.0 V8] The Enter that chooses in the list (its keys bubble to here) is claimed:
-                unclaimed, the browser gives it to the question's Stay, which takes the focus. */}
+                unclaimed, the browser gives it to the question's Stay, which takes the focus.
+                One width and one line for any name, so the buttons beside it stay where they are
+                when the box opens or closes. */}
             <div
               ref={picker}
-              className="min-w-44 max-w-60"
+              className="w-60 [&_button>span:first-child]:min-w-0 [&_button>span:first-child]:truncate"
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.preventDefault();
               }}

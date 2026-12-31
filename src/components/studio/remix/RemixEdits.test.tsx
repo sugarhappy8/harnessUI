@@ -306,6 +306,21 @@ describe("renaming the project", () => {
     expect(document.activeElement).toBe(button("Rename project"));
   });
 
+  // A width or a height that followed the name moved the whole bar as the box opened or closed,
+  // and the first press on a button of it was then lost. (The preview screen `v8-new-long-name`
+  // measures it; jsdom lays nothing out.)
+  it("keeps one width and one line, however long the name, box open or not", async () => {
+    await show();
+    const picker = button("Rename project").previousElementSibling as HTMLElement;
+    expect(picker.contains(screen.getByRole("combobox", { name: "Remix project" }))).toBe(true);
+    const width = picker.className;
+    expect(width.split(" ")).toContain("w-60");
+    expect(width).toContain("[&_button>span:first-child]:truncate");
+    fireEvent.click(button("Rename project"));
+    expect(picker.contains(textbox("Project name"))).toBe(true);
+    expect(picker.className).toBe(width);
+  });
+
   it("is given up with Esc, and an empty name keeps the old one", async () => {
     await show();
     expect(pressKey(typeProjectName("Neon City"), "Escape")).toEqual({ claimed: true, reachedBehind: false });
