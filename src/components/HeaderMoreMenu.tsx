@@ -1,5 +1,5 @@
 // [0.5.0 B1.1, B2.1] The chat header's More ("…") menu.
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Brain, Check, ChevronRight, Ellipsis, FileText, Folder, PanelRight, Wrench } from "lucide-react";
 import type { ChatThinkingLevel } from "../lib/types";
@@ -12,6 +12,7 @@ import { ignoreHeldKeys } from "./ui/heldKeys";
 import { focusQuietly } from "./ui/quietFocus";
 import { HEADER_CONTROL } from "./ui/styles";
 import { Tip } from "./ui/Tip";
+import { openWithFocus } from "./workbench/usePanelFocus";
 
 export type HeaderMoreItem = "tools" | "folder" | "thinking" | "systemPrompt" | "panel" | "usage";
 
@@ -48,6 +49,18 @@ export function HeaderMoreMenu(props: {
   const folderName = useWorkingFolderName(chatId);
   const pending = useRef<"tools" | "prompt" | "panel" | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+
+  // [1.1.0 V7] The panel that opens or closes beside the chat can draw the header in its other form,
+  // with a More button of its own: the message box takes the focus this one had, not the page.
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    return () => {
+      if (button === null || document.activeElement !== button) return;
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) window.dispatchEvent(new Event("app:focus-input"));
+      });
+    };
+  }, []);
 
   const showFolder = shown.has("folder") && !fullAccess;
 
@@ -102,7 +115,7 @@ export function HeaderMoreMenu(props: {
                 // [1.1.0 V7] The panel takes the focus from here as it opens, and gives it back here.
                 // Opened sooner, the menu would pull the focus back out of it.
                 if (trigger.current) focusQuietly(trigger.current);
-                onPanel(true);
+                openWithFocus(() => onPanel(true));
               }
               return;
             }

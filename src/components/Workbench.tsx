@@ -6,7 +6,7 @@ import { ArtifactsTab } from "./workbench/ArtifactsTab";
 import { TaskTab } from "./workbench/TaskTab";
 import { SourcesTab } from "./workbench/SourcesTab";
 import { ContextTab } from "./workbench/ContextTab";
-import { usePanelFocus } from "./workbench/usePanelFocus";
+import { isFocusAsked, usePanelFocus } from "./workbench/usePanelFocus";
 import { PanelBoundary } from "./CrashNotice";
 import { MovingLight } from "./light/MovingLight";
 import { ICON_BUTTON } from "./studio/styles";
@@ -64,9 +64,9 @@ export function Workbench() {
   const opener = useRef<HTMLElement | null>(null);
   // [0.5.0 E1.1] Opened over the chat (a page under 680 px, where the chat goes inert under it:
   // App.tsx), what had the focus is covered and the focus would fall to the page: it goes to the
-  // selected tab. Beside the chat it stays where it was. [1.1.0 V7] Not on the header's More, which
-  // opened it: the panel takes room from the header, whose narrow form has another More button, and
-  // the focus would fall to the page.
+  // selected tab. Beside the chat it stays where it was. [1.1.0 V7] Not after the header's More menu
+  // opened it (`openWithFocus`): the panel takes room from the header, whose narrow form has another
+  // More button. A panel that opens by itself (the model wrote an artifact) leaves the focus alone.
   const covers = usePanelCovers();
   const tabs = useRef<HTMLDivElement>(null);
   const selectedTab = useRef<HTMLButtonElement | null>(null);
@@ -74,7 +74,7 @@ export function Workbench() {
     if (!workbench.open) return;
     const now = document.activeElement;
     opener.current = now instanceof HTMLElement && now !== document.body ? now : null;
-    if (covers || opener.current?.matches("[data-header-more]")) selectedTab.current?.focus();
+    if (covers || isFocusAsked()) selectedTab.current?.focus();
     // Only as the panel opens: a window that narrows later does not move the keyboard.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workbench.open]);

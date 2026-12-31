@@ -5,12 +5,29 @@
 // nearest part of the panel around it takes it, as EngineLine's line does: a second Enter presses
 // nothing, Tab goes on from there, and Esc there leaves the edit it is in, or closes the panel.
 import { useCallback, useEffect, useRef, type FocusEvent, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { ignoreHeldKeys } from "../ui/heldKeys";
 import { focusQuietly } from "../ui/quietFocus";
 
 /** A dialog or menu open over the page, which has its own say about the focus. Not the approval card,
  *  an alertdialog in the chat's flow. */
 const OPEN_OVER = ["dialog", "alertdialog", "menu"].map((role) => `[role="${role}"][data-state="open"]`).join();
+
+let asked = false;
+
+/** Opens the panel with `open` and gives it the focus, for a control that the panel takes the place of. */
+export function openWithFocus(open: () => void) {
+  asked = true;
+  try {
+    // The panel reads it as it opens, before this returns.
+    flushSync(open);
+  } finally {
+    asked = false;
+  }
+}
+
+/** Whether `openWithFocus` is opening the panel, and not the model or a control that keeps the focus. */
+export const isFocusAsked = () => asked;
 
 const isLost = (el: Element) => !el.isConnected || el.matches(":disabled");
 

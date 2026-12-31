@@ -14,8 +14,9 @@ vi.mock("./lib/ipc", async () => ({
   appInfo: vi.fn(async () => ({ upgradeCopies: 0 })),
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-/** Whether the page is under 680 px, where the panel covers the chat. */
-const page = vi.hoisted(() => ({ narrow: false }));
+/** Whether the page is under 680 px, where the panel covers the chat, or has room for the wide header
+ *  beside the panel too. */
+const page = vi.hoisted(() => ({ narrow: false, roomy: false }));
 vi.mock("./components/ChatView", async () => {
   const { HeaderMoreMenu } = await import("./components/HeaderMoreMenu");
   const { useApp } = await import("./store/app");
@@ -26,7 +27,7 @@ vi.mock("./components/ChatView", async () => {
       // The panel beside the chat takes room from the header, which is measured and then drawn in its
       // other form, with another More button.
       const [header, setHeader] = useState("wide");
-      useEffect(() => setHeader(workbench.open && !page.narrow ? "compact" : "wide"), [workbench.open]);
+      useEffect(() => setHeader(workbench.open && !page.narrow && !page.roomy ? "compact" : "wide"), [workbench.open]);
       useEffect(() => {
         const toBox = () => box.current?.focus();
         window.addEventListener("app:focus-input", toBox);
@@ -96,6 +97,7 @@ const { useStudio } = await import("./store/studio");
 const { useTalk } = await import("./store/talk");
 const { TalkPanel } = await import("./components/talk/TalkPanel");
 const { resetTasks } = await import("./components/task/state");
+const { focusQuietly } = await import("./components/ui/quietFocus");
 const studioApi = await import("./components/studio/api");
 
 const original = useApp.getState();
@@ -144,6 +146,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   page.narrow = false;
+  page.roomy = false;
   useTalk.setState(talk, true);
   useApp.setState({ stop: original.stop, activeChatId: null, runningTurn: null, workbench: { open: false, tab: "artifacts" } });
 });
@@ -353,6 +356,51 @@ describe("Panel beside the chat, in the real More menu", () => {
     expect(document.activeElement).toBe(narrow ? button("More for this chat") : messageBox());
     // Without the button's hint, which would take the next Esc.
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});
+
+// The model wrote an artifact, or a citation asked for its tab, with the focus still on the More button
+// from an earlier look at its menu: the panel took it, and the first Esc no longer stopped the reply.
+describe("the panel opened by itself while the More button has the focus", () => {
+  async function opensByItself() {
+    render(<App />);
+    // Without its hint, which takes an Esc of its own.
+    focusQuietly(button("More for this chat"));
+    act(() => useApp.getState().openWorkbench("artifacts"));
+    await settle();
+    expect(panel()).not.toBeNull();
+  }
+
+  it("leaves it there, and the first Esc stops the reply", async () => {
+    page.roomy = true;
+    await opensByItself();
+    expect(document.activeElement).toBe(button("More for this chat"));
+    await press("Escape");
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(panel()).not.toBeNull();
+  });
+
+  it("gives it to the message box when the header is drawn in its other form, without that button", async () => {
+    await opensByItself();
+    expect(document.activeElement).toBe(messageBox());
+    await press("Escape");
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(panel()).not.toBeNull();
+  });
+
+  it("also after the menu's own row opened it once", async () => {
+    page.roomy = true;
+    render(<App />);
+    button("More for this chat").focus();
+    await press("Enter");
+    screen.getByRole("menuitemcheckbox", { name: "Panel beside the chat" }).focus();
+    await press("Enter");
+    expect(inPanel()).toBe(true);
+    await press("Escape");
+    expect(document.activeElement).toBe(button("More for this chat"));
+    act(() => useApp.getState().openWorkbench("task"));
+    await settle();
+    expect(document.activeElement).toBe(button("More for this chat"));
   });
 });
 
