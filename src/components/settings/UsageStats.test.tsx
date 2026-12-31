@@ -153,16 +153,35 @@ describe("Usage and speed", () => {
     chatUsageStats.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
     const card = await show();
     expect(screen.getByRole("status").textContent).toBe("Counting…");
-    expect(card.querySelector("[aria-busy='true']")).not.toBeNull();
+    expect(card.querySelector("[aria-busy='true'] .skeleton")).not.toBeNull();
     expect(screen.queryByRole("table")).toBeNull();
     expect(card.textContent).not.toContain("No replies");
     await act(async () => answer(stats(row("remote:3:a"))));
     expect(card.querySelector("[aria-busy='true']")).toBeNull();
+    expect(card.querySelector(".skeleton, .opacity-50")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("Last 30 days: 1 reply");
-    // The next time counts too: the numbers on screen are the last one's until then, and say so.
+    // The next time counts too: the numbers on screen are the last one's until then. They fade,
+    // and the table keeps the name of the time they are for.
     await press("7 days");
     expect(screen.getByRole("status").textContent).toBe("Counting…");
-    expect(card.querySelector("[aria-busy='true']")!.contains(screen.getByRole("table"))).toBe(true);
+    const table = screen.getByRole("table", { name: USAGE_WORDS.table.month });
+    expect(card.querySelector("[aria-busy='true'].opacity-50")!.contains(table)).toBe(true);
+    await act(async () => answer(stats(row("remote:3:a"))));
+    expect(screen.getByRole("table", { name: USAGE_WORDS.table.week })).toBeTruthy();
+    expect(card.querySelector(".opacity-50")).toBeNull();
+  });
+
+  it("does not say that there is nothing for a time that is still being counted", async () => {
+    let answer: (s: ChatUsageStats) => void = () => undefined;
+    chatUsageStats.mockResolvedValueOnce(stats());
+    await show();
+    chatUsageStats.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await press("7 days");
+    expect(screen.queryByText(USAGE_WORDS.empty.week)).toBeNull();
+    expect(screen.getByText(USAGE_WORDS.empty.month)).toBeTruthy();
+    await act(async () => answer(stats()));
+    expect(screen.getByText(USAGE_WORDS.empty.week)).toBeTruthy();
+    expect(screen.queryByText(USAGE_WORDS.empty.month)).toBeNull();
   });
 
   it("says so when nothing is recorded, for the time chosen", async () => {
@@ -196,9 +215,15 @@ describe("Usage and speed", () => {
 
   it("leaves an error behind with its time", async () => {
     chatUsageStats.mockRejectedValueOnce({ code: "db", message: "No.", nextStep: "", details: "" });
-    await show();
-    chatUsageStats.mockResolvedValue(stats(row("remote:3:a", { replies: 3 })));
+    const card = await show();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    let answer: (s: ChatUsageStats) => void = () => undefined;
+    chatUsageStats.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
     await press("7 days");
+    // It goes as soon as another time is chosen, not when that one's numbers are there.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(card.querySelector("[aria-busy='true'] .skeleton")).not.toBeNull();
+    await act(async () => answer(stats(row("remote:3:a", { replies: 3 }))));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(total("Replies")).toBe("3");
   });
