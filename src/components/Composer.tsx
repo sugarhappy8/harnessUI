@@ -1309,7 +1309,9 @@ export function Composer(props: {
                 }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  void submit();
+                  // [1.1.0 V6] Not one still held: what it chose (a persona, a saved prompt) can put
+                  // the keyboard here, with words nobody has sent.
+                  if (!e.repeat) void submit();
                 }
               }}
               // [0.3.0 C3] It grows with the text, also with a long line that wraps (as Studio's

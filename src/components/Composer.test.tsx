@@ -1344,6 +1344,23 @@ describe("the box's actions and the chat they are for", () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
+  // [1.1.0 V6] What a held Enter chose can put the keyboard in the box, with words nobody has sent.
+  it("a held Enter that chose a saved prompt writes it and sends nothing; a press of its own sends it", async () => {
+    ipcMock.listSavedPrompts.mockResolvedValue([{ id: 1, name: "Summarise", text: "Summarise this:" }] as never);
+    render(ui(3));
+    type(theBox(), "/Summ");
+    await screen.findByRole("option", { name: /Summarise/ });
+    fireEvent.keyDown(theBox(), { key: "Enter" });
+    await waitFor(() => expect(theBox().value).toBe("Summarise this:"));
+    for (let i = 0; i < 3; i++) await act(async () => void fireEvent.keyDown(theBox(), { key: "Enter", repeat: true }));
+    expect(sent).not.toHaveBeenCalled();
+    // Nor a new line in it.
+    expect(fireEvent.keyDown(theBox(), { key: "Enter", repeat: true })).toBe(false);
+    fireEvent.keyUp(theBox(), { key: "Enter" });
+    await act(async () => void fireEvent.keyDown(theBox(), { key: "Enter" }));
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
   it("an audio file's words that come after another chat was opened go to the chat it is in", async () => {
     const { setDictateApi, useDictate } = await import("../store/dictate");
     let heard: (r: { text: string }) => void = () => undefined;
