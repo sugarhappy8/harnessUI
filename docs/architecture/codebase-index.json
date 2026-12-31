@@ -7201,7 +7201,7 @@
       {
         "path": "src/components/studio/ConfirmDialog.tsx",
         "domain": "studio",
-        "lines": 65,
+        "lines": 75,
         "components": [
           "ConfirmDialog"
         ]
@@ -7257,7 +7257,7 @@
       {
         "path": "src/components/studio/EngineLine.tsx",
         "domain": "studio",
-        "lines": 200,
+        "lines": 215,
         "components": [
           "EngineLine"
         ]
@@ -7566,7 +7566,7 @@
       {
         "path": "src/components/studio/remix/IngredientsBin.tsx",
         "domain": "studio",
-        "lines": 459,
+        "lines": 482,
         "components": [
           "IngredientsBin"
         ]
@@ -7582,7 +7582,7 @@
       {
         "path": "src/components/studio/remix/RemixView.tsx",
         "domain": "studio",
-        "lines": 564,
+        "lines": 576,
         "components": [
           "RemixView"
         ]
@@ -7590,7 +7590,7 @@
       {
         "path": "src/components/studio/remix/RenameBox.tsx",
         "domain": "studio",
-        "lines": 52,
+        "lines": 55,
         "components": [
           "RenameBox"
         ]
@@ -8348,7 +8348,7 @@
       },
       {
         "path": "src/lib/words/studio.ts",
-        "lines": 1309
+        "lines": 1311
       },
       {
         "path": "src/lib/words/voice.ts",
@@ -8796,7 +8796,7 @@
     {
       "path": "src/lib/words/studio.ts",
       "language": "typescript",
-      "prodLines": 1309,
+      "prodLines": 1311,
       "testLines": 0,
       "tier": "over_1000"
     },
