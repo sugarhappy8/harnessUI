@@ -2159,7 +2159,8 @@ for (const screen of SCREENS) if (screen.id.startsWith("c2-")) NOT_STUDIO.add(sc
 // - v5-keys: the arrow keys on Unload, under its row (a build without it, the "before" run, goes
 //   on to the next model);
 // - v5-asks: Enter on Unload while a reply is being written (the mock's `model_busy` says one is),
-//   so the app asks first.
+//   so the app asks first;
+// - v5-header-asks: the same question from the header's menu (also in a "before" run).
 // With --strict the run notes an Unload cut off at the window's edge or missed by the arrow keys,
 // and a menu that scrolls sideways. `--only 'v5-*'` takes them all. Not Studio's own screens: no
 // body-share rule.
@@ -2218,6 +2219,21 @@ const V5_SCREENS = [
       await settle(page, 500);
     },
   },
+  {
+    id: "v5-header-asks",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      // A narrow header folds its model line, and the menu, behind its "Model ready" button.
+      const menu = page.getByRole("button", { name: "Model menu" }).first();
+      if (!(await menu.isVisible())) await page.getByRole("button", { name: "Model ready" }).click();
+      await menu.click();
+      await page.getByRole("menuitem", { name: /Unload to free memory/ }).click();
+      await page.getByText("A reply is being written.").waitFor({ timeout: 4000 });
+      await settle(page, 500);
+    },
+  },
 ];
 for (const state of V5_SCREENS) {
   for (const size of TALK_SIZES) {
@@ -2227,7 +2243,7 @@ for (const state of V5_SCREENS) {
       viewport: size.viewport,
       run: async (page) => {
         await state.run(page);
-        if (state.id !== "v5-asks") await checkModelMenu(page);
+        if (!state.id.endsWith("asks")) await checkModelMenu(page);
       },
     });
   }
