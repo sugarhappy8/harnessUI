@@ -430,6 +430,18 @@ download held (`e83-browser-downloading-*`), once it is done (`e83-browser-done-
 current build (`e83-browser-current-*`), at 1200x800, 1024x768 and 720x480: `--only 'e83-*'`. A
 build without the button (a "before" run) shows its own paragraph about the newer build instead.
 
+## Usage and speed (1.1.0)
+
+*Settings → Diagnostics → Usage and speed* counts what the models have written. The mock answers more
+models the further back it looks: three in the last 30 days, five for all time (one that recorded no
+numbers, and the replies that name no model). `?usage=many` adds eighteen deleted models, more than
+the table's box holds, `?usage=none` has nothing recorded, `?usage=slow` counts for four seconds each
+time and `?usage=fail` cannot count. The `v3-*` screens of `shoot.mjs` take the card at 1200x800,
+1024x768 and 720x480 (`--only 'v3-*'`): as it opens (`v3-usage`), all time (`v3-all`), and with each flag
+(`v3-many`, `v3-none`, `v3-slow`, `v3-fail`). With `--strict` a screen fails when the page scrolls
+sideways, the table is wider than its card or higher than the page, or many models do not scroll in
+their box.
+
 ## Archive in the chat list (1.1.0)
 
 A chat row's actions and the header's More menu archive a chat, and the chat list's **Archived** switch

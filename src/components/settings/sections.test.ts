@@ -37,6 +37,13 @@ describe("settings sections (0.6.0 B15)", () => {
     expect(tokenMatches).toEqual(expect.arrayContaining(["runtime", "endpoints", "huggingface"]));
   });
 
+  it("finds Usage and speed on Diagnostics (1.1.0 V3)", () => {
+    expect(matchSections("usage")).toEqual(["diagnostics"]);
+    expect(matchSections("tokens per")).toEqual(["diagnostics"]);
+    expect(matchSections("speed")).toEqual(["diagnostics"]);
+    expect(matchSections("statistics")).toEqual(["diagnostics"]);
+  });
+
   it("returns every page for an empty query and none for nonsense", () => {
     expect(matchSections("")).toEqual(SETTINGS_SECTIONS.map((s) => s.value));
     expect(matchSections("   ")).toEqual(SETTINGS_SECTIONS.map((s) => s.value));

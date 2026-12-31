@@ -1121,10 +1121,18 @@ export const CHATS: ChatSummary[] = [
   { id: 0, title: "Home router VLAN notes", updatedAt: now - 400 * 24 * 3600_000, snippet: null, pinnedAt: null },
 ];
 
+const usageFlag = params.get("usage");
+/** `?usage=many` (1.1.0 V3): eighteen more models, all deleted since, so the table is higher than its box. */
+const MANY_USED = ["Llama-3.1-8B", "Mistral-Nemo-12B", "Phi-4-mini", "SmolLM3-3B", "granite-4.0-tiny", "Qwen3-14B"].flatMap(
+  (name) => ["Q4_K_M", "Q5_K_M", "Q8_0"].map((quant) => `/home/me/old-models/${name}-${quant}.gguf`),
+);
+
 /** [1.1.0 V1] What the models have written, for `chat_usage_stats`: more models the further back it
  *  looks, one whose replies recorded no numbers, and replies that name no model. The totals are the
  *  sums of the rows, as the app's are. */
 export function chatUsage(sinceDays: number | null): ChatUsageStats {
+  // [1.1.0 V3] `?usage=none`: nothing recorded.
+  if (usageFlag === "none") return { replies: 0, promptTokens: 0, completionTokens: 0, thinkingMs: 0, models: [] };
   // The days since each was last used, and its row.
   const rows: [number, ChatUsageStats["models"][number]][] = [
     [0, { modelRef: `local:${MODEL_PATH}`, replies: 214, promptTokens: 612_480, completionTokens: 98_310, thinkingMs: 1_284_000, lastUsedAt: now - minutes(25), tokensPerSecond: 41.7 }],
@@ -1133,6 +1141,14 @@ export function chatUsage(sinceDays: number | null): ChatUsageStats {
     [40, { modelRef: null, replies: 4, promptTokens: 2_100, completionTokens: 890, thinkingMs: 0, lastUsedAt: now - 40 * 24 * 3600_000, tokensPerSecond: null }],
     [400, { modelRef: "remote:3:llama3.2", replies: 2, promptTokens: 0, completionTokens: 0, thinkingMs: 0, lastUsedAt: now - 400 * 24 * 3600_000, tokensPerSecond: null }],
   ];
+  if (usageFlag === "many") {
+    rows.push(
+      ...MANY_USED.map((path, i): (typeof rows)[number] => [
+        2,
+        { modelRef: `local:${path}`, replies: 40 - i, promptTokens: 9_000 - 300 * i, completionTokens: 800 - 30 * i, thinkingMs: 0, lastUsedAt: now - 48 * 3600_000, tokensPerSecond: 60 - 2.3 * i },
+      ]),
+    );
+  }
   const models = rows
     .filter(([days]) => sinceDays === null || days < sinceDays)
     .map(([, row]) => row);

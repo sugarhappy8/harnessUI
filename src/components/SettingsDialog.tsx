@@ -42,6 +42,7 @@ import { SameCallLimit } from "./settings/SameCallLimit";
 import { StudioSettings } from "./settings/StudioSettings";
 import { VoiceSettings } from "./settings/VoiceSettings";
 import { DiskSettings } from "./settings/DiskSettings";
+import { UsageStats } from "./settings/UsageStats";
 import { LibrarySettings } from "./settings/LibrarySettings";
 import { ScheduleSettings } from "./settings/ScheduleSettings";
 import { QuickAskSettings } from "./settings/QuickAskSettings";
@@ -1044,7 +1045,7 @@ function SettingsBody(props: {
         <Tabs.Content value="otherApps" className="tab-enter"><Page section="otherApps"><OtherApps /></Page></Tabs.Content>
         <Tabs.Content value="audit" className="tab-enter"><Page section="audit"><AuditLogView /></Page></Tabs.Content>
         <Tabs.Content value="network" className="tab-enter"><Page section="network"><NetworkContacts /></Page></Tabs.Content>
-        <Tabs.Content value="diagnostics" className="tab-enter"><Page section="diagnostics"><Diagnostics /><Benchmarks /></Page></Tabs.Content>
+        <Tabs.Content value="diagnostics" className="tab-enter"><Page section="diagnostics"><Diagnostics /><UsageStats /><Benchmarks /></Page></Tabs.Content>
       </div>
     </Tabs.Root>
   );
