@@ -194,6 +194,21 @@ describe("archiving from a row", () => {
     expect(document.activeElement).toBe(box);
   });
 
+  // The next row moves up under the pointer, so the second press of a double press is on it.
+  it("archives one chat for a double press, and others again after it", async () => {
+    show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Archive Alpha" }), { detail: 1 });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Archive Beta" }), { detail: 2 });
+    });
+    expect(setChatArchived.mock.calls).toEqual([[1, true]]);
+    // A later press, or a key press (which counts none), archives as before.
+    await press("Archive Beta");
+    expect(setChatArchived).toHaveBeenLastCalledWith(2, true);
+  });
+
   it("says why a chat could not be archived, and keeps its row", async () => {
     setChatArchived.mockRejectedValueOnce({ code: "storage", message: "No.", nextStep: "", details: "" });
     show();

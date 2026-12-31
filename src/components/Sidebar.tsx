@@ -523,7 +523,12 @@ export function Sidebar(props: {
                 type="button"
                 aria-label={showArchived ? ARCHIVE_WORDS.unarchiveChat(c.title) : ARCHIVE_WORDS.archiveChat(c.title)}
                 className={ICON_BUTTON}
-                onClick={() => archiveChat(c, rowKey)}
+                onClick={(e) => {
+                  // The next row moves up under the pointer, so the second press of a double press
+                  // is on it: only the first counts (a key press counts none).
+                  if (e.detail > 1) return;
+                  archiveChat(c, rowKey);
+                }}
               >
                 {showArchived ? <ArchiveRestore size={13} aria-hidden /> : <Archive size={13} aria-hidden />}
               </button>
