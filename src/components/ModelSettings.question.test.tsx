@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { KeyboardEventHandler } from "react";
 import type { RuntimeStatus } from "../lib/types";
 
 // The question asked before what is loaded changes (0.0.6 D3), as its host shows it.
@@ -140,10 +141,12 @@ describe("the question: a key still held as the focus goes back (1.1.0 V5)", () 
   // A button is pressed by the key's default action: a prevented repeat presses nothing.
   const repeat = (target: Element, key = "Enter") => fireEvent.keyDown(target, { key, repeat: true });
 
-  async function show() {
+  async function show(onKeyDown?: KeyboardEventHandler) {
     const view = render(
       <>
-        <button type="button">Opener</button>
+        <button type="button" onKeyDown={onKeyDown}>
+          Opener
+        </button>
         <QuestionHost />
       </>,
     );
@@ -161,10 +164,17 @@ describe("the question: a key still held as the focus goes back (1.1.0 V5)", () 
   }
 
   it("does not press the opener until the key is let go, and lets a press of its own work", async () => {
-    const { opener } = await show();
+    // The opener also has a handler of its own, as the header's Model menu has: Radix opens it on
+    // Enter or Space unless the key was stopped first. So the guard must act before that handler
+    // does, which a listener in the bubble phase does not.
+    const acted = vi.fn();
+    const { opener } = await show((e) => {
+      if (!e.defaultPrevented) acted(e.key);
+    });
     await answeredFrom(opener);
     expect(repeat(opener)).toBe(false);
     expect(repeat(opener, " ")).toBe(false);
+    expect(acted).not.toHaveBeenCalled();
     expect(repeat(opener, "Tab")).toBe(true);
     // Another key let go, such as the Tab that reached the answer, is not the held one.
     fireEvent.keyUp(opener, { key: "Tab" });
@@ -174,6 +184,7 @@ describe("the question: a key still held as the focus goes back (1.1.0 V5)", () 
     // A key let go before the focus was back sends no keyup here: a new press works all the same.
     await answeredFrom(opener);
     expect(fireEvent.keyDown(opener, { key: "Enter" }), "a press of its own").toBe(true);
+    expect(acted).toHaveBeenLastCalledWith("Enter");
     expect(repeat(opener), "after a press of its own").toBe(true);
   });
 
