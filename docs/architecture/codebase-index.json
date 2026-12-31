@@ -7,8 +7,8 @@
     "tauriCommandCount": 464,
     "registeredTauriCommandCount": 464,
     "storeCount": 22,
-    "componentFileCount": 238,
-    "frontendTestFiles": 294,
+    "componentFileCount": 240,
+    "frontendTestFiles": 296,
     "oversizedOver1000": 88,
     "oversizedOver2000": 17
   },
@@ -5358,12 +5358,14 @@
       },
       {
         "path": "src/store/remix.ts",
-        "lines": 862,
+        "lines": 929,
         "exports": [
+          "bibleChanged",
           "buildRemixPlanPrompt",
           "clipText",
           "composeRemixPrompt",
           "matchingRemixModels",
+          "mentionLeftBehind",
           "useActiveRemixProject",
           "useRemix"
         ]
@@ -7255,7 +7257,7 @@
       {
         "path": "src/components/studio/EngineLine.tsx",
         "domain": "studio",
-        "lines": 157,
+        "lines": 200,
         "components": [
           "EngineLine"
         ]
@@ -7545,6 +7547,14 @@
         ]
       },
       {
+        "path": "src/components/studio/remix/BibleQuestion.tsx",
+        "domain": "studio",
+        "lines": 65,
+        "components": [
+          "BibleQuestion"
+        ]
+      },
+      {
         "path": "src/components/studio/remix/GalleryPickerDialog.tsx",
         "domain": "studio",
         "lines": 222,
@@ -7556,7 +7566,7 @@
       {
         "path": "src/components/studio/remix/IngredientsBin.tsx",
         "domain": "studio",
-        "lines": 336,
+        "lines": 459,
         "components": [
           "IngredientsBin"
         ]
@@ -7572,9 +7582,17 @@
       {
         "path": "src/components/studio/remix/RemixView.tsx",
         "domain": "studio",
-        "lines": 436,
+        "lines": 564,
         "components": [
           "RemixView"
+        ]
+      },
+      {
+        "path": "src/components/studio/remix/RenameBox.tsx",
+        "domain": "studio",
+        "lines": 52,
+        "components": [
+          "RenameBox"
         ]
       },
       {
@@ -8330,7 +8348,7 @@
       },
       {
         "path": "src/lib/words/studio.ts",
-        "lines": 1293
+        "lines": 1309
       },
       {
         "path": "src/lib/words/voice.ts",
@@ -8343,7 +8361,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 294,
+    "frontendUnitCount": 296,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -8776,6 +8794,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/lib/words/studio.ts",
+      "language": "typescript",
+      "prodLines": 1309,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "src/store/app.ts",
       "language": "typescript",
       "prodLines": 1300,
@@ -8794,13 +8819,6 @@
       "language": "rust",
       "prodLines": 1297,
       "testLines": 2,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/lib/words/studio.ts",
-      "language": "typescript",
-      "prodLines": 1293,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
