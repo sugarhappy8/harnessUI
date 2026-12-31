@@ -429,11 +429,12 @@ A chat row's actions and the header's More menu archive a chat, and the chat lis
 shows the archived ones. The `v2-*` screens of `shoot.mjs` take these at 1200x800, 1024x768 and
 720x480 (`--only 'v2-*'`): a row's actions with Archive (`v2-row`; `v2-project-row` with `?projects=1`,
 where a row has five buttons), the More menu (`v2-more`, and `v2-archived-more` for an archived chat,
-with Unarchive), the switch once a chat is archived (`v2-switch`), and the archived view: the list
-(`v2-archived`), a row's Unarchive (`v2-archived-row`), a search (`v2-archived-search`) and none left
-(`v2-archived-empty`). Each screen archives through the page's own buttons. With `--strict` a screen
-fails when the switch or a row's actions are cut off, a row's actions cover its title, the search
-box's hint is cut off, or, after a row went, the focus is not where it should be.
+with Unarchive), the switch once a chat is archived (`v2-switch`), the list with every chat
+archived (`v2-all-archived`), and the archived view: the list (`v2-archived`), a row's Unarchive
+(`v2-archived-row`), a search (`v2-archived-search`) and none left (`v2-archived-empty`). Each screen
+archives through the page's own buttons. With `--strict` a screen fails when the switch or a row's
+actions are cut off, a row's actions cover its title, the search box's hint is cut off, the list with
+every chat archived does not say so, or, after a row went, the focus is not where it should be.
 
 ## Run it
 

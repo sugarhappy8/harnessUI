@@ -2296,6 +2296,25 @@ const V2_SCREENS = [
     },
   },
   {
+    // Every chat archived, one at a time by its row's own button: the list says so (and not that
+    // there are none), the switch leads to them and the focus is on New chat.
+    id: "v2-all-archived",
+    run: async (page) => {
+      await open(page, "");
+      // (A window under 800 px starts with the list folded.)
+      await showList(page);
+      const rows = page.locator("[data-chat-row]");
+      while (await rows.count()) await v2Archive(page, await rows.first().locator("span > span").first().textContent());
+      await page.getByRole("switch", { name: "Archived" }).waitFor();
+      if (STRICT) {
+        await page.getByText("All chats are archived.").waitFor({ timeout: 3000 });
+        const newChat = page.getByRole("button", { name: "New chat", exact: true });
+        if (!(await newChat.evaluate((el) => el === document.activeElement))) throw new Error("the focus should be on New chat");
+      }
+      await v2Check(page);
+    },
+  },
+  {
     id: "v2-archived-more",
     run: async (page) => {
       await open(page, "");
