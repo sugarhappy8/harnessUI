@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "../lib/testing/renderWithUi";
 import type { ChatSummary, Project } from "../lib/types";
 
@@ -106,6 +106,26 @@ describe("Projects UI (0.6.5 C3.4)", () => {
     expect(screen.getByText("Project 100")).toBeTruthy();
     expect(document.querySelectorAll("[data-proj-chat]")).toHaveLength(5);
     expect(screen.getByRole("button", { name: PROJECT_WORDS.showAll(7) })).toBeTruthy();
+  });
+
+  // [1.1.0 V5] The key that chose a row can still be held as its dialog opens on Cancel.
+  it("closes neither dialog of a project's menu with the held key that opened it", async () => {
+    for (const [row, role] of [[PROJECT_WORDS.editProject, "dialog"], [PROJECT_WORDS.deleteProject, "alertdialog"]] as const) {
+      useProjects.setState({ projects: makeProjects(1), loaded: true, allChatsByProject: {}, dialog: null });
+      const view = render(
+        <>
+          <ProjectList chats={[]} renderChatRow={() => null} />
+          <ProjectDialog />
+        </>,
+      );
+      fireEvent.keyDown(screen.getByRole("button", { name: "Project options for Project 1" }), { key: "Enter" });
+      fireEvent.click(screen.getByRole("menuitem", { name: row }));
+      const dialog = await screen.findByRole(role);
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getAllByRole("button", { name: "Cancel" })[0]));
+      await waitFor(() => expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true }), row).toBe(false));
+      expect(fireEvent.keyDown(document.activeElement!, { key: "Enter" }), row).toBe(true);
+      view.unmount();
+    }
   });
 
   it("offers Show all while chats of a project are missing from the newest ones, also when none of them is there", async () => {

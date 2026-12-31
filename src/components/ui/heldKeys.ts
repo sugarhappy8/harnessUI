@@ -16,7 +16,8 @@ function end() {
 
 /** From now on repeats of Enter and Space press nothing, until the key is let go, a new press of one
  *  of them (which works), or the window losing the focus (no keyup comes then). Returns what ends it
- *  early. */
+ *  early. A dialog that a key can open calls it as `onOpenAutoFocus`: Radix then focuses its first
+ *  button, its Close, which the held key would press. */
 export function ignoreHeldKeys(): () => void {
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("keyup", onKey, true);

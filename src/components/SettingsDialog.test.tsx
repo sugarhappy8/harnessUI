@@ -98,6 +98,16 @@ async function open(initialTab = "skills", onOpenChange: (open: boolean) => void
 describe("Settings: the section list stays inside the dialog and scrolls", () => {
   afterEach(() => cleanup());
 
+  // [1.1.0 V5] The Enter on the Settings button, or on a menu's row, can still be held as the dialog
+  // opens on its Close.
+  it("is not closed by the held key that opened it, only by a press of its own", async () => {
+    await open();
+    const close = screen.getByRole("button", { name: "Close settings" });
+    expect(document.activeElement).toBe(close);
+    for (const key of ["Enter", " "]) expect(fireEvent.keyDown(close, { key, repeat: true }), key).toBe(false);
+    expect(fireEvent.keyDown(close, { key: "Enter" })).toBe(true);
+  });
+
   it("bounds the dialog to the window's height", async () => {
     const dialog = await open();
     // Tall enough for the dialog at the default window size (1200 x 800). In a shorter

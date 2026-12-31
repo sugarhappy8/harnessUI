@@ -534,7 +534,10 @@ export function ModelSettings(props: {
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 flex max-h-[88vh] w-[34rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
+        <Dialog.Content
+          onOpenAutoFocus={ignoreHeldKeys}
+          className="fixed top-1/2 left-1/2 flex max-h-[88vh] w-[34rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
+        >
           <div className="dialog-bar flex items-start justify-between gap-3 rounded-t-2xl px-5 py-3">
             <div className="min-w-0">
               <Dialog.Title className="text-title">Settings for this model</Dialog.Title>
