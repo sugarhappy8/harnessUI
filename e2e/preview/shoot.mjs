@@ -83,10 +83,12 @@ async function showList(page) {
 }
 
 /** Opens a chat from the chat list. A chat's row is its own button; its Rename and Delete
- *  buttons are named after the chat too, so the row is found by its `data-chat-row`. */
+ *  buttons are named after the chat too, so the row is found by its `data-chat-row`. It is pressed
+ *  near its left edge: with `?projects=1` a row has five buttons, and once they show the middle of
+ *  the row is one of them. */
 async function openChat(page, title) {
   await showList(page);
-  await page.locator("[data-chat-row]", { hasText: title }).click();
+  await page.locator("[data-chat-row]", { hasText: title }).click({ position: { x: 24, y: 14 } });
 }
 
 /** Studio's middle column scrolled to its top (the card stream opens at its bottom). */
