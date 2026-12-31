@@ -134,6 +134,12 @@ chat: `?chats=500` has none, and `?chats=700` loses its row at the first press. 
 'a6-*'` shoots it: the end of the list as Windows and as a Mac, and the list after two presses,
 when the row is gone.
 
+A search in the chats (1.1.0), from the list's box or the command palette (Ctrl+P), looks in the
+titles and in the messages of the chats named above. `?chatsearch=slow` answers it after three
+seconds and `?chatsearch=fail` with an error. `shoot.mjs --only 'v4-*'` shoots the palette at the
+three sizes: the open chat's actions, what a search finds, the search under way and failed, the
+personas (`?personas=1`) and the dialogs it opens.
+
 Studio's engine (1.1.0): `?engine=missing|partial|downloading|unpacking` draws the Windows engine
 pack in that state (30 MB to download), which a Mac never has; Cancel in the preview ends the
 download with no error.
