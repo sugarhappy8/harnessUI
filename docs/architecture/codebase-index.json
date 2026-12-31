@@ -6446,7 +6446,7 @@
       {
         "path": "src/components/RuntimeIndicator.tsx",
         "domain": "components",
-        "lines": 1064,
+        "lines": 1066,
         "components": [
           "RuntimeIndicator"
         ]
@@ -8965,17 +8965,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/RuntimeIndicator.tsx",
+      "language": "typescript",
+      "prodLines": 1066,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/agent/src/cloud.rs",
       "language": "rust",
       "prodLines": 1064,
       "testLines": 924,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/RuntimeIndicator.tsx",
-      "language": "typescript",
-      "prodLines": 1064,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
