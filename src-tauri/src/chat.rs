@@ -620,11 +620,20 @@ pub async fn count_chats(
     archived: Option<bool>,
 ) -> AppResult<u64> {
     crate::commands::only_main_window(window.label())?;
-    Ok(if archived.unwrap_or(false) {
-        state.store.count_archived_chats().await?
+    Ok(counted_chats(&state.store, archived).await?)
+}
+
+/// What `count_chats` answers with: the number of the chats [`listed_chats`] lists for the same
+/// `archived`, without a search, a project or a limit.
+async fn counted_chats(
+    store: &store::Store,
+    archived: Option<bool>,
+) -> Result<u64, store::StoreError> {
+    if archived.unwrap_or(false) {
+        store.count_archived_chats().await
     } else {
-        state.store.count_chats(false).await?
-    })
+        store.count_chats(false).await
+    }
 }
 
 /// [1.1.0 V1] What the models have written in the last `since_days` days, or ever: replies,
@@ -1640,6 +1649,26 @@ mod tests {
         // The limit holds for the archived list as it does for the other.
         let one = listed_chats(&store, None, Some(1), None, Some(true)).await;
         assert_eq!(one.unwrap().len(), 1);
+    }
+
+    /// [1.1.0 V1] `count_chats` counts what `list_chats` lists: the chats not archived, or the
+    /// archived ones alone when asked.
+    #[tokio::test]
+    async fn the_count_is_of_the_archived_chats_when_asked() {
+        let store = store::Store::open_in_memory().unwrap();
+        for archived in [false, false, false, true] {
+            let id = store.create_chat(store::NewChat::default()).await.unwrap();
+            let patch = store::ChatPatch {
+                archived: Some(archived),
+                ..Default::default()
+            };
+            store.update_chat(id, patch).await.unwrap();
+        }
+        for (archived, count) in [(None, 3), (Some(false), 3), (Some(true), 1)] {
+            assert_eq!(counted_chats(&store, archived).await.unwrap(), count);
+            let listed = listed_chats(&store, None, None, None, archived).await;
+            assert_eq!(listed.unwrap().len() as u64, count, "{archived:?}");
+        }
     }
 
     /// [1.1.0 V1] The list's row and the chat both say whether the chat is archived.
