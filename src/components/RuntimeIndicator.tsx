@@ -199,9 +199,10 @@ const QUIET_MORE_BUTTON =
  *  in the header's control height, with a border and the surface, as Thinking's box. */
 const LOAD_BUTTON = `${HEADER_CONTROL} border border-border bg-surface px-2.5`;
 const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop";
-/** [1.1.0 V5] An Enter or Space held down presses nothing on a Model menu's button or rows: the
- *  press that opens the menu repeats on its first row (Reload, or Unload), and one that picks a row
- *  repeats on the button the focus goes back to. A new press works at once. */
+/** [1.1.0 V5] An Enter or Space held down presses nothing on a Model menu's button or rows, or in
+ *  the narrow header's popover: the press that opens the menu repeats on its first row (Reload, or
+ *  Unload), one that picks a row repeats on the button the focus goes back to, and one on the status
+ *  chip repeats on Load, which the popover gives the focus. A new press works at once. */
 function ignoreRepeats(e: KeyboardEvent) {
   if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
 }
@@ -439,6 +440,7 @@ function StatusChip(props: {
           sideOffset={6}
           aria-label={HEADER.status.title}
           className="enter z-50 rounded-xl border border-border bg-surface p-2 text-sm shadow-pop"
+          onKeyDownCapture={ignoreRepeats}
         >
           <div className="@container w-[36rem] max-w-[calc(100vw-2rem)] space-y-2">
             {isLocal && <Status quiet={props.quiet} />}

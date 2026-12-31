@@ -1692,4 +1692,38 @@ describe("RuntimeIndicator: a held Enter or Space on the Model menu (1.1.0 V5)",
       vi.clearAllMocks();
     }
   });
+
+  // With nothing loaded, the popover gives Load the focus, so a key held on the chip repeats on
+  // Load. A browser clicks a button on a repeat of Enter; jsdom does not, so what is checked is
+  // that the repeat's default action (that click) is prevented.
+  it("presses no Load with a held key: the narrow header's popover after an idle unload", async () => {
+    useApp.setState({
+      runtime: status({
+        state: "stopped",
+        modelPath: null,
+        modelName: null,
+        unloadedPath: "/models/a.gguf",
+        unloadReason: { kind: "idle", minutes: 15 },
+      }),
+      detail: chat(A),
+      modelOptions: [],
+      generation: null,
+      error: null,
+    });
+    await act(async () =>
+      void render(
+        <UiProviders>
+          <RuntimeIndicator compact />
+        </UiProviders>,
+      ),
+    );
+    await click(screen.getByRole("button", { name: "Not loaded" }));
+    const load = screen.getByRole("button", { name: "Load" });
+    expect(document.activeElement).toBe(load);
+    for (const key of ["Enter", " "]) {
+      expect(fireEvent.keyDown(load, { key, repeat: true }), key).toBe(false);
+      // A press of its own is not stopped.
+      expect(fireEvent.keyDown(load, { key }), key).toBe(true);
+    }
+  });
 });
