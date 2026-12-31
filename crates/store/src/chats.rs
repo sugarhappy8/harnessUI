@@ -507,18 +507,45 @@ fn find_case_insensitive(hay: &str, needle: &str) -> Option<usize> {
 
 /// `text` in lower case, for [`find_lowered`].
 pub(crate) fn lowered(text: &str) -> Vec<char> {
-    text.chars().flat_map(char::to_lowercase).collect()
+    text.chars().flat_map(lowered_char).collect()
+}
+
+/// `c` in lower case, and as one letter with every other one that the FTS5 trigram index takes
+/// for the same: what the index finds, [`find_lowered`] must find too. The index has its own
+/// table for that, with a few letters that `to_lowercase` leaves alone, and it passes over a NUL.
+fn lowered_char(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase().filter(|c| *c != '\0').map(|c| match c {
+        'µ' => 'μ',
+        'ſ' => 's',
+        'ẛ' => 'ṡ',
+        'ς' => 'σ',
+        'ϐ' => 'β',
+        'ϑ' => 'θ',
+        'ϕ' => 'φ',
+        'ϖ' => 'π',
+        'ϰ' => 'κ',
+        'ϱ' => 'ρ',
+        'ϵ' => 'ε',
+        '\u{345}' | '\u{1fbe}' => 'ι',
+        '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
+        c => c,
+    })
 }
 
 /// Byte offset of the first occurrence in `hay`, in any case, of `needle` (from [`lowered`]).
 pub(crate) fn find_lowered(hay: &str, needle: &[char]) -> Option<usize> {
-    if needle.is_empty() {
+    let Some(&first) = needle.first() else {
         return Some(0);
-    }
-    hay.char_indices().map(|(i, _)| i).find(|&i| {
-        let mut rest = hay[i..].chars().flat_map(char::to_lowercase);
+    };
+    let at = hay.char_indices().find(|&(i, c)| {
+        // Most letters are not the first one of `needle`: the plain ones are passed over quickly.
+        if c.is_ascii() && c.to_ascii_lowercase() != first {
+            return false;
+        }
+        let mut rest = hay[i..].chars().flat_map(lowered_char);
         needle.iter().all(|n| rest.next() == Some(*n))
-    })
+    });
+    at.map(|(i, _)| i)
 }
 
 /// Up to about 100 characters of `text` around the first match of `query`, on one line.
@@ -1954,6 +1981,116 @@ mod tests {
         assert_eq!(search(&store, &all).await, [whole]);
         words.reverse();
         assert_eq!(search(&store, &words.join("  ")).await, [whole]);
+    }
+
+    /// [1.1.0 V1] A word past the 32 that go to the index is found wherever the index would have
+    /// found it: the letters that only the index takes for one are one there too.
+    #[tokio::test]
+    async fn a_left_over_word_is_found_as_the_index_finds_it() {
+        let long: Vec<String> = (0..MAX_INDEX_WORDS)
+            .map(|n| format!("lighthouse{n:02}"))
+            .collect();
+        for (typed, written) in [
+            ("ΤΗΣ", "της"),
+            ("ΠΩΣ", "πως"),
+            ("πως", "ΠΩΣ"),
+            ("5µs", "5μs"),
+            ("sun", "ſun"),
+            ("ferry", "fer\0ry"),
+        ] {
+            let store = Store::open_in_memory().expect("open");
+            let text = format!("{} {written}", long.join(" "));
+            let id = chat_with(&store, "a", &[&text]).await;
+            for others in [&long[1..], &long[..]] {
+                let query = format!("{} {typed}", others.join(" "));
+                let found = search(&store, &query).await;
+                assert_eq!(found, [id], "{typed} and {} words", others.len());
+            }
+        }
+    }
+
+    /// [1.1.0 V1] The characters up to U+1FFFF but the Chinese and Korean ones and those for
+    /// private use: every letter that has a case is among them.
+    #[tokio::test]
+    async fn letters_that_are_one_in_the_index_are_one_in_the_check() {
+        let letters = ('\0'..='\u{33ff}')
+            .chain('\u{a000}'..='\u{abff}')
+            .chain('\u{f900}'..='\u{1ffff}');
+        check_the_letters_of_the_index(letters.collect()).await;
+    }
+
+    /// [1.1.0 V1] ...and every character there is. For a new version of SQLite or Rust.
+    #[tokio::test]
+    #[ignore = "takes about ten seconds; run with --ignored"]
+    async fn characters_that_are_one_in_the_index_are_one_in_the_check() {
+        check_the_letters_of_the_index(('\0'..=char::MAX).collect()).await;
+    }
+
+    /// Puts `letters` through the index of the bundled SQLite: those it takes for the same one,
+    /// or leaves out, must be the same, or left out, for `find_lowered`.
+    async fn check_the_letters_of_the_index(letters: Vec<char>) {
+        let store = Store::open_in_memory().expect("open");
+        let mut left_out: HashSet<char> = letters.iter().copied().collect();
+        let folded: Vec<(u32, String)> = store
+            .call(move |conn| {
+                let tx = conn.transaction()?;
+                {
+                    // One row for each character, which makes one trigram: "ab" and the character.
+                    let mut add =
+                        tx.prepare("INSERT INTO messages_fts(rowid, search_text) VALUES (?1, ?2)")?;
+                    for c in letters {
+                        add.execute(params![u32::from(c), format!("ab{c}")])?;
+                    }
+                }
+                tx.execute_batch(
+                    "CREATE VIRTUAL TABLE temp.trigrams \
+                     USING fts5vocab('main', 'messages_fts', 'instance')",
+                )?;
+                let mut stmt = tx.prepare("SELECT doc, term FROM temp.trigrams")?;
+                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(rows.collect::<Result<_, _>>()?)
+            })
+            .await
+            .expect("trigrams");
+
+        let mut same: HashMap<String, Vec<char>> = HashMap::new();
+        for (code, trigram) in folded {
+            let c = char::from_u32(code).expect("a character");
+            left_out.remove(&c);
+            same.entry(trigram).or_default().push(c);
+        }
+        assert_eq!(same["abσ"].len(), 3, "{:?}", same["abσ"]);
+
+        let mut missed: Vec<String> = left_out
+            .iter()
+            .filter(|c| find_case_insensitive(&format!("a{c}b"), "ab").is_none())
+            .map(|c| format!("{c:?} is left out"))
+            .collect();
+        for letters in same.values() {
+            for other in &letters[1..] {
+                let (one, other) = (letters[0].to_string(), other.to_string());
+                if find_case_insensitive(&one, &other) != Some(0)
+                    || find_case_insensitive(&other, &one) != Some(0)
+                {
+                    missed.push(format!("{one:?} is {other:?}"));
+                }
+            }
+        }
+        missed.sort_unstable();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    /// [1.1.0 V1] A snippet is cut from the text as it was written, also after letters that take
+    /// more or fewer bytes in lower case.
+    #[test]
+    fn a_snippet_is_cut_right_after_letters_that_change_their_length() {
+        let before = "\u{212A}\u{212B}İẞſ\u{1FBE}\u{0345}Ⱥϐϵẛ".repeat(20);
+        let text = format!("{before} πως {}", "ẞİ".repeat(100));
+        assert_eq!(find_case_insensitive(&text, "ΠΩΣ"), text.find("πως"));
+        let start = before.char_indices().rev().nth(28).expect("long").0;
+        let expected = format!("…{} πως {}…", &before[start..], "ẞİ".repeat(33));
+        assert_eq!(snippet(&text, "ΠΩΣ"), expected);
+        assert_eq!(search_snippet(&text, "zebra ΠΩΣ"), expected);
     }
 
     /// [1.1.0 V1] The snippet is of the newest message that holds every word.
