@@ -29,6 +29,7 @@ const OTHER = "local:/m/other.gguf";
 const CLOUD = "remote:3:claude-opus-5-5";
 const NETWORK = "remote:4:llama";
 const COMPUTER = "remote:7:harnessui-local";
+const HERE = "remote:33:qwen3";
 
 const option = (ref: string, more: Partial<ModelOption> = {}) =>
   ({ ref, label: ref, source: "local", contextLength: null, ...more }) as ModelOption;
@@ -36,6 +37,8 @@ const option = (ref: string, more: Partial<ModelOption> = {}) =>
 const cloud = option(CLOUD, { label: "Claude Opus 5.5 · Anthropic", source: "provider", place: "internet" });
 const network = option(NETWORK, { label: "llama · Server", source: "provider", place: "localNetwork" });
 const computer = option(COMPUTER, { label: "Qwen3 8B — on Desk", source: "computer", computerName: "Desk" });
+/** One that another app on this computer serves (Ollama, LM Studio). */
+const here = option(HERE, { label: "qwen3 · Ollama", source: "provider", place: "thisComputer" });
 const openChatOn = (modelRef: string) => ({ detail: { chat: { id: 3, modelRef } } as never });
 /** The personas the app has stored, by id, and the models it lists. */
 const stored = new Map<string, SavedPrompt>();
@@ -257,11 +260,35 @@ describe("starting a persona", () => {
     });
   });
 
+  // [1.1.0 V7] An endpoint's address may be this computer's, which another model of it still tells.
+  describe("a persona whose gone model another app on this computer served", () => {
+    const GONE = "remote:33:gone";
+    it.each([
+      ["the loaded model, not the open chat's in the cloud", openChatOn(CLOUD), [cloud, here, option(LOADED)], LOADED],
+      ["that app's other model, not the one in the cloud listed first", { runtime: null }, [cloud, here, option(LOADED)], HERE],
+      ["that app's other model, not those elsewhere, with no local one", { runtime: null }, [computer, network, here], HERE],
+      ["the open chat's model when it runs here too", openChatOn(HERE), [here, option(LOADED)], HERE],
+    ])("takes %s", async (_, state, models, taken) => {
+      useApp.setState({ modelOptions: models, ...state });
+      listed = models;
+      await startPersona(persona({ modelRef: GONE }), "w");
+      expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", taken);
+    });
+
+    it("takes none that runs elsewhere when the list cannot be read here", async () => {
+      ipcMock.listModelOptions.mockRejectedValue(new Error("no list"));
+      useApp.setState({ runtime: null, modelOptions: [cloud, option(GONE, { ...here, ref: GONE }), option(LOADED)], ...openChatOn(CLOUD) });
+      await startPersona(persona({ modelRef: GONE }), "w");
+      expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", LOADED);
+    });
+  });
+
   describe("a persona whose own model ran elsewhere and is gone", () => {
     const GONE = "remote:3:retired";
     const off = option("remote:8:harnessui-local", { source: "computer", computerName: "Loft", label: "Loft", disabledReason: "Can't be reached" });
     it.each([
       ["the open chat's model", openChatOn(CLOUD), [option(LOADED), cloud], CLOUD],
+      ["the open chat's model, whatever another endpoint serves on this computer", openChatOn(CLOUD), [here, option(LOADED), cloud], CLOUD],
       ["the loaded model with no chat open", {}, [cloud, option(LOADED)], LOADED],
       ["the first one listed with nothing loaded", { runtime: null }, [network, option(LOADED)], NETWORK],
       ["the next one when the first computer cannot be reached", { runtime: null }, [off, computer], COMPUTER],
@@ -279,7 +306,7 @@ describe("starting a persona", () => {
       ["in the cloud", cloud, "Claude Opus 5.5 · Anthropic, which runs in the cloud."],
       ["on the network", network, "llama · Server, which runs on your network."],
       ["on a paired computer", computer, "Qwen3 8B — on Desk."],
-      ["on this computer, through another app", { ...network, place: "thisComputer" as const }, "llama · Server."],
+      ["on this computer, through another app", here, "qwen3 · Ollama."],
       ["on this computer", option(LOADED, { label: "gemma-4.gguf", friendlyName: "Gemma 4" }), "Gemma 4."],
       ["in the cloud under a name that turns the text around", { ...cloud, label: "x\u202Ey" }, "x\\u{202E}y, which runs in the cloud."],
     ])("names the model taken when it runs %s", async (_, taken, words) => {

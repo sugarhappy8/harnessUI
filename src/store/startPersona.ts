@@ -97,16 +97,26 @@ async function start(persona: SavedPrompt, text: string): Promise<number | null>
  *   store's list may still name other models that are gone. The store's list stands in for a list
  *   that could not be read.
  * - For a model that ran elsewhere, the one a new chat would take of those.
- * - For a model of this computer, only another one here, the loaded one first. With none the person
- *   picks: what they write for a local model goes to no other computer unasked.
+ * - For a model file of this computer, only another one, the loaded one first.
+ * - [1.1.0 V7] For a model that another app on this computer served (an endpoint at this computer's
+ *   address, such as Ollama), the one a new chat would take of those that run on this computer. The
+ *   list says where an endpoint is while it still has another model there; with none left there,
+ *   the gone one counts as one that ran elsewhere.
+ *
+ * With none the person picks: what they write for a model on this computer goes to no other
+ * computer unasked.
  */
 function modelInstead(own: string | null, listed: ModelOption[] | null): string | null {
   const state = useApp.getState();
   if (own === null) return newChatModel(state);
+  const options = listed ?? state.modelOptions;
   const local = own.startsWith("local:");
-  const others = (listed ?? state.modelOptions).filter(
-    (o) => o.ref !== own && !o.cantOpen && !o.disabledReason && (!local || o.ref.startsWith("local:")),
-  );
+  // "remote:<endpoint>:", which every model of the endpoint starts with.
+  const endpoint = /^remote:\d+:/.exec(own)?.[0];
+  const onThisComputer = (o: ModelOption) => o.place === "thisComputer";
+  const servedHere = endpoint !== undefined && options.some((o) => o.ref.startsWith(endpoint) && onThisComputer(o));
+  const allowed = (o: ModelOption) => o.ref.startsWith("local:") || (servedHere ? onThisComputer(o) : !local);
+  const others = options.filter((o) => o.ref !== own && !o.cantOpen && !o.disabledReason && allowed(o));
   const has = (ref: string | null | undefined) => others.some((o) => o.ref === ref);
   const loaded = `local:${state.runtime?.modelPath}`;
   return newChatModel({
