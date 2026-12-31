@@ -244,6 +244,19 @@ describe("archiving from a row", () => {
     expect(screen.queryByRole("button", { name: "Archive Alpha" })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "New chat" }));
   });
+
+  it("gives the focus on when the pressed row goes only with the project's own list", async () => {
+    const alpha = chat(1, "Alpha", { projectId: 4 });
+    const beta = chat(2, "Beta", { projectId: 4 });
+    show({ chats: [alpha, beta] }, [{ ...BOOK, chats: 2 }]);
+    act(() => useProjects.setState({ allChatsByProject: { 4: [alpha, beta] } }));
+    await press("Archive Alpha");
+    // The list is read first: the project's own list still holds Alpha, so its row stays.
+    expect(rowId(1)).not.toBeNull();
+    act(() => useProjects.setState({ allChatsByProject: { 4: [beta] } }));
+    expect(rowId(1)).toBeNull();
+    expect(document.activeElement).toBe(rowId(2));
+  });
 });
 
 describe("the archived view", () => {
