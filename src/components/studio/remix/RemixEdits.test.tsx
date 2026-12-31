@@ -503,7 +503,7 @@ describe("a visual bible with changes that are not saved", () => {
     await press(button("Delete project"));
     expect(screen.queryByRole("alertdialog", { name: "Save the changes to the visual bible?" })).toBeNull();
     const sure = deleteQuestion();
-    within(sure).getByText("The unsaved changes to its visual bible are deleted with it.");
+    within(sure).getByText("Unsaved changes to its visual bible are lost.");
     expect(within(sure).queryByRole("button", { name: /^(Save|Discard changes)$/ })).toBeNull();
     expect(sure.contains(document.activeElement)).toBe(true);
     expect(api.studioRemixDeleteProject).not.toHaveBeenCalled();
@@ -533,7 +533,7 @@ describe("a visual bible with changes that are not saved", () => {
   it("says nothing of the visual bible in the delete question when nothing is unsaved", async () => {
     await show();
     await press(button("Delete project"));
-    expect(within(deleteQuestion()).queryByText(/unsaved changes/)).toBeNull();
+    expect(within(deleteQuestion()).queryByText(/unsaved changes/i)).toBeNull();
   });
 
   it.each(["Cancel", "Escape"])("gives the focus back to the delete button after %s", async (how) => {
