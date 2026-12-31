@@ -362,6 +362,16 @@ describe("the archived view", () => {
     }
   });
 
+  it("drops a title box with its side of the list, so it does not come back half typed", async () => {
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Rename Past trip" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Chat title" }), { target: { value: "Half" } });
+    await leaveTheView();
+    act(() => useApp.setState({ showArchived: true, archivedChats: [PAST, OLD] }));
+    expect(screen.queryByRole("textbox", { name: "Chat title" })).toBeNull();
+    expect(rowOf("Past trip")).toBeTruthy();
+  });
+
   it("gives the focus after a delete to the next archived row, else to the switch", async () => {
     const deleteChat = vi.fn(async (id: number) => {
       useApp.setState({ archivedChats: (useApp.getState().archivedChats ?? []).filter((c) => c.id !== id) });
