@@ -1306,7 +1306,9 @@ export function Composer(props: {
                 }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  void submit();
+                  // [1.1.0 V7] Held down it repeats, also in a box it did not start in: the one
+                  // that chooses a persona in the "/" list would send its words in the new chat.
+                  if (!e.repeat) void submit();
                 }
               }}
               // [0.3.0 C3] It grows with the text, also with a long line that wraps (as Studio's
