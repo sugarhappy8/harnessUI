@@ -5370,7 +5370,7 @@
       },
       {
         "path": "src/store/startPersona.ts",
-        "lines": 93,
+        "lines": 110,
         "exports": [
           "startPersona"
         ]
@@ -6144,7 +6144,7 @@
       {
         "path": "src/components/Composer.tsx",
         "domain": "components",
-        "lines": 1629,
+        "lines": 1635,
         "components": [
           "Composer"
         ]
@@ -7206,7 +7206,7 @@
       {
         "path": "src/components/studio/ConfirmDialog.tsx",
         "domain": "studio",
-        "lines": 68,
+        "lines": 69,
         "components": [
           "ConfirmDialog"
         ]
@@ -8666,7 +8666,7 @@
     {
       "path": "src/components/Composer.tsx",
       "language": "typescript",
-      "prodLines": 1629,
+      "prodLines": 1635,
       "testLines": 0,
       "tier": "over_1000"
     },
