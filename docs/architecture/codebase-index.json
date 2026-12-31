@@ -902,8 +902,8 @@
       "purpose": "SQLite persistence actor (WAL mode), schema migrations, backup snapshots, FTS chat search, and OS keychain secrets.",
       "internalDeps": [],
       "fileCount": 30,
-      "prodLines": 17686,
-      "testLines": 14217,
+      "prodLines": 17714,
+      "testLines": 14333,
       "topModules": [
         {
           "path": "crates/store/src/actor.rs",
@@ -932,8 +932,8 @@
         },
         {
           "path": "crates/store/src/chats.rs",
-          "prodLines": 1143,
-          "testLines": 1599
+          "prodLines": 1171,
+          "testLines": 1715
         },
         {
           "path": "crates/store/src/config.rs",
@@ -8902,6 +8902,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/store/src/chats.rs",
+      "language": "rust",
+      "prodLines": 1171,
+      "testLines": 1715,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/tools/src/chapters.rs",
       "language": "rust",
       "prodLines": 1164,
@@ -8927,13 +8934,6 @@
       "language": "typescript",
       "prodLines": 1144,
       "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "crates/store/src/chats.rs",
-      "language": "rust",
-      "prodLines": 1143,
-      "testLines": 1599,
       "tier": "over_1000"
     },
     {
