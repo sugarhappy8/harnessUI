@@ -692,6 +692,20 @@ export const SAVED_PROMPT_WORDS = {
   tooLongForModel: "That attached item is too long for this model's memory.",
 } as const;
 
+// [1.1.0 V6] Deleting a saved prompt, and personas in the "+" menu and when they start.
+export const PERSONA_WORDS = {
+  /** Under the title of the question before a prompt is deleted (SAVED_PROMPT_WORDS.deleteConfirm). */
+  deleteBody: "It is removed from your saved prompts. This cannot be undone.",
+  /** The "+" menu's list of personas, and the line in it when there is none. */
+  menu: "Start a persona",
+  none: "No personas yet. Make one in Settings, Saved prompts.",
+  /** A persona's chat starts also when its model is gone or cannot be opened; then it says so. */
+  modelGone: (name: string) => `The model of “${name}” is no longer available, so this chat started without it.`,
+  modelGoneNext: "Edit the saved prompt to pick another model.",
+  modelCantOpen: (name: string) => `This version can't open the model of “${name}” yet.`,
+  modelCantOpenNext: "Pick another model for this chat, or edit the saved prompt.",
+} as const;
+
 // [0.6.5 C3] Projects.
 export const PROJECT_WORDS = {
   newProject: "New project",
