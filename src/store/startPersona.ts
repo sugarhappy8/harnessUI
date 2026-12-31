@@ -42,6 +42,8 @@ export function startPersona(persona: SavedPrompt, text: string): Promise<number
 }
 
 async function start(persona: SavedPrompt, text: string): Promise<number> {
+  // The chat on screen when it was chosen.
+  const from = useApp.getState().activeChatId;
   const model = persona.modelRef || null;
   // Asked of the app now: the store's list may be old.
   const listed = model === null ? null : await ipc.listModelOptions().catch(() => null);
@@ -55,8 +57,11 @@ async function start(persona: SavedPrompt, text: string): Promise<number> {
       : await ipc.startChatWithPrompt(persona.id, newChatModel(useApp.getState()));
   editDraft(chat.id, (d) => ({ ...d, text }));
   await useApp.getState().refreshChats();
+  // Another chat was opened while this one was made: it stays on screen. The persona's keeps its
+  // words, and nothing more is done.
+  if (useApp.getState().activeChatId !== from) return chat.id;
   await useApp.getState().openChat(chat.id);
-  // Another chat was opened meanwhile: this one keeps its words, and nothing more is done.
+  // So does one opened while the persona's was read.
   if (useApp.getState().activeChatId !== chat.id) return chat.id;
   focusMessageBox(chat.id, { caretAtEnd: true });
   if (gone) say(PERSONA_WORDS.modelGone(persona.name), PERSONA_WORDS.modelGoneNext);

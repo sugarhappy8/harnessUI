@@ -165,6 +165,17 @@ describe("starting a persona", () => {
     expect(ipcMock.startChatWithPrompt).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["its model is looked up", "it is made"])("leaves the screen to a chat opened while %s", async (when) => {
+    const openAnother = () => useApp.setState({ activeChatId: 5 });
+    if (when === "it is made") ipcMock.startChatWithPrompt.mockImplementation(async () => (openAnother(), { id: 9 }));
+    else ipcMock.listModelOptions.mockImplementation(async () => (openAnother(), [option(OTHER)]));
+    await expect(startPersona(persona(), "w")).resolves.toBe(9);
+    await later();
+    expect(useApp.getState().activeChatId).toBe(5);
+    expect(draftText(9)).toBe("w");
+    expect(pickModel).not.toHaveBeenCalled();
+  });
+
   it("loads nothing when another chat was opened meanwhile", async () => {
     useApp.setState({ openChat: async () => undefined });
     await startPersona(persona(), "w");
