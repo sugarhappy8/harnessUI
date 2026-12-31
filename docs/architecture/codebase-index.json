@@ -902,8 +902,8 @@
       "purpose": "SQLite persistence actor (WAL mode), schema migrations, backup snapshots, FTS chat search, and OS keychain secrets.",
       "internalDeps": [],
       "fileCount": 30,
-      "prodLines": 17714,
-      "testLines": 14333,
+      "prodLines": 17731,
+      "testLines": 14375,
       "topModules": [
         {
           "path": "crates/store/src/actor.rs",
@@ -932,8 +932,8 @@
         },
         {
           "path": "crates/store/src/chats.rs",
-          "prodLines": 1171,
-          "testLines": 1715
+          "prodLines": 1188,
+          "testLines": 1757
         },
         {
           "path": "crates/store/src/config.rs",
@@ -1248,8 +1248,8 @@
         "voice"
       ],
       "fileCount": 262,
-      "prodLines": 130591,
-      "testLines": 121422,
+      "prodLines": 130584,
+      "testLines": 121553,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1428,8 +1428,8 @@
         },
         {
           "path": "src-tauri/src/mcp_cmd.rs",
-          "prodLines": 2299,
-          "testLines": 1988
+          "prodLines": 2285,
+          "testLines": 2022
         },
         {
           "path": "src-tauri/src/mcp_oauth.rs",
@@ -1553,8 +1553,8 @@
         },
         {
           "path": "src-tauri/src/saved_prompts.rs",
-          "prodLines": 572,
-          "testLines": 345
+          "prodLines": 579,
+          "testLines": 442
         },
         {
           "path": "src-tauri/src/schedule.rs",
@@ -3344,7 +3344,7 @@
     {
       "name": "clear_chat_grants",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2279,
+      "line": 2265,
       "subsystem": "mcp_cmd",
       "registered": true
     },
@@ -3365,7 +3365,7 @@
     {
       "name": "list_project_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2046,
+      "line": 2032,
       "subsystem": "mcp_cmd",
       "registered": true
     },
@@ -3386,7 +3386,7 @@
     {
       "name": "mcp_server_log",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2291,
+      "line": 2277,
       "subsystem": "mcp_cmd",
       "registered": true
     },
@@ -3428,7 +3428,7 @@
     {
       "name": "set_chat_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2153,
+      "line": 2139,
       "subsystem": "mcp_cmd",
       "registered": true
     },
@@ -3442,14 +3442,14 @@
     {
       "name": "set_mcp_tool_pref",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2223,
+      "line": 2209,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "set_project_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2118,
+      "line": 2104,
       "subsystem": "mcp_cmd",
       "registered": true
     },
@@ -4009,42 +4009,42 @@
     {
       "name": "delete_saved_prompt",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 525,
+      "line": 528,
       "subsystem": "saved_prompts",
       "registered": true
     },
     {
       "name": "list_prompt_tools",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 544,
+      "line": 547,
       "subsystem": "saved_prompts",
       "registered": true
     },
     {
       "name": "list_saved_prompts",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 495,
+      "line": 498,
       "subsystem": "saved_prompts",
       "registered": true
     },
     {
       "name": "restore_starter_prompts",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 535,
+      "line": 538,
       "subsystem": "saved_prompts",
       "registered": true
     },
     {
       "name": "save_saved_prompt",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 504,
+      "line": 507,
       "subsystem": "saved_prompts",
       "registered": true
     },
     {
       "name": "start_chat_with_prompt",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 553,
+      "line": 556,
       "subsystem": "saved_prompts",
       "registered": true
     },
@@ -5372,7 +5372,7 @@
       },
       {
         "path": "src/store/startPersona.ts",
-        "lines": 110,
+        "lines": 105,
         "exports": [
           "startPersona"
         ]
@@ -8328,7 +8328,7 @@
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 1162
+        "lines": 1161
       },
       {
         "path": "src/lib/words/connect.ts",
@@ -8538,8 +8538,8 @@
     {
       "path": "src-tauri/src/mcp_cmd.rs",
       "language": "rust",
-      "prodLines": 2299,
-      "testLines": 1988,
+      "prodLines": 2285,
+      "testLines": 2022,
       "tier": "over_2000"
     },
     {
@@ -8914,6 +8914,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/store/src/chats.rs",
+      "language": "rust",
+      "prodLines": 1188,
+      "testLines": 1757,
+      "tier": "over_1000"
+    },
+    {
       "path": "src-tauri/src/studio/setup_plan.rs",
       "language": "rust",
       "prodLines": 1188,
@@ -8935,13 +8942,6 @@
       "tier": "over_1000"
     },
     {
-      "path": "crates/store/src/chats.rs",
-      "language": "rust",
-      "prodLines": 1171,
-      "testLines": 1715,
-      "tier": "over_1000"
-    },
-    {
       "path": "crates/tools/src/chapters.rs",
       "language": "rust",
       "prodLines": 1164,
@@ -8951,7 +8951,7 @@
     {
       "path": "src/lib/words/chat.ts",
       "language": "typescript",
-      "prodLines": 1162,
+      "prodLines": 1161,
       "testLines": 0,
       "tier": "over_1000"
     },
