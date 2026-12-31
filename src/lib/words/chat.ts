@@ -717,7 +717,6 @@ export const SAVED_PROMPT_WORDS = {
   mcpArgsPreview: "Preview",
   badBrace: "An opening brace { needs a matching } with 1 to 30 letters, digits or spaces. Write {{ for a literal brace.",
   tooManyBlanks: "A saved prompt can have at most 5 blanks.",
-  modelGone: "That model is no longer available. Edit the saved prompt to pick another model.",
   tooLongForModel: "That attached item is too long for this model's memory.",
 } as const;
 

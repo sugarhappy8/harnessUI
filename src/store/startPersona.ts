@@ -3,7 +3,7 @@
 // else, such as the command palette: it takes the prompt and its words, nothing of the message box,
 // and it shows the chat also when it is chosen in Studio or Voice.
 import * as ipc from "../lib/ipc";
-import type { Chat, ModelOption, SavedPrompt } from "../lib/types";
+import type { ModelOption, SavedPrompt } from "../lib/types";
 import { PERSONA_WORDS } from "../lib/words";
 import { newChatModel, toErrorInfo, useApp } from "./app";
 import { editDraft } from "./drafts";
@@ -25,8 +25,8 @@ let starts = 0;
  * - A local model it names that is not the loaded one is loaded as a pick in the model list loads
  *   it (`pickModel`): a model in use is asked about first, and Cancel keeps the chat and its words.
  * - A model that is gone, or that this version cannot open, does not keep the chat from starting:
- *   the app says so. (A gone model's persona that also chooses tools is refused by the app, which
- *   says why: only it can give a new chat those tools without changing the usual ones.)
+ *   the app says so. In place of a gone one the chat takes the model a new chat would, or none
+ *   when there is no other; its instructions and tools are the persona's either way.
  * - A call for a persona whose chat is still being made is the same press: one chat.
  *
  * The caller fills a prompt's blanks before. Resolves with the new chat's id once it is open (a
@@ -54,13 +54,9 @@ async function start(persona: SavedPrompt, text: string): Promise<number> {
   // Asked of the app now: the store's list may be old.
   const listed = model === null ? null : await ipc.listModelOptions().catch(() => null);
   const option = listed?.find((o) => o.ref === model);
-  const gone = listed !== null && option === undefined;
-  // The app refuses a persona whose model it does not list. Without a choice of tools the same
-  // chat can be made here.
-  const chat =
-    gone && !Array.isArray(persona.tools)
-      ? await chatWithout(persona, listed)
-      : await ipc.startChatWithPrompt(persona.id, newChatModel(useApp.getState()));
+  const chat = await ipc.startChatWithPrompt(persona.id, modelInstead(model, listed));
+  // The app looks the model up again as it makes the chat: its answer says which one was taken.
+  const gone = model !== null && chat.modelRef !== model;
   editDraft(chat.id, (d) => ({ ...d, text }));
   await useApp.getState().refreshChats();
   // Another persona was chosen, or another chat opened, while this chat was made: that one has the
@@ -80,15 +76,14 @@ async function start(persona: SavedPrompt, text: string): Promise<number> {
   return chat.id;
 }
 
-/** The chat of a persona whose model is gone: its instructions, on the model a new chat would take. */
-async function chatWithout(persona: SavedPrompt, listed: ModelOption[]): Promise<Chat> {
+/** The model a new chat would take now, for a persona without one or whose own is gone; never
+ *  `own` again, which the open chat or the list on screen may still name. */
+function modelInstead(own: string | null, listed: ModelOption[] | null): string | null {
   const state = useApp.getState();
-  let model = newChatModel(state);
-  // Not the gone model again, which the open chat may still name.
-  if (model === persona.modelRef) model = newChatModel({ ...state, detail: null, modelOptions: listed });
-  const chat = await ipc.createChat(model);
-  if (persona.systemPrompt?.trim()) await ipc.setSystemPrompt(chat.id, persona.systemPrompt);
-  return chat;
+  const model = newChatModel(state);
+  if (own === null || model !== own) return model;
+  const others = (listed ?? state.modelOptions).filter((o) => o.ref !== own);
+  return newChatModel({ ...state, detail: null, modelOptions: others });
 }
 
 /** The keyboard goes to the message box while `chatId` is still the chat shown; with `onlyIfLost`,

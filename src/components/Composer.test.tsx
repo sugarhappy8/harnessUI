@@ -1467,6 +1467,8 @@ describe("the caret when a persona starts", () => {
 
   it("is still after them when the question about the model gives the keyboard back", async () => {
     ipcMock.listModelOptions.mockResolvedValueOnce([{ ref: "local:/m/other.gguf", label: "other", source: "local" }] as never);
+    // The app answers with the chat's model: the persona's own, which is listed.
+    ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9, modelRef: "local:/m/other.gguf" });
     let asked = false;
     useApp.setState({
       pickModel: async (_, opts) => {
