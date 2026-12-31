@@ -1,17 +1,19 @@
 // [1.1.0 V7] The focus stays in the Workbench panel. A control that has it can go away (an edit is
 // left, a pin is unpinned, a dialog closes) or be turned off (while its change is saved): the focus
-// then fell to the page, where Esc stops the reply and the panel stays open. A dialog the panel opened
-// gives the focus back to the control that had it before. For a control that is gone or off, the
-// nearest part of the panel around it takes it, as EngineLine's line does: a second Enter presses
-// nothing, Tab goes on from there, and Esc there leaves the edit it is in, or closes the panel.
+// then fell to the page, where Esc stops the reply and the panel stays open. A dialog over the panel,
+// the panel's own or one opened by its key (Settings, the command palette), gives the focus back to the
+// control that had it before. For a control that is gone or off, the nearest part of the panel around
+// it takes it, as EngineLine's line does: a second Enter presses nothing, Tab goes on from there, and
+// Esc there leaves the edit it is in, or closes the panel.
 import { useCallback, useEffect, useRef, type FocusEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { ignoreHeldKeys } from "../ui/heldKeys";
 import { focusQuietly } from "../ui/quietFocus";
 
-/** A dialog or menu open over the page, which has its own say about the focus. Not the approval card,
+/** A dialog over the page, until it is off it: one that closes keeps the focus while it fades out. Not
+ *  a popover beside its button (`data-side`), which a click elsewhere closes, nor the approval card,
  *  an alertdialog in the chat's flow. */
-const OPEN_OVER = ["dialog", "alertdialog", "menu"].map((role) => `[role="${role}"][data-state="open"]`).join();
+const DIALOG = '[role="dialog"][data-state]:not([data-side]), [role="alertdialog"][data-state]';
 
 let asked = false;
 
@@ -37,14 +39,21 @@ export function usePanelFocus(panel: RefObject<HTMLElement | null>, shown: boole
   const last = useRef<HTMLElement | null>(null);
   /** The last control in the panel itself, and what is around it, up to the panel. */
   const place = useRef<HTMLElement[]>([]);
+  /** A dialog was over the page when this was last looked at. */
+  const under = useRef(false);
 
   const keep = useCallback(() => {
     const was = last.current;
     const now = document.activeElement;
-    if (was === null || (now === was && !isLost(was)) || document.querySelector(OPEN_OVER)) return;
+    const over = document.querySelector(DIALOG) !== null;
+    const uncovered = under.current && !over;
+    under.current = over;
+    if (was === null || over || (now === was && !isLost(was))) return;
     last.current = null;
-    // Something else took it, or it was let go of (a click on the chat's words): it stays there.
-    if ((now !== was && now !== null && now !== document.body) || !isLost(was)) return;
+    // Something else took it: it stays there. So it does where it was let go of (a click on the chat's
+    // words), which is not a dialog that took it and is gone.
+    if (now !== was && now !== null && now !== document.body) return;
+    if (!isLost(was) && !uncovered) return;
     for (const el of place.current) {
       if (isLost(el)) continue;
       // A part that is no control takes the focus only with a tabindex.

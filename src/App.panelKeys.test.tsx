@@ -59,7 +59,6 @@ vi.mock("./components/studio/api");
 vi.mock("./components/SettingsDialog", () => ({ SettingsDialog: () => null }));
 vi.mock("./components/ModelsDialog", () => ({ ModelsDialog: () => null }));
 vi.mock("./components/FirstRun", () => ({ FirstRun: () => null }));
-vi.mock("./components/ShortcutsDialog", () => ({ ShortcutsDialog: () => null }));
 vi.mock("./components/AppNotices", () => ({ AppNotices: () => null }));
 
 const taskApi = vi.hoisted(() => ({
@@ -172,8 +171,8 @@ async function open(tab: "artifacts" | "task" | "context") {
 }
 
 /** A key, pressed where the focus is; `repeat`: as the browser says it again while the key is held. */
-async function press(key: string, repeat = false) {
-  await act(async () => void fireEvent.keyDown(document.activeElement ?? document.body, { key, repeat }));
+async function press(key: string, repeat = false, ctrlKey = false) {
+  await act(async () => void fireEvent.keyDown(document.activeElement ?? document.body, { key, repeat, ctrlKey }));
   await settle();
 }
 
@@ -401,6 +400,90 @@ describe("the panel opened by itself while the More button has the focus", () =>
     act(() => useApp.getState().openWorkbench("task"));
     await settle();
     expect(document.activeElement).toBe(button("More for this chat"));
+  });
+});
+
+// Settings, the palette and the shortcut sheet open by their keys from anywhere. No button opened them,
+// so the focus fell to the page as they closed, and the Esc meant for the panel stopped the reply.
+describe("a dialog of the app's own, opened by its key with the focus in the panel", () => {
+  const taskTab = () => screen.getByRole("tab", { name: "Task" });
+
+  it.each([
+    ["the shortcut sheet", "/"],
+    ["the command palette", "p"],
+  ])("gives it back as it closes: %s", async (_, key) => {
+    await open("task");
+    taskTab().focus();
+    await press(key, false, true);
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+    await press("Escape");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(taskTab());
+    expect(panel()).not.toBeNull();
+    await press("Escape");
+    expect(panel()).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  /** Something over the page, as Radix draws it, with the focus in it. */
+  function over(role: string) {
+    const el = document.body.appendChild(document.createElement("div"));
+    el.setAttribute("role", role);
+    el.dataset.state = "open";
+    el.tabIndex = -1;
+    el.focus();
+    return el;
+  }
+
+  it("also when the panel changes while the dialog fades out", async () => {
+    await open("task");
+    taskTab().focus();
+    const dialog = over("dialog");
+    await settle();
+    dialog.dataset.state = "closed";
+    screen.getByRole("tabpanel").appendChild(document.createElement("p"));
+    await settle();
+    dialog.remove();
+    await settle();
+    expect(document.activeElement).toBe(taskTab());
+  });
+
+  it("not when the focus was let go of before, with a click on the chat's words", async () => {
+    await open("task");
+    taskTab().focus();
+    taskTab().blur();
+    await settle();
+    await press("/", false, true);
+    await press("Escape");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("not from what the dialog gave it to", async () => {
+    await open("task");
+    taskTab().focus();
+    const dialog = over("dialog");
+    await settle();
+    messageBox().focus();
+    dialog.remove();
+    await settle();
+    expect(document.activeElement).toBe(messageBox());
+  });
+
+  // A click elsewhere closes these, and it is that click which let go of the focus.
+  it.each([
+    ["menu", undefined],
+    ["popover", "bottom"],
+  ])("not after a %s of the chat, which is no dialog over the page", async (_, side) => {
+    await open("task");
+    taskTab().focus();
+    const el = over(side === undefined ? "menu" : "dialog");
+    // Radix says on which side of its button a popover is.
+    if (side !== undefined) el.dataset.side = side;
+    await settle();
+    el.remove();
+    await settle();
+    expect(document.activeElement).toBe(document.body);
   });
 });
 
