@@ -25,8 +25,8 @@ let starts = 0;
  * - A local model it names that is not the loaded one is loaded as a pick in the model list loads
  *   it (`pickModel`): a model in use is asked about first, and Cancel keeps the chat and its words.
  * - A model that is gone, or that this version cannot open, does not keep the chat from starting:
- *   the app says so. In place of a gone one the chat takes the model a new chat would, or none
- *   when there is no other; its instructions and tools are the persona's either way.
+ *   the app says so. In place of a gone one the chat takes another (`modelInstead`), or none; its
+ *   instructions and tools are the persona's either way.
  * - A call for a persona whose chat is still being made is the same press: one chat.
  *
  * The caller fills a prompt's blanks before. Resolves with the new chat's id once it is open (a
@@ -76,14 +76,32 @@ async function start(persona: SavedPrompt, text: string): Promise<number> {
   return chat.id;
 }
 
-/** The model a new chat would take now, for a persona without one or whose own is gone; never
- *  `own` again, which the open chat or the list on screen may still name. */
+/**
+ * The model a persona's chat takes when it has none of its own (the one a new chat would take now),
+ * or when `own` is gone:
+ *
+ * - Only one that is `listed` now, that is not dimmed there and can be opened: the open chat and the
+ *   store's list may still name other models that are gone. The store's list stands in for a list
+ *   that could not be read.
+ * - For a model that ran elsewhere, the one a new chat would take of those.
+ * - For a model of this computer, only another one here, the loaded one first. With none the person
+ *   picks: what they write for a local model goes to no other computer unasked.
+ */
 function modelInstead(own: string | null, listed: ModelOption[] | null): string | null {
   const state = useApp.getState();
-  const model = newChatModel(state);
-  if (own === null || model !== own) return model;
-  const others = (listed ?? state.modelOptions).filter((o) => o.ref !== own);
-  return newChatModel({ ...state, detail: null, modelOptions: others });
+  if (own === null) return newChatModel(state);
+  const local = own.startsWith("local:");
+  const others = (listed ?? state.modelOptions).filter(
+    (o) => o.ref !== own && !o.cantOpen && !o.disabledReason && (!local || o.ref.startsWith("local:")),
+  );
+  const has = (ref: string | null | undefined) => others.some((o) => o.ref === ref);
+  const loaded = `local:${state.runtime?.modelPath}`;
+  return newChatModel({
+    detail: !local && has(state.detail?.chat.modelRef) ? state.detail : null,
+    // The loaded one needs no list to be there when none could be read.
+    runtime: has(loaded) || (listed === null && loaded !== own) ? state.runtime : null,
+    modelOptions: others,
+  });
 }
 
 /** The keyboard goes to the message box while `chatId` is still the chat shown; with `onlyIfLost`,

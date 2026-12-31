@@ -24,9 +24,17 @@ const INITIAL = useApp.getState();
 
 const LOADED = "local:/m/loaded.gguf";
 const OTHER = "local:/m/other.gguf";
+const CLOUD = "remote:3:claude-opus-5-5";
+const NETWORK = "remote:4:llama";
+const COMPUTER = "remote:7:harnessui-local";
 
 const option = (ref: string, more: Partial<ModelOption> = {}) =>
   ({ ref, label: ref, source: "local", contextLength: null, ...more }) as ModelOption;
+/** Models that run elsewhere, as the app lists them. */
+const cloud = option(CLOUD, { label: "Claude Opus 5.5 · Anthropic", source: "provider", place: "internet" });
+const network = option(NETWORK, { label: "llama · Server", source: "provider", place: "localNetwork" });
+const computer = option(COMPUTER, { label: "Qwen3 8B — on Desk", source: "computer", computerName: "Desk" });
+const openChatOn = (modelRef: string) => ({ detail: { chat: { id: 3, modelRef } } as never });
 /** The personas the app has stored, by id, and the models it lists. */
 const stored = new Map<string, SavedPrompt>();
 let listed: ModelOption[] = [];
@@ -218,6 +226,51 @@ describe("starting a persona", () => {
     expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer"));
   });
 
+  // What is written for a model on this computer must not go to another one unasked.
+  describe("a persona whose own local model is gone", () => {
+    it.each([
+      ["the loaded model, not the open chat's in the cloud", openChatOn(CLOUD), [cloud, option(LOADED)], LOADED],
+      ["the loaded model, not one that is listed first", {}, [cloud, option("local:/m/first.gguf"), option(LOADED)], LOADED],
+      ["a local model never used, not the endpoint listed before it", { runtime: null }, [cloud, network, option(LOADED)], LOADED],
+      ["the first local model that can be opened", { runtime: null }, [computer, option("local:/m/new.gguf", { cantOpen: true }), option(LOADED)], LOADED],
+      ["none when all others run elsewhere", { runtime: null, ...openChatOn(NETWORK) }, [computer, network, cloud], null],
+      ["none when the loaded model's file is gone too", {}, [cloud], null],
+    ])("takes %s", async (_, state, models, taken) => {
+      useApp.setState({ modelOptions: models, ...state });
+      listed = models;
+      await startPersona(persona({ tools: ["docs__read"] }), "w");
+      expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", taken);
+      expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer"));
+    });
+
+    it("takes a listed model, not another gone one that the open chat or the old list names", async () => {
+      const alsoGone = "local:/m/also-gone.gguf";
+      useApp.setState({ runtime: null, modelOptions: [option(alsoGone), option(LOADED)], ...openChatOn(alsoGone) });
+      listed = [option(LOADED)];
+      await startPersona(persona(), "w");
+      expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", LOADED);
+    });
+  });
+
+  describe("a persona whose own model ran elsewhere and is gone", () => {
+    const GONE = "remote:3:retired";
+    const off = option("remote:8:harnessui-local", { source: "computer", computerName: "Loft", label: "Loft", disabledReason: "Can't be reached" });
+    it.each([
+      ["the open chat's model", openChatOn(CLOUD), [option(LOADED), cloud], CLOUD],
+      ["the loaded model with no chat open", {}, [cloud, option(LOADED)], LOADED],
+      ["the first one listed with nothing loaded", { runtime: null }, [network, option(LOADED)], NETWORK],
+      ["the next one when the first computer cannot be reached", { runtime: null }, [off, computer], COMPUTER],
+      ["the loaded model when the open chat's computer cannot be reached", openChatOn(off.ref), [off, option(LOADED)], LOADED],
+      ["the loaded model when the open chat's is gone too", openChatOn("remote:3:gone-too"), [cloud, option(LOADED)], LOADED],
+      ["a model that opens, not the open chat's that cannot", { runtime: null, ...openChatOn(OTHER) }, [option(OTHER, { cantOpen: true }), cloud], CLOUD],
+    ])("takes %s", async (_, state, models, taken) => {
+      useApp.setState(state);
+      listed = models;
+      await startPersona(persona({ modelRef: GONE }), "w");
+      expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", taken);
+    });
+  });
+
   describe("when the list of models cannot be read here", () => {
     beforeEach(() => void ipcMock.listModelOptions.mockRejectedValue(new Error("no list")));
 
@@ -235,6 +288,17 @@ describe("starting a persona", () => {
       expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", LOADED);
       expect(pickModel).not.toHaveBeenCalled();
       expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer"));
+    });
+
+    it.each([
+      ["the loaded one, which the old list need not hold", {}, LOADED],
+      ["a local one of the old list with nothing loaded", { runtime: null }, "local:/m/old.gguf"],
+      ["none when the old list has no local one", { runtime: null, modelOptions: [cloud, computer] }, null],
+    ])("takes for a gone local model %s", async (_, state, taken) => {
+      useApp.setState({ modelOptions: [cloud, option("local:/m/old.gguf")], ...openChatOn(CLOUD), ...state });
+      listed = [];
+      await startPersona(persona(), "w");
+      expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_1", taken);
     });
   });
 
