@@ -37,6 +37,8 @@ export const ARCHIVE_WORDS = {
   unarchiveChat: (title: string) => `Unarchive ${title}`,
   none: "No archived chats.",
   noMatch: "No archived chats match.",
+  /** The chat list when every chat is archived: it has chats, under the switch. */
+  allArchived: "All chats are archived.",
   searchLabel: "Search archived chats",
   /** The search box's placeholder in the archived view, with their number when there are some and
    *  it is known. It is shorter than the other view's, to fit the box. */

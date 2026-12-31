@@ -773,7 +773,9 @@ export function Sidebar(props: {
                   : ARCHIVE_WORDS.none
                 : search
                   ? "No chats match."
-                  : "No chats yet."}
+                  : chatTotal === 0 && (archivedTotal ?? 0) > 0
+                    ? ARCHIVE_WORDS.allArchived
+                    : "No chats yet."}
             </p>
           </div>
         )}

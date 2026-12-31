@@ -274,6 +274,19 @@ describe("archiving from a row", () => {
   });
 });
 
+describe("the list with every chat archived", () => {
+  it("says they are archived, not that there are none", () => {
+    show({ chats: [], chatTotal: 0, archivedTotal: 2 });
+    expect(screen.getByText("All chats are archived.")).toBeTruthy();
+    expect(screen.queryByText("No chats yet.")).toBeNull();
+    // Not before the chats are read, when their number is not known.
+    act(() => useApp.setState({ chatTotal: null }));
+    expect(screen.getByText("No chats yet.")).toBeTruthy();
+    act(() => useApp.setState({ chatTotal: 0, archivedTotal: 0 }));
+    expect(screen.getByText("No chats yet.")).toBeTruthy();
+  });
+});
+
 describe("the archived view", () => {
   const view = (patch: Partial<ReturnType<typeof useApp.getState>> = {}) =>
     show({ showArchived: true, archivedChats: [PAST, OLD], archivedTotal: 2, ...patch }, [BOOK]);
