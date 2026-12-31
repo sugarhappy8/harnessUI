@@ -89,9 +89,10 @@ export function Workbench() {
   // window's Esc would stop the reply, and App.tsx leaves a key that was taken alone. Not an Esc that
   // a control in the panel already took, nor one from a dialog or menu the panel opened (a portal:
   // React passes its key up through the panel, but it is not in the panel on the page), nor one that
-  // ends an input method's word.
+  // ends an input method's word, nor the repeats of one still held (it left an edit or a dialog).
   const onEscape = (e: KeyboardEvent<HTMLElement>) => {
-    if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (e.key !== "Escape" || e.repeat || e.defaultPrevented) return;
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     e.preventDefault();
     close();

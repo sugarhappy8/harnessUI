@@ -158,9 +158,10 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
   // Esc ends Talk when nothing else took it: on the document, after the focused control's own
   // handler (one that takes Esc marks it taken), before the window's Esc (which would stop the
   // reply: a reply on its way finishes on screen when Talk ends), which this marks taken too.
+  // [1.1.0 V7] Not the repeats of an Esc still held, which closed something else.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || keyIsElsewhere()) return;
+      if (e.key !== "Escape" || e.repeat || e.defaultPrevented || e.isComposing || keyIsElsewhere()) return;
       e.preventDefault();
       useTalk.getState().end();
     };
