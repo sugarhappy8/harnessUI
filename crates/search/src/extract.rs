@@ -63,6 +63,10 @@ fn is_invisible(c: char) -> bool {
 /// than [`PARSE_BUDGET`]. (Some nesting makes the parser look at every open element for
 /// every new one; a page built for that would otherwise cost minutes.)
 pub(crate) fn parse_html(html: &str) -> dom_query::Document {
+    parse_html_within(html, PARSE_BUDGET)
+}
+
+fn parse_html_within(html: &str, budget: std::time::Duration) -> dom_query::Document {
     use html5ever::tendril::TendrilSink;
     let options = html5ever::ParseOpts {
         tree_builder: html5ever::tree_builder::TreeBuilderOpts {
@@ -82,7 +86,7 @@ pub(crate) fn parse_html(html: &str) -> dom_query::Document {
         let (chunk, tail) = rest.split_at(cut);
         parser.process(chunk.into());
         rest = tail;
-        if started.elapsed() > PARSE_BUDGET {
+        if started.elapsed() > budget {
             tracing::debug!("a page took too long to parse; the rest of it is left out");
             break;
         }
@@ -556,10 +560,15 @@ fn main_text(document: &dom_query::Document, forms: bool) -> String {
 
 /// The text of an HTML page.
 pub fn html_to_text(html: &str) -> Page {
+    html_to_text_within(html, PARSE_BUDGET)
+}
+
+/// [`html_to_text`], with the time parsing may take.
+fn html_to_text_within(html: &str, budget: std::time::Duration) -> Page {
     if html.trim().is_empty() {
         return Page::default();
     }
-    let document = parse_html(html);
+    let document = parse_html_within(html, budget);
     let root = document.root();
     let mut text = main_text(&document, false);
     // Some sites (ASP.NET WebForms) put the whole page into one form: when nearly nothing
@@ -919,19 +928,22 @@ let res = task::spawn_blocking(move || {
     /// A page can nest elements as deep as it likes; the walk must not use the call stack.
     #[test]
     fn deep_nesting_does_not_overflow_the_stack() {
+        // The whole page has to be parsed, also on a busy computer: a debug build needs more than
+        // half of `PARSE_BUDGET` for it on an idle one.
+        let long = std::time::Duration::from_secs(120);
         let depth = 100_000;
         let spans = format!(
             "<p>{}Deep text.{}</p>",
             "<span>".repeat(depth),
             "</span>".repeat(depth)
         );
-        assert_eq!(html_to_text(&spans).text, "Deep text.");
+        assert_eq!(html_to_text_within(&spans, long).text, "Deep text.");
         let divs = format!(
             "<body>{}<p>Deep text.</p>{}</body>",
             "<div>".repeat(2000),
             "</div>".repeat(2000)
         );
-        assert_eq!(html_to_text(&divs).text, "Deep text.");
+        assert_eq!(html_to_text_within(&divs, long).text, "Deep text.");
     }
 
     /// Some nesting makes the HTML parser slow (each new block looks at every open one).
