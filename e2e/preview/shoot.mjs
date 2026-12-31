@@ -2274,7 +2274,8 @@ for (const screen of SCREENS) if (screen.id.startsWith("v6-")) NOT_STUDIO.add(sc
 // [1.1.0 V7] Compare answers, opened on the chat's message as a person opens it (its Compare
 // button), with `?compare=reasoning` (mock/compare.ts): the first answer has its reasoning and its
 // words, the second has only its reasoning so far, and its column must not look empty or stuck.
-// `v7-compare-open` also opens the first column's reasoning. At the three sizes.
+// `v7-compare-open` also opens the first column's reasoning. At the three sizes. At 720 x 480 the
+// second column is below the fold: the sheet scrolls to it (where both columns show, nothing moves).
 async function v7Compare(page) {
   await open(page, "compare=reasoning");
   await openChat(page, "Refactor the download queue");
@@ -2283,6 +2284,8 @@ async function v7Compare(page) {
   await settle(page, 500);
   await page.getByRole("button", { name: "Compare answers", exact: true }).click();
   await settle(page, 2500);
+  await page.getByRole("dialog", { name: "Compare answers" }).locator("section[aria-label]").nth(1).scrollIntoViewIfNeeded();
+  await settle(page, 300);
 }
 const V7_SCREENS = [
   { id: "v7-compare", run: v7Compare },
