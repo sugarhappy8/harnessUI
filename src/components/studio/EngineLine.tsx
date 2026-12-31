@@ -15,7 +15,8 @@ import type { EngineProgress, EngineStatus } from "./types";
 // header (Task B13; since Task U5 a quiet line beside this computer's chips): built in on a Mac; on Windows the pack that comes with the first
 // local model, the pack missing or partly there (*Download the Studio engine (30 MB, MIT)* once
 // a local model is installed: antivirus quarantine, *Remove*, or a failed engine download while
-// the model finished), its download as `studio-engine-progress` says it goes, or installed with
+// the model finished), its download as `studio-engine-progress` says it goes, with *Cancel*
+// until it unpacks ([1.1.0 V8]; what is downloaded stays, and no error), or installed with
 // *Remove* (which asks first). Every download goes through the store's `downloadEngine`. The
 // engine is read again after a removal (no `finished` event follows one), when a download
 // finishes, and when one could not start.
@@ -34,7 +35,8 @@ function downloadingWords(engine: EngineStatus, progress: EngineProgress | null)
 }
 
 /** The Studio engine on this computer. `hasModel`: a local model is installed (a missing pack
- *  is then offered for download; else it comes with the first model). `removable`: an
+ *  is then offered for download, as is a part-downloaded or cancelled one; else it comes with
+ *  the first model). `removable`: an
  *  installed pack offers *Remove*. `compact`: the quiet line of Get models' header, muted, its
  *  download a small pill. */
 export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; removable: boolean; compact?: boolean }) {
@@ -44,6 +46,12 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // [1.1.0 V8] A removal reads as downloading too, and is not to be cancelled.
+  const [removing, setRemoving] = useState(false);
+  // Asked to stop: the button is off until the download ends.
+  const [stopping, setStopping] = useState(false);
+  // This line stopped one: it is offered again, also before any model is installed.
+  const [stopped, setStopped] = useState(false);
 
   // How the pack's download goes, whoever started it (this line, or the first local model).
   useEffect(
@@ -55,6 +63,7 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
             return;
           }
           setProgress(null);
+          setStopping(false);
           if (p.error) setError(p.error);
           void useStudio.getState().refreshEngine();
         }),
@@ -65,6 +74,8 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
   async function download() {
     setBusy(true);
     setError(null);
+    setStopping(false);
+    setStopped(false);
     try {
       await useStudio.getState().downloadEngine();
     } catch (e) {
@@ -76,8 +87,25 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
     }
   }
 
+  async function cancel() {
+    setStopping(true);
+    setStopped(true);
+    setError(null);
+    try {
+      await api.studioEngineCancel();
+    } catch (e) {
+      setStopping(false);
+      setStopped(false);
+      setError(toErrorInfo(e));
+    }
+    // It may have ended already, and then no `finished` event is coming.
+    await useStudio.getState().refreshEngine();
+    if (useStudio.getState().local?.engine.state !== "downloading") setStopping(false);
+  }
+
   async function remove() {
     setBusy(true);
+    setRemoving(true);
     setError(null);
     try {
       await api.studioEngineRemove();
@@ -86,15 +114,34 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
     } finally {
       // No `finished` event follows a removal, and while one runs the state reads downloading.
       await useStudio.getState().refreshEngine();
+      setRemoving(false);
       setBusy(false);
     }
   }
 
   const missing = engine.state === "notInstalled" || engine.state === "partial";
   const size = engineSizeWords(engine.downloadBytes, engine.licenseName);
+  const button = compact
+    ? "rounded-full border border-border bg-surface px-2.5 py-0.5 text-sm text-fg hover:bg-bg-muted disabled:opacity-60"
+    : "rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted disabled:opacity-60";
   let line: ReactNode;
   if (progress !== null || engine.state === "downloading") {
-    line = <span>{downloadingWords(engine, progress)}</span>;
+    line = (
+      <>
+        <span>{downloadingWords(engine, progress)}</span>
+        {!progress?.unpacking && !removing && (
+          <button
+            type="button"
+            aria-label={ENGINE_LINE.cancelDownload}
+            disabled={stopping}
+            onClick={() => void cancel()}
+            className={`${button} ${FOCUS_RING}`}
+          >
+            {ENGINE_LINE.cancel}
+          </button>
+        )}
+      </>
+    );
   } else if (engine.state === "builtIn") {
     line = <span>{ENGINE_LINE.builtIn}</span>;
   } else if (engine.state === "installed") {
@@ -111,7 +158,7 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
         )}
       </>
     );
-  } else if (missing && hasModel) {
+  } else if (missing && (hasModel || engine.state === "partial" || stopped)) {
     line = (
       <>
         <span>{engine.state === "partial" ? ENGINE_LINE.partial : ENGINE_LINE.missing}</span>
@@ -120,11 +167,7 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
           title={engine.licenseName}
           disabled={busy}
           onClick={() => void download()}
-          className={
-            compact
-              ? "rounded-full border border-border bg-surface px-2.5 py-0.5 text-sm text-fg hover:bg-bg-muted disabled:opacity-60"
-              : "rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted disabled:opacity-60"
-          }
+          className={button}
         >
           {engineDownloadWords(engine.downloadBytes, engine.licenseName)}
         </button>
