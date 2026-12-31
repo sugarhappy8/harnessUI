@@ -80,6 +80,21 @@ it("Esc with the focus on the panel itself, as after a click on its text, closes
   expect(stop).not.toHaveBeenCalled();
 });
 
+// An Esc that ends an input method's word is the IME's: neither the panel nor the window stops the reply.
+it("an Esc that ends an input method's word stops nothing, in the panel or in the chat", () => {
+  render(<App />);
+  act(() => useApp.getState().openWorkbench("artifacts"));
+  const control = screen.getByRole("button", { name: "Panel control" });
+  control.focus();
+  fireEvent.keyDown(control, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(control, { key: "Escape", keyCode: 229 });
+  const box = screen.getByRole("textbox", { name: "Message box" });
+  fireEvent.keyDown(box, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(box, { key: "Escape", keyCode: 229 });
+  expect(stop).not.toHaveBeenCalled();
+  expect(useApp.getState().workbench.open).toBe(true);
+});
+
 it("Esc with the focus in the chat still stops the reply, and the panel stays open", () => {
   render(<App />);
   act(() => useApp.getState().openWorkbench("artifacts"));
