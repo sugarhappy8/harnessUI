@@ -2151,6 +2151,108 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("c2-")) NOT_STUDIO.add(screen.id);
 
+// [1.1.0 V6] Saved prompts and personas (`?personas=1`): the list and the question before a
+// prompt is deleted, the "+" menu's personas, a persona's blanks from it, and starting one whose
+// model is not loaded (the question, since a reply is being written) or is gone. At the three
+// sizes, both themes; `--only 'v6-*'` takes all of them, before and after the change (before it,
+// "+" lists no persona, so those screens show the menu as it was, and the blanks come from "/").
+async function v6Chat(page, query = "personas=1") {
+  await open(page, query);
+  await openChat(page, "Refactor the download queue");
+  await settle(page, 600);
+}
+async function v6Plus(page) {
+  await page.getByRole("button", { name: "Add to this message" }).click();
+  await settle(page, 300);
+  const personas = page.getByRole("menuitem", { name: "Start a persona" });
+  if (await personas.count()) {
+    await personas.press("ArrowRight");
+    await settle(page, 400);
+  }
+}
+/** The "/" list's row for `words`, chosen with Enter. */
+async function v6Slash(page, words) {
+  const box = page.getByRole("combobox", { name: "Message" });
+  await box.click();
+  await box.pressSequentially(`/${words}`);
+  await settle(page, 500);
+  await box.press("Enter");
+  await settle(page, 900);
+}
+async function v6Prompts(page) {
+  await open(page, "personas=1");
+  await openAppSettings(page);
+  await settle(page, 400);
+  // (A narrow window lists the sections in a menu, not in tabs.)
+  const tab = page.getByRole("tab", { name: "Saved prompts" });
+  if (await tab.count()) await tab.click();
+  else {
+    await page.getByRole("combobox", { name: "Settings section" }).click();
+    await page.getByRole("option", { name: "Saved prompts" }).click();
+  }
+  await settle(page, 600);
+}
+const V6_SCREENS = [
+  { id: "v6-list", run: v6Prompts },
+  {
+    id: "v6-delete",
+    run: async (page) => {
+      await v6Prompts(page);
+      await page.getByRole("button", { name: "Delete Translate" }).click();
+      await settle(page, 500);
+    },
+  },
+  {
+    id: "v6-plus",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Plus(page);
+    },
+  },
+  {
+    id: "v6-plus-none",
+    run: async (page) => {
+      await v6Chat(page, "");
+      await v6Plus(page);
+    },
+  },
+  {
+    id: "v6-blanks",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Plus(page);
+      const letter = page.getByRole("menuitem", { name: /Letter writer/ });
+      if (await letter.count()) {
+        await letter.click();
+      } else {
+        await page.keyboard.press("Escape");
+        await v6Slash(page, "Letter");
+      }
+      await settle(page, 600);
+    },
+  },
+  {
+    id: "v6-model",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Slash(page, "reviewer");
+    },
+  },
+  {
+    id: "v6-gone",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Slash(page, "translator");
+    },
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of V6_SCREENS) {
+    SCREENS.push({ id: `${screen.id}-${size.tag}`, name: `${screen.id}-${size.tag}`, viewport: size.viewport, run: screen.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v6-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {
