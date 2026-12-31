@@ -6339,7 +6339,7 @@
       {
         "path": "src/components/ModelSettings.tsx",
         "domain": "components",
-        "lines": 1195,
+        "lines": 1223,
         "components": [
           "Field",
           "ModelSettings",
@@ -8811,6 +8811,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/ModelSettings.tsx",
+      "language": "typescript",
+      "prodLines": 1223,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "src/store/talk.ts",
       "language": "typescript",
       "prodLines": 1222,
@@ -8843,13 +8850,6 @@
       "language": "rust",
       "prodLines": 1200,
       "testLines": 2078,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/ModelSettings.tsx",
-      "language": "typescript",
-      "prodLines": 1195,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
