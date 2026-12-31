@@ -6,9 +6,9 @@
     "crateCount": 16,
     "tauriCommandCount": 464,
     "registeredTauriCommandCount": 464,
-    "storeCount": 22,
+    "storeCount": 23,
     "componentFileCount": 238,
-    "frontendTestFiles": 294,
+    "frontendTestFiles": 295,
     "oversizedOver1000": 88,
     "oversizedOver2000": 17
   },
@@ -5369,6 +5369,13 @@
         ]
       },
       {
+        "path": "src/store/startPersona.ts",
+        "lines": 93,
+        "exports": [
+          "startPersona"
+        ]
+      },
+      {
         "path": "src/store/studio.ts",
         "lines": 1636,
         "exports": [
@@ -6137,7 +6144,7 @@
       {
         "path": "src/components/Composer.tsx",
         "domain": "components",
-        "lines": 1612,
+        "lines": 1629,
         "components": [
           "Composer"
         ]
@@ -6206,7 +6213,7 @@
       {
         "path": "src/components/FillBlanks.tsx",
         "domain": "components",
-        "lines": 118,
+        "lines": 130,
         "components": [
           "FillBlanks"
         ]
@@ -7090,7 +7097,7 @@
       {
         "path": "src/components/settings/SavedPrompts.tsx",
         "domain": "settings",
-        "lines": 178,
+        "lines": 212,
         "components": [
           "SavedPrompts"
         ]
@@ -7199,7 +7206,7 @@
       {
         "path": "src/components/studio/ConfirmDialog.tsx",
         "domain": "studio",
-        "lines": 65,
+        "lines": 68,
         "components": [
           "ConfirmDialog"
         ]
@@ -8302,7 +8309,7 @@
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 1113
+        "lines": 1127
       },
       {
         "path": "src/lib/words/connect.ts",
@@ -8343,7 +8350,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 294,
+    "frontendUnitCount": 295,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -8659,7 +8666,7 @@
     {
       "path": "src/components/Composer.tsx",
       "language": "typescript",
-      "prodLines": 1612,
+      "prodLines": 1629,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8951,6 +8958,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/lib/words/chat.ts",
+      "language": "typescript",
+      "prodLines": 1127,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "src/components/SettingsDialog.tsx",
       "language": "typescript",
       "prodLines": 1126,
@@ -8969,13 +8983,6 @@
       "language": "rust",
       "prodLines": 1120,
       "testLines": 454,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/lib/words/chat.ts",
-      "language": "typescript",
-      "prodLines": 1113,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {

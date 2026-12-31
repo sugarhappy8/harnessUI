@@ -51,6 +51,7 @@ Also free of stores, but for `useLight.ts`, which reads how the model is: `RoomL
 | `src/store/compare.ts`, `compareAnswers.ts` | Side-by-side model comparison runs/metrics and inline chat Compare answers state. |
 | `src/store/header.ts` | Transient chat header popovers and Tools panel open requests. |
 | `src/store/projects.ts` | Project list, active project filter, and project folder metadata. |
+| `src/store/startPersona.ts` | Starting a persona (a saved prompt with its own model, instructions or tools): the new chat, its words in the message box and its model. It holds no state of the composer, so any control can call it. |
 | `src/store/terminalConfinement.ts` | Terminal Seatbelt/confinement status and user override flag. |
 | `src/store/studio.ts`, `studioLocal.ts`, `studioResults.ts`, `studioRun.ts`, `remix.ts` | Studio composer state, local model catalog/setup, gallery results, active generation jobs, and Studio Remix projects, ingredients, SceneBuilder clips, Flow mode, and Director controls. |
 | `src/store/voice.ts`, `books.ts`, `transcribe.ts`, `dictate.ts`, `readAloud.ts`, `talk.ts` | Voice studio state, long-text audiobooks, long-recording transcription, microphone dictation/live transcript, chat Read Aloud queue, and Talk mode state machine. |
