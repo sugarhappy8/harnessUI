@@ -9,8 +9,8 @@ Find it, file it away, and see how it went: search by several words and from the
 ### Added
 - **Archive a chat.** A chat's row and its More menu have **Archive**, and the **Archived** switch by the search box shows the archived ones, where search then looks too. **Unarchive** brings a chat back. An archived chat keeps its pin, project and date, and one that is answering goes on.
 - **Search by several words.** A chat is found when its title, or one of its messages, holds every word, in any order.
-- **Search every chat from the command palette (`Ctrl+P` / `⌘P`).** From two letters on it looks through the messages of all chats that are not archived, and shows the place it found. It also acts on the open chat (Export, Repeat on a schedule, Branch to a new chat, Archive) and starts personas.
-- **Usage and speed, in Settings, Diagnostics.** Replies, tokens, thinking time and tokens per second for each model, over 7 days, 30 days or all time. The numbers are counted on this computer and stay there.
+- **Search every chat from the command palette (`Ctrl+P` / `⌘P`).** From two letters on it looks through the titles and messages of all chats that are not archived, and shows the place it found. It also acts on the open chat (Export, Repeat on a schedule, Branch to a new chat, Archive) and starts personas.
+- **Usage and speed, in Settings, Diagnostics.** Replies, tokens read and written, and thinking time, over 7 days, 30 days or all time, with a table of each model's replies, tokens and tokens per second. The numbers are counted on this computer and stay there.
 - **Personas in the message box's "+" menu.** Starting one also loads its model, and asks first when that takes a model that is in use.
 - **Unload in the model picker**, under the loaded model's row, and **Enter** in its filter picks the first match that can be opened.
 - **Compare shows each model's reasoning**, folded above the answer.
@@ -20,15 +20,16 @@ Find it, file it away, and see how it went: search by several words and from the
 ### Changed
 - **Deleting a saved prompt asks first.**
 - **Esc with the focus in the side panel closes the panel** and does not stop the reply.
-- **A persona whose model was removed** still starts, with another model of this computer's list, and says so. Its instructions and tools stay its own.
+- **A persona whose model was removed** still starts, and the app says which model the chat has instead and where that one runs. In place of a model on this computer it takes only another one on this computer, or none until you pick one. Its instructions and tools stay its own.
 
 ### Fixed
 - **A visual bible with unsaved changes is not lost without a word** when another project is opened or the panel is closed: Remix asks to save, discard or stay.
 - **A branched chat keeps the dates of the messages it copies.**
-- **A held Enter key** no longer picks a model and then answers the question that follows.
+- **A key held down** does one thing. Enter no longer picks a model and then answers the question that follows, closes the dialog it opened or sends a persona's words, and Esc no longer closes the side panel and then stops the reply.
+- **The keyboard comes back to the message box** after Export and Repeat on a schedule close.
 
 ### Known limits
-- A branched chat copies its replies, so the all-time usage counts those twice.
+- A branched chat copies its replies, so Usage and speed counts those twice.
 
 ## 1.0.0 (2026-12-29)
 
