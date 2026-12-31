@@ -1303,6 +1303,8 @@ export const STUDIO_REMIX = {
   bibleStay: "Stay",
   bibleDiscard: "Discard changes",
   bibleSave: "Save",
+  /** Added to the delete question of a project whose visual bible has changes that are not saved. */
+  deleteProjectUnsaved: "The unsaved changes to its visual bible are deleted with it.",
 } as const;
 
 

@@ -21,13 +21,23 @@ export function ConfirmDialog(props: {
   actionLabel: string;
   destructive?: boolean;
   onConfirm(): void;
+  /** [1.1.0 V8] Where the focus goes once it closes, for a question that no `Trigger` opened:
+   *  Radix then has nothing to give it back to. */
+  back?: HTMLElement | null;
 }) {
   const { note } = props;
   return (
     <AlertDialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
-        <AlertDialog.Content className="fixed top-1/2 left-1/2 w-[26rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
+        <AlertDialog.Content
+          className="fixed top-1/2 left-1/2 w-[26rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop"
+          onCloseAutoFocus={(e) => {
+            if (!props.back) return;
+            e.preventDefault();
+            props.back.focus();
+          }}
+        >
           <AlertDialog.Title className="text-title">{props.title}</AlertDialog.Title>
           {note === undefined ? (
             <AlertDialog.Description className="mt-2 text-fg-muted">{props.body}</AlertDialog.Description>

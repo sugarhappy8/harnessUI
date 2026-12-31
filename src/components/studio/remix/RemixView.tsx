@@ -91,6 +91,8 @@ export function RemixView() {
   // A project being made: a second press of Create meanwhile makes no other.
   const savingProject = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The delete button that asked: the focus goes back to it.
+  const [deleteButton, setDeleteButton] = useState<HTMLElement | null>(null);
   const [galleryClipOpen, setGalleryClipOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -172,8 +174,10 @@ export function RemixView() {
     }
   }
 
-  // [1.1.0 V8] Another project, a new one, a delete or a closed panel would leave the changes
-  // behind: asked first. With none, it goes on at once.
+  // [1.1.0 V8] Another project, a new one or a closed panel would leave the changes behind:
+  // asked first. With none, it goes on at once. A delete is not asked about here: its own
+  // question says that they go with it, and a question before it would let the second press of a
+  // double-click on an answer delete the project.
   function guardBible(go: Leaving["go"], back: HTMLElement | null = null) {
     if (!active || !unsaved) {
       void go();
@@ -412,13 +416,10 @@ export function RemixView() {
                   <button
                     type="button"
                     aria-label={STUDIO_REMIX.deleteProject}
-                    onClick={(e) =>
-                      // The delete itself lets the changes go; until then they stay.
-                      guardBible(() => {
-                        setConfirmDelete(true);
-                        return false;
-                      }, e.currentTarget)
-                    }
+                    onClick={(e) => {
+                      setDeleteButton(e.currentTarget);
+                      setConfirmDelete(true);
+                    }}
                     className={`${CARD_BUTTON} p-1.5 text-fg-muted hover:text-danger`}
                   >
                     <Trash2 size={13} aria-hidden />
@@ -553,6 +554,8 @@ export function RemixView() {
           onOpenChange={setConfirmDelete}
           title={`${STUDIO_REMIX.deleteProject} "${active.project.name}"?`}
           body={STUDIO_REMIX.deleteProjectBody}
+          note={unsaved ? STUDIO_REMIX.deleteProjectUnsaved : undefined}
+          back={deleteButton}
           cancelLabel="Cancel"
           actionLabel={STUDIO_REMIX.deleteProject}
           destructive

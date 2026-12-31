@@ -343,6 +343,7 @@ async function choose(name: string) {
 const question = () => screen.getByRole("alertdialog", { name: "Save the changes to the visual bible?" });
 const answer = (name: string) => press(within(question()).getByRole("button", { name }));
 const asked = () => screen.queryByRole("alertdialog") !== null;
+const deleteQuestion = () => screen.getByRole("alertdialog", { name: 'Delete project "Cyber Noir"?' });
 const activeId = () => useRemix.getState().activeProjectId;
 
 describe("a visual bible with changes that are not saved", () => {
@@ -445,41 +446,60 @@ describe("a visual bible with changes that are not saved", () => {
     expect(bible().value).toBe("rain, neon and fog");
   });
 
-  it("is asked about before the project is deleted, and is kept if it is not deleted", async () => {
+  // The bible question's answers must never be followed by the delete question: its "Delete
+  // project" button would take the second press of a double-click on Save or Discard.
+  it("is asked about once before the project is deleted, in the delete question itself", async () => {
     await show();
     writeBible("rain, neon and fog");
     await press(button("Delete project"));
-    await answer("Discard changes");
-    const sure = () => screen.getByRole("alertdialog", { name: 'Delete project "Cyber Noir"?' });
-    await press(within(sure()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog", { name: "Save the changes to the visual bible?" })).toBeNull();
+    const sure = deleteQuestion();
+    within(sure).getByText("The unsaved changes to its visual bible are deleted with it.");
+    expect(within(sure).queryByRole("button", { name: /^(Save|Discard changes)$/ })).toBeNull();
+    expect(sure.contains(document.activeElement)).toBe(true);
+    expect(api.studioRemixDeleteProject).not.toHaveBeenCalled();
+  });
+
+  it("is kept if the project is not deleted, and goes with it when it is", async () => {
+    await show();
+    writeBible("rain, neon and fog");
+    await press(button("Delete project"));
+    await press(within(deleteQuestion()).getByRole("button", { name: "Cancel" }));
     expect(api.studioRemixDeleteProject).not.toHaveBeenCalled();
     expect(bible().value).toBe("rain, neon and fog");
 
+    vi.mocked(api.studioRemixDeleteProject).mockRejectedValueOnce(FAILURE);
     await press(button("Delete project"));
-    await answer("Discard changes");
-    await press(within(sure()).getByRole("button", { name: "Delete project" }));
-    expect(api.studioRemixDeleteProject).toHaveBeenCalledWith("p1");
+    await press(within(deleteQuestion()).getByRole("button", { name: "Delete project" }));
+    screen.getByText(FAILURE.message);
+    expect(bible().value).toBe("rain, neon and fog");
+
+    await press(button("Delete project"));
+    await press(within(deleteQuestion()).getByRole("button", { name: "Delete project" }));
+    expect(api.studioRemixDeleteProject).toHaveBeenLastCalledWith("p1");
     expect(activeId()).toBe("p2");
     expect(useRemix.getState().bibleDrafts).toEqual({});
   });
 
-  it("gives the focus back to the delete button after Stay", async () => {
+  it("says nothing of the visual bible in the delete question when nothing is unsaved", async () => {
     await show();
-    writeBible("rain, neon and fog");
     await press(button("Delete project"));
-    await answer("Stay");
-    await waitFor(() => expect(document.activeElement).toBe(button("Delete project")));
+    expect(within(deleteQuestion()).queryByText(/unsaved changes/)).toBeNull();
   });
 
-  it("leaves the focus in the delete question once the changes are answered for", async () => {
+  it.each(["Cancel", "Escape"])("gives the focus back to the delete button after %s", async (how) => {
     await show();
     writeBible("rain, neon and fog");
     await press(button("Delete project"));
-    await answer("Discard changes");
-    const sure = screen.getByRole("alertdialog", { name: 'Delete project "Cyber Noir"?' });
-    // The closed question gives its focus back a tick later: not out of the delete question.
-    await act(() => new Promise<void>((r) => setTimeout(r, 10)));
-    expect(sure.contains(document.activeElement)).toBe(true);
+    if (how === "Cancel") await press(within(deleteQuestion()).getByRole("button", { name: "Cancel" }));
+    else {
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      });
+    }
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(button("Delete project")));
+    expect(bible().value).toBe("rain, neon and fog");
   });
 
   it("is asked about before the panel closes", async () => {
