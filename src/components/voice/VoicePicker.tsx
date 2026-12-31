@@ -8,6 +8,7 @@ import { toErrorInfo } from "../../store/app";
 import { useVoice, voicesUnsure, voiceToUse } from "../../store/voice";
 import { IconTile } from "../light/IconTile";
 import { COMPOSER_CHIP } from "../studio/styles";
+import { ignoreHeldKeys } from "../ui/heldKeys";
 import { OPTION, POPUP } from "../ui/styles";
 import type { Voice, VoiceChoice, VoiceModel } from "./types";
 
@@ -203,6 +204,8 @@ export function VoicePicker(props: { onMakeVoice?: () => void; onManageVoices?: 
           align="start"
           sideOffset={8}
           collisionPadding={8}
+          // The Enter that chose a row can still be held as its dialog opens on a button.
+          onCloseAutoFocus={ignoreHeldKeys}
           className={`${POPUP} max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto`}
         >
           {voices.length > 0 && (

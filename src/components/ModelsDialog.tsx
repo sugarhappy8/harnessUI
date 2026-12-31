@@ -9,6 +9,7 @@ import { useDownloads } from "../store/downloads";
 import { useTalk } from "../store/talk";
 import { Changing } from "./light/Changing";
 import { MovingLight } from "./light/MovingLight";
+import { ignoreHeldKeys } from "./ui/heldKeys";
 import { FOCUS_RING } from "./ui/styles";
 
 // The Models dialog: the shell and its tabs. Each tab is its own file in ./models/ (0.0.5:
@@ -95,7 +96,10 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 flex h-[44rem] max-h-[86vh] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] w-[54rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
+        <Dialog.Content
+          onOpenAutoFocus={ignoreHeldKeys}
+          className="fixed top-1/2 left-1/2 flex h-[44rem] max-h-[86vh] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] w-[54rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
+        >
           <div className="dialog-bar flex items-center justify-between rounded-t-2xl px-5 py-3">
             <Dialog.Title className="text-title">Models</Dialog.Title>
             <Dialog.Close

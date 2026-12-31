@@ -369,6 +369,25 @@ describe("ArtifactsTab remembers what was open", () => {
       expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
     });
 
+    // [1.1.0 V7] The panel closes on an Escape nothing took, and the name being typed would go with it.
+    it("leaves a rename on Escape in its field and on its buttons, and on none of an input method", async () => {
+      hold(7, 1);
+      await draw(7);
+      await heading("Notes 1");
+      for (const at of ["Title", "Rename", "Cancel"]) {
+        fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+        const field = screen.getByRole("textbox", { name: "Title" });
+        fireEvent.change(field, { target: { value: "My plan" } });
+        fireEvent.keyDown(field, { key: "Escape", isComposing: true });
+        fireEvent.keyDown(field, { key: "Escape", keyCode: 229 });
+        expect((field as HTMLInputElement).value).toBe("My plan");
+        const control = at === "Title" ? field : screen.getByRole("button", { name: at });
+        expect(fireEvent.keyDown(control, { key: "Escape" }), at).toBe(false);
+        await heading("Notes 1");
+      }
+      expect(apiMock.renameArtifact).not.toHaveBeenCalled();
+    });
+
     it("stays on the artifact being written in, also one that was never chosen", async () => {
       hold(7, 1, 2);
       await draw(7);

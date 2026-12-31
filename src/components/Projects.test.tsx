@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "../lib/testing/renderWithUi";
 import type { ChatSummary, Project } from "../lib/types";
 
@@ -51,6 +51,7 @@ const contextApi = await import("./context/api");
 const { useProjects } = await import("../store/projects");
 const { ProjectList } = await import("./ProjectList");
 const { ProjectDialog } = await import("./ProjectDialog");
+const { MoveToProjectMenu } = await import("./MoveToProjectMenu");
 const { PermissionsSettings } = await import("./PermissionsSettings");
 const { PROJECT_WORDS } = await import("../lib/words");
 
@@ -106,6 +107,38 @@ describe("Projects UI (0.6.5 C3.4)", () => {
     expect(screen.getByText("Project 100")).toBeTruthy();
     expect(document.querySelectorAll("[data-proj-chat]")).toHaveLength(5);
     expect(screen.getByRole("button", { name: PROJECT_WORDS.showAll(7) })).toBeTruthy();
+  });
+
+  // [1.1.0 V5] The key that chose a row can still be held as its dialog opens on Cancel.
+  it("closes neither dialog of a project's menu with the held key that opened it", async () => {
+    for (const [row, role] of [[PROJECT_WORDS.editProject, "dialog"], [PROJECT_WORDS.deleteProject, "alertdialog"]] as const) {
+      useProjects.setState({ projects: makeProjects(1), loaded: true, allChatsByProject: {}, dialog: null });
+      const view = render(
+        <>
+          <ProjectList chats={[]} renderChatRow={() => null} />
+          <ProjectDialog />
+        </>,
+      );
+      fireEvent.keyDown(screen.getByRole("button", { name: "Project options for Project 1" }), { key: "Enter" });
+      fireEvent.click(screen.getByRole("menuitem", { name: row }));
+      const dialog = await screen.findByRole(role);
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getAllByRole("button", { name: "Cancel" })[0]));
+      await waitFor(() => expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true }), row).toBe(false));
+      expect(fireEvent.keyDown(document.activeElement!, { key: "Enter" }), row).toBe(true);
+      view.unmount();
+    }
+  });
+
+  it("asks before a chat moves to a project with a folder, also with the key that chose it still held", async () => {
+    useProjects.setState({ projects: makeProjects(1), loaded: true });
+    render(<MoveToProjectMenu chat={{ ...makeChats(1, 1)[0]!, projectId: null }} />);
+    fireEvent.keyDown(screen.getByRole("button", { name: `${PROJECT_WORDS.moveToProject} Chapter 1` }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Project 1" }));
+    const question = await screen.findByRole("alertdialog");
+    const cancel = within(question).getByRole("button", { name: PROJECT_WORDS.cancel });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    await waitFor(() => expect(fireEvent.keyDown(cancel, { key: "Enter", repeat: true })).toBe(false));
+    expect(fireEvent.keyDown(cancel, { key: "Enter" })).toBe(true);
   });
 
   it("offers Show all while chats of a project are missing from the newest ones, also when none of them is there", async () => {
@@ -195,10 +228,14 @@ describe("Projects UI (0.6.5 C3.4)", () => {
     } as never);
     useProjects.setState({ projects: makeProjects(1), loaded: true, allChatsByProject: {}, dialog: 1 });
     render(<ProjectDialog />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit pin" }));
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Pinned instruction" }), { key: "Escape" });
-    expect(screen.queryByRole("textbox", { name: "Pinned instruction" })).toBeNull();
-    expect(useProjects.getState().dialog).toBe(1);
+    // [1.1.0 V7] On the edit's buttons as in its field.
+    for (const at of ["Pinned instruction", "Discard changes"]) {
+      fireEvent.click(await screen.findByRole("button", { name: "Edit pin" }));
+      const control = at === "Discard changes" ? screen.getByRole("button", { name: at }) : screen.getByRole("textbox", { name: at });
+      fireEvent.keyDown(control, { key: "Escape" });
+      expect(screen.queryByRole("textbox", { name: "Pinned instruction" }), at).toBeNull();
+      expect(useProjects.getState().dialog, at).toBe(1);
+    }
     // Anywhere else in it Escape closes it, as before.
     fireEvent.keyDown(screen.getByRole("textbox", { name: "New pinned instruction" }), { key: "Escape" });
     expect(useProjects.getState().dialog).toBeNull();

@@ -510,6 +510,9 @@ export default function App() {
         // Esc never cancels a Studio job, nor the chat's reply while Studio is shown: there it
         // only closes the viewer or a popup. In Voice it never stops a clip either.
         if (useStudio.getState().view !== "chat") return;
+        // [1.1.0 V7] Only a press of its own stops the reply. The repeats of an Esc still held come
+        // from what the press closed (the panel, an edit, a dialog), which left the focus here.
+        if (event.repeat) return;
         // [0.0.7 P6] The open chat's reply only: never one running in another chat.
         const s = useApp.getState();
         const turn = turnChatId(s);

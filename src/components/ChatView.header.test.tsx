@@ -402,7 +402,8 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     await act(async () => {
       fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" }));
     });
-    expect(useApp.getState().workbench.open).toBe(true);
+    // Once the menu has let go of the focus.
+    await waitFor(() => expect(useApp.getState().workbench.open).toBe(true));
 
     menu = await openMore();
     const trigger = within(menu).getByRole("menuitem", { name: "Thinking: Off" });
@@ -496,7 +497,8 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     await act(async () => {
       fireEvent.click(panelItem);
     });
-    expect(useApp.getState().workbench.open).toBe(true);
+    // Once the menu has let go of the focus.
+    await waitFor(() => expect(useApp.getState().workbench.open).toBe(true));
     menu = await openMore();
     expect(within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" }).getAttribute("aria-checked")).toBe("true");
 
@@ -506,6 +508,25 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     });
     await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
   });
+
+  // [1.1.0 V5] The Enter that chose the row can still be held as the dialog opens on its first button.
+  it.each(["System prompt…", "Export chat…", "Repeat on a schedule…"])(
+    "V5: the held key that chose %s in More presses nothing in the dialog",
+    async (row) => {
+      measure.setWidth(1000);
+      await renderChat();
+      const menu = await openMore();
+      await act(async () => void fireEvent.click(within(menu).getByRole("menuitem", { name: row })));
+      const dialog = await screen.findByRole("dialog");
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+      const at = document.activeElement!;
+      await waitFor(() => {
+        for (const key of ["Enter", " "]) expect(fireEvent.keyDown(at, { key, repeat: true }), key).toBe(false);
+      });
+      fireEvent.keyUp(at, { key: "Enter" });
+      expect(fireEvent.keyDown(at, { key: "Enter", repeat: true })).toBe(true);
+    },
+  );
 
   // [1.1.0 V2] More archives the chat, or brings it back; the chat stays open.
   it("V2: More archives the chat, then offers Unarchive, and the focus stays in the header", async () => {

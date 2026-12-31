@@ -101,6 +101,7 @@ import { COMPOSER_CHIP } from "./studio/styles";
 import { TalkButton } from "./talk/TalkButton";
 import { TalkPanel, talkHint, type ChatFix } from "./talk/TalkPanel";
 import { MenuButton, MenuItem, MenuSub } from "./ui/MenuButton";
+import { ignoreHeldKeys } from "./ui/heldKeys";
 import { runGlint } from "./light/glint";
 import { DropVeil, useFilesOver } from "./light/DropVeil";
 import { ListMotion } from "./light/ListMotion";
@@ -672,6 +673,8 @@ export function Composer(props: {
   }
 
   function chooseSlashRow(row: ComposerActionRow) {
+    // [1.1.0 V5] The Enter that chose the row can still be held as its dialog opens on a button.
+    ignoreHeldKeys();
     const box = ref.current;
     const caret = box?.selectionStart ?? text.length;
     const removed = slash ? removeSlashQuery(text, slash.start, caret) : { text, caret };
@@ -1306,8 +1309,8 @@ export function Composer(props: {
                 }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  // [1.1.0 V7] Held down it repeats, also in a box it did not start in: the one
-                  // that chooses a persona in the "/" list would send its words in the new chat.
+                  // [1.1.0 V6] Not one still held: what it chose (a persona, a saved prompt) can put
+                  // the keyboard here, with words nobody has sent.
                   if (!e.repeat) void submit();
                 }
               }}

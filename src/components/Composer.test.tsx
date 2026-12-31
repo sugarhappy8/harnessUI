@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "../lib/testing/renderWithUi";
@@ -26,6 +27,7 @@ vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
 vi.mock("./studio/api");
 
 const { Composer } = await import("./Composer");
+const { SystemPromptDialog } = await import("./SystemPromptDialog");
 const { PERSONA_WORDS } = await import("../lib/words");
 const studioApi = await import("./studio/api");
 const { useStudio } = await import("../store/studio");
@@ -1222,6 +1224,44 @@ describe("the box's actions and the chat they are for", () => {
     window.removeEventListener("app:open-chat-instructions", onAsk);
   });
 
+  // [1.1.0 V5] The dialog opens on its Close, which the held key would press.
+  it.each([
+    ["the / list", "Enter"],
+    ["the + menu", "Enter"],
+    ["the + menu", " "],
+  ])("Instructions… from %s stays open while the key that chose it (%j) is held", async (from, key) => {
+    function Page() {
+      const [open, setOpen] = useState(false);
+      useEffect(() => {
+        const onAsk = () => setOpen(true);
+        window.addEventListener("app:open-chat-instructions", onAsk);
+        return () => window.removeEventListener("app:open-chat-instructions", onAsk);
+      }, []);
+      return (
+        <>
+          {ui(3)}
+          <SystemPromptDialog open={open} initial="" onOpenChange={setOpen} onSave={() => undefined} />
+        </>
+      );
+    }
+    render(<Page />);
+    if (from === "the / list") {
+      theBox().focus();
+      type(theBox(), "/instructions");
+      await list();
+      fireEvent.keyDown(theBox(), { key });
+    } else {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Add to this message" }), { key: "Enter" });
+      fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Instructions for this chat…" }), { key });
+    }
+    const dialog = await screen.findByRole("dialog");
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    await waitFor(() => expect(fireEvent.keyDown(close, { key, repeat: true })).toBe(false));
+    // A press of its own works.
+    expect(fireEvent.keyDown(close, { key })).toBe(true);
+  });
+
   it("the dialog for a prompt's blanks goes when another chat is opened, and writes nothing there", async () => {
     ipcMock.listSavedPrompts.mockResolvedValue([{ id: 1, name: "Letter", text: "Dear {name}" }] as never);
     const view = render(ui(3));
@@ -1302,6 +1342,23 @@ describe("the box's actions and the chat they are for", () => {
     type(theBox(), "にほん");
     fireEvent.keyDown(theBox(), { key: "Enter", keyCode: 229 });
     expect(sent).not.toHaveBeenCalled();
+  });
+
+  // [1.1.0 V6] What a held Enter chose can put the keyboard in the box, with words nobody has sent.
+  it("a held Enter that chose a saved prompt writes it and sends nothing; a press of its own sends it", async () => {
+    ipcMock.listSavedPrompts.mockResolvedValue([{ id: 1, name: "Summarise", text: "Summarise this:" }] as never);
+    render(ui(3));
+    type(theBox(), "/Summ");
+    await screen.findByRole("option", { name: /Summarise/ });
+    fireEvent.keyDown(theBox(), { key: "Enter" });
+    await waitFor(() => expect(theBox().value).toBe("Summarise this:"));
+    for (let i = 0; i < 3; i++) await act(async () => void fireEvent.keyDown(theBox(), { key: "Enter", repeat: true }));
+    expect(sent).not.toHaveBeenCalled();
+    // Nor a new line in it.
+    expect(fireEvent.keyDown(theBox(), { key: "Enter", repeat: true })).toBe(false);
+    fireEvent.keyUp(theBox(), { key: "Enter" });
+    await act(async () => void fireEvent.keyDown(theBox(), { key: "Enter" }));
+    expect(sent).toHaveBeenCalledTimes(1);
   });
 
   it("an audio file's words that come after another chat was opened go to the chat it is in", async () => {

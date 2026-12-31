@@ -65,6 +65,7 @@ import { CARD_BUTTON, DIALOG_CLOSE, LINK_BUTTON, PRIMARY_BUTTON } from "./studio
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
 import { FOCUS_RING } from "./ui/styles";
+import { ignoreHeldKeys } from "./ui/heldKeys";
 import { focusQuietly } from "./ui/quietFocus";
 import { Tip } from "./ui/Tip";
 
@@ -533,7 +534,10 @@ export function ModelSettings(props: {
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 flex max-h-[88vh] w-[34rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
+        <Dialog.Content
+          onOpenAutoFocus={ignoreHeldKeys}
+          className="fixed top-1/2 left-1/2 flex max-h-[88vh] w-[34rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
+        >
           <div className="dialog-bar flex items-start justify-between gap-3 rounded-t-2xl px-5 py-3">
             <div className="min-w-0">
               <Dialog.Title className="text-title">Settings for this model</Dialog.Title>
@@ -1077,29 +1081,6 @@ export function ModelSettingsHost() {
     return () => window.removeEventListener(OPEN_EVENT, onOpen);
   }, []);
   return path ? <ModelSettings key={path} path={path} onClose={() => setPath(null)} /> : null;
-}
-
-/**
- * [1.1.0 V5] The focus goes back while the Enter that answered can still be held, and its repeats
- * would press the button that asked again. Repeats of Enter and Space press nothing until the key
- * is let go, a new press of one of them (which works), or the window losing the focus (no keyup
- * comes then). Returns what ends it early.
- */
-function ignoreHeldKeys(): () => void {
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Enter" && e.key !== " ") return;
-    if (e.type === "keydown" && e.repeat) e.preventDefault();
-    else end();
-  };
-  const end = () => {
-    window.removeEventListener("keydown", onKey, true);
-    window.removeEventListener("keyup", onKey, true);
-    window.removeEventListener("blur", end);
-  };
-  window.addEventListener("keydown", onKey, true);
-  window.addEventListener("keyup", onKey, true);
-  window.addEventListener("blur", end);
-  return end;
 }
 
 /**

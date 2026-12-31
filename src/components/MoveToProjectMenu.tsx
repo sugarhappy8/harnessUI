@@ -9,6 +9,7 @@ import { toErrorInfo, useApp } from "../store/app";
 import { useProjects } from "../store/projects";
 import { visiblePath } from "./FolderChip";
 import { ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { ignoreHeldKeys } from "./ui/heldKeys";
 import { OPTION, POPUP } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
@@ -59,7 +60,13 @@ export function MoveToProjectMenu(props: { chat: ChatSummary }) {
           </DropdownMenu.Trigger>
         </Tip>
         <DropdownMenu.Portal>
-          <DropdownMenu.Content align="end" sideOffset={4} className={`${POPUP} min-w-44 max-h-64 overflow-y-auto`}>
+          <DropdownMenu.Content
+            align="end"
+            sideOffset={4}
+            // [1.1.0 V5] The key that chose a project can still be held as its question opens on Cancel.
+            onCloseAutoFocus={ignoreHeldKeys}
+            className={`${POPUP} min-w-44 max-h-64 overflow-y-auto`}
+          >
             <DropdownMenu.Label className="px-2 py-1 text-xs text-fg-muted">
               {PROJECT_WORDS.moveToProject}
             </DropdownMenu.Label>

@@ -84,6 +84,32 @@ describe("SelectionBar (0.6.0 C16)", () => {
     expect(sent).toContain("update_artifact");
   });
 
+  // [1.1.0 V7] The panel closes on an Escape nothing took, and what was typed would go with it.
+  it("Escape leaves Change this, in its field and on its buttons, but not an input method's Escape", () => {
+    render(
+      <SelectionBar
+        artifact={ARTIFACT}
+        source={SOURCE}
+        selection={RANGE}
+        unsaved={false}
+        noTools={false}
+        busy={false}
+        onSend={vi.fn()}
+      />,
+    );
+    const field = () => screen.queryByRole("textbox", { name: "What should change?" });
+    for (const at of ["field", "Send", "Cancel"]) {
+      fireEvent.click(screen.getByRole("button", { name: "Change this…" }));
+      fireEvent.change(field()!, { target: { value: "Make it formal" } });
+      fireEvent.keyDown(field()!, { key: "Escape", isComposing: true });
+      fireEvent.keyDown(field()!, { key: "Escape", keyCode: 229 });
+      expect(field(), at).not.toBeNull();
+      const control = at === "field" ? field()! : screen.getByRole("button", { name: at });
+      expect(fireEvent.keyDown(control, { key: "Escape" }), at).toBe(false);
+      expect(field(), at).toBeNull();
+    }
+  });
+
   it("Translate to offers the languages used before and sends the one typed", async () => {
     window.localStorage.setItem(
       RECENT_LANGUAGES_KEY,

@@ -57,6 +57,7 @@ import {
 import { DIALOG_CLOSE, SECONDARY_BUTTON } from "./studio/styles";
 import { MovingLight } from "./light/MovingLight";
 import { ChipGroup } from "./ui/ChipGroup";
+import { ignoreHeldKeys } from "./ui/heldKeys";
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
 import { FOCUS_RING } from "./ui/styles";
@@ -1097,6 +1098,7 @@ export function SettingsDialog(props: {
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content
+          onOpenAutoFocus={ignoreHeldKeys}
           // Escape in a voice's name box (Voice's *Manage voices*) leaves the name as it was; it
           // does not close Settings. [0.6.0 B15.2] Escape in a non-empty search box clears it
           // instead of closing Settings; a second Escape closes Settings.

@@ -1693,6 +1693,25 @@ describe("RuntimeIndicator: a held Enter or Space on the Model menu (1.1.0 V5)",
     }
   });
 
+  // The dialog's Close has its first focus, and the key that chose the row repeats on it. A browser
+  // clicks it on a repeat of Enter, or as Space is let go after one, unless the repeat is prevented.
+  it("closes no dialog with the key that chose Model settings…", async () => {
+    for (const key of ["Enter", " "]) {
+      await show(status(), chat(A));
+      await press(screen.getByRole("button", { name: "Model menu" }), key);
+      await press(screen.getByRole("menuitem", { name: "Model settings…" }), key);
+      await settle();
+      const close = screen.getByRole("dialog", { name: "Settings for this model" }).querySelector('[aria-label="Close"]')!;
+      expect(document.activeElement, key).toBe(close);
+      expect(fireEvent.keyDown(close, { key, repeat: true }), key).toBe(false);
+      expect(fireEvent.keyDown(close, { key, repeat: true }), key).toBe(false);
+      // Let go, or pressed anew, it closes the dialog.
+      fireEvent.keyUp(close, { key });
+      expect(fireEvent.keyDown(close, { key }), key).toBe(true);
+      cleanup();
+    }
+  });
+
   // With nothing loaded, the popover gives Load the focus, so a key held on the chip repeats on
   // Load. A browser clicks a button on a repeat of Enter; jsdom does not, so what is checked is
   // that the repeat's default action (that click) is prevented.

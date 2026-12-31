@@ -37,6 +37,16 @@ describe("Models: the dialog fits the window", () => {
 
 describe("Models: a search handed over by the model menu", () => {
   afterEach(() => cleanup());
+
+  // [1.1.0 V5] The Enter in the menu's filter can still be held as the dialog opens on its Close.
+  it("is not closed by the held key that opened it, only by a press of its own", () => {
+    render(<ModelsDialog open onOpenChange={() => undefined} />);
+    const close = screen.getByRole("button", { name: "Close models" });
+    expect(document.activeElement).toBe(close);
+    for (const key of ["Enter", " "]) expect(fireEvent.keyDown(close, { key, repeat: true }), key).toBe(false);
+    expect(fireEvent.keyDown(close, { key: "Enter" })).toBe(true);
+  });
+
   const ask = (query: string) =>
     act(async () => {
       window.dispatchEvent(new CustomEvent("app:open-models", { detail: { tab: "browse", query } }));
