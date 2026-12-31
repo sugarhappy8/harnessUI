@@ -71,6 +71,8 @@ export const useProjects = create<ProjectsState>((set, get) => ({
 
   createProject: async (name) => {
     const created = await ipc.createProject(name);
+    // [1.1.0 V2] The archived view has no projects: the new one is shown in the chat list.
+    useApp.getState().setShowArchived(false);
     await get().refresh();
     return created;
   },

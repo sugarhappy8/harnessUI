@@ -11,6 +11,7 @@ const ipcMock = vi.hoisted(() => ({
   deleteChat: vi.fn<(id: number) => Promise<void>>(),
   createChat: vi.fn(async (modelRef: string | null, projectId: number) => ({ id: 9, modelRef, projectId })),
   getChat: vi.fn(async (id: number) => ({ chat: { id, modelRef: null }, messages: [] })),
+  createProject: vi.fn(async (name: string) => ({ id: 2, name, folder: null, defaultModelRef: null, folded: false, chats: 0, libraryId: null })),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 
@@ -76,4 +77,11 @@ it("a new chat takes what was written on the first screen, and nothing of anothe
   await useProjects.getState().newChatInProject(1);
   expect(draftOf(10).text).toBe("");
   expect(draftOf(9).text).toBe("half a message");
+});
+
+// [1.1.0 V2] The projects are not in the archived view: a new one is shown, not left out of sight.
+it("leaves the archived view when a project is made", async () => {
+  useApp.setState({ showArchived: true });
+  await useProjects.getState().createProject("Garden");
+  expect(useApp.getState().showArchived).toBe(false);
 });

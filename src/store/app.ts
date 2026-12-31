@@ -82,6 +82,17 @@ interface AppState {
   /** [0.5.0 A6] How many chats there are in all (the archived ones left out), as the search box
    *  says it. Null until it is known, and when it could not be read. */
   chatTotal: number | null;
+  /** [1.1.0 V2] Whether the chat list shows the archived chats (its Archived switch). Off at each
+   *  start, and never kept. */
+  showArchived: boolean;
+  /** [1.1.0 V2] The archived chats, read only while the list shows them; `chats` stays the chats
+   *  that are not archived. Null until read, and while the view is off. */
+  archivedChats: ChatSummary[] | null;
+  /** [1.1.0 V2] As `chatLimit`, for the archived chats. */
+  archivedLimit: number;
+  /** [1.1.0 V2] How many archived chats there are, for the switch and the search box. Null until it
+   *  is known. */
+  archivedTotal: number | null;
   search: string;
   activeChatId: number | null;
   detail: ChatDetail | null;
@@ -115,6 +126,15 @@ interface AppState {
 
   setSearch: (q: string) => void;
   refreshChats: () => Promise<void>;
+  /** [1.1.0 V2] Shows the archived chats in the list, or the other chats again. A list that cannot be
+   *  read is said as the app's error, as a search is. */
+  setShowArchived: (on: boolean) => void;
+  /** [1.1.0 V2] Archives a chat, or brings it back, and reads the list again. The open chat stays
+   *  open, and a reply being written goes on. Rejects when the app refuses. */
+  setChatArchived: (chatId: number, archived: boolean) => Promise<void>;
+  /** [1.1.0 V2] Reads how many archived chats there are. Never rejects: a number that cannot be
+   *  read leaves the last one. */
+  refreshArchivedTotal: () => Promise<void>;
   /** [0.5.0 A6] Shows 200 more chats, the next older ones: the end of a full list offers it. The
    *  number the list asks for rises together with the chats it asked for, so the row that was
    *  pressed stays on the page, with the focus, while they load. When they cannot be read the list
@@ -309,6 +329,8 @@ let modelOptionsRead = 0;
  *  must not take the place of the newer. */
 let chatsRead = 0;
 let chatOpen = 0;
+/** [1.1.0 V2] The same for the number of archived chats. */
+let archivedCounted = 0;
 
 /** [0.5.0 A6] How many chats the list asks for to start with, and how many more each press of
  *  *Show older chats* adds. */
@@ -743,28 +765,41 @@ export const useApp = create<AppState>((set, get) => {
     return chatId;
   };
 
-  /** [0.5.0 A6] Reads the chat list: the chats a search finds, or the most recent `limit` of them
-   *  when no search is typed, and how many chats there are in all (for the search box). `patch` is
-   *  what the store takes together with the answer, and not before: *Show older chats* raises the
-   *  number of chats the list asks for that way, because the row at the list's end shows while the
-   *  list is as long as that number, and a number that rose at the press would take the row (and
-   *  the focus on it) off the page until the older chats came. Of two reads that cross, the newer
-   *  one is kept. When the chats cannot be read, nothing changes and this rejects. */
-  const readChats = async (limit: number, patch: Partial<AppState> = {}): Promise<void> => {
+  /** [0.5.0 A6] Reads the chat list: the chats a search finds, or the most recent of them up to
+   *  the limit when no search is typed, and how many chats there are in all (for the search box).
+   *  `patch` raises a limit, and the store takes it together with the answer, and not before: *Show
+   *  older chats* raises the number of chats the list asks for that way, because the row at the
+   *  list's end shows while the list is as long as that number, and a number that rose at the press
+   *  would take the row (and the focus on it) off the page until the older chats came. Of two reads
+   *  that cross, the newer one is kept. When the chats cannot be read, nothing changes and this
+   *  rejects.
+   *  [1.1.0 V2] While the list shows the archived chats it reads those too, into `archivedChats`:
+   *  the two sides are kept apart, so a late answer for one never shows as the other. */
+  const readChats = async (patch: Partial<Pick<AppState, "chatLimit" | "archivedLimit">> = {}): Promise<void> => {
+    const { chatLimit, archivedLimit, showArchived } = { ...get(), ...patch };
     const q = get().search.trim();
     const read = ++chatsRead;
     // A search asks for its text alone (the app answers with at most 500 chats, as before).
-    const [chats, chatTotal] = await Promise.all([
-      q.length > 0 ? ipc.listChats(q) : ipc.listChats(null, limit),
+    const [chats, chatTotal, archivedChats] = await Promise.all([
+      q.length > 0 ? ipc.listChats(q) : ipc.listChats(null, chatLimit),
       readChatTotal(),
+      showArchived
+        ? q.length > 0
+          ? ipc.listChats(q, undefined, undefined, true)
+          : ipc.listChats(null, archivedLimit, undefined, true)
+        : null,
     ]);
-    if (read === chatsRead) set({ chats, chatTotal, ...patch });
+    if (read === chatsRead) set({ chats, chatTotal, ...(archivedChats ? { archivedChats } : {}), ...patch });
   };
 
   return {
     chats: [],
     chatLimit: CHATS_AT_FIRST,
     chatTotal: null,
+    showArchived: false,
+    archivedChats: null,
+    archivedLimit: CHATS_AT_FIRST,
+    archivedTotal: null,
     search: "",
     activeChatId: null,
     detail: null,
@@ -790,11 +825,38 @@ export const useApp = create<AppState>((set, get) => {
         .catch((err: unknown) => set({ error: toErrorInfo(err) }));
     },
 
-    refreshChats: () => readChats(get().chatLimit),
+    refreshChats: () => readChats(),
 
-    loadOlderChats: () => {
-      const more = get().chatLimit + CHATS_MORE;
-      return readChats(more, { chatLimit: more });
+    loadOlderChats: () =>
+      readChats(
+        get().showArchived
+          ? { archivedLimit: get().archivedLimit + CHATS_MORE }
+          : { chatLimit: get().chatLimit + CHATS_MORE },
+      ),
+
+    setShowArchived: (on) => {
+      if (on === get().showArchived) return;
+      set({ showArchived: on, archivedChats: null });
+      get()
+        .refreshChats()
+        .catch((err: unknown) => set({ error: toErrorInfo(err) }));
+    },
+
+    setChatArchived: async (chatId, archived) => {
+      await ipc.setChatArchived(chatId, archived);
+      const detail = get().detail;
+      if (detail?.chat.id === chatId) set({ detail: { ...detail, chat: { ...detail.chat, archived } } });
+      await get().refreshChats();
+    },
+
+    refreshArchivedTotal: async () => {
+      const read = ++archivedCounted;
+      try {
+        const total = await ipc.countChats(true);
+        if (read === archivedCounted && typeof total === "number") set({ archivedTotal: total });
+      } catch {
+        // The last number stays.
+      }
     },
 
     openChat: async (chatId) => {
@@ -805,7 +867,11 @@ export const useApp = create<AppState>((set, get) => {
       }
       const detail = await ipc.getChat(chatId);
       if (read !== chatOpen) return;
+      const before = get().activeChatId;
       set({ activeChatId: chatId, detail });
+      // [1.1.0 V2] A chat the person goes to that is not archived is not in the archived view (New
+      // chat, a new chat of a project): the list shows the chats again.
+      if (chatId !== before && !detail.chat.archived) get().setShowArchived(false);
       // [0.4.0 A2] The cards of this chat's tool calls name MCP tools by their servers' titles.
       refreshToolTitles();
     },

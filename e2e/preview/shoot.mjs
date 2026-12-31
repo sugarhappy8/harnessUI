@@ -83,10 +83,12 @@ async function showList(page) {
 }
 
 /** Opens a chat from the chat list. A chat's row is its own button; its Rename and Delete
- *  buttons are named after the chat too, so the row is found by its `data-chat-row`. */
+ *  buttons are named after the chat too, so the row is found by its `data-chat-row`. It is pressed
+ *  near its left edge: with `?projects=1` a row has five buttons, and once they show the middle of
+ *  the row is one of them. */
 async function openChat(page, title) {
   await showList(page);
-  await page.locator("[data-chat-row]", { hasText: title }).click();
+  await page.locator("[data-chat-row]", { hasText: title }).click({ position: { x: 24, y: 14 } });
 }
 
 /** Studio's middle column scrolled to its top (the card stream opens at its bottom). */
@@ -2249,6 +2251,189 @@ for (const state of V5_SCREENS) {
   }
 }
 for (const screen of SCREENS) if (screen.id.startsWith("v5-")) NOT_STUDIO.add(screen.id);
+
+// [1.1.0 V2] Archive in the chat list, at the three sizes, in both themes (`--only 'v2-*'`): a row's
+// actions with Archive (`v2-row`, and `v2-project-row` with projects, where a row has five), the
+// chat's More menu (`v2-more`), the Archived switch once a chat is archived (`v2-switch`), and the
+// archived view: the list, a row's Unarchive, a search, none left, and the More menu of an archived
+// chat. With --strict a run throws when the screen is not what it says (no switch, a row's actions
+// over its title, the search box's hint cut off, the focus on the page after a row went).
+const v2Hover = async (page, title) => {
+  await showList(page);
+  // Over the title: where a row has five buttons, the middle of the row is one of them once they show.
+  await page.locator("[data-chat-row]", { hasText: title }).first().hover({ position: { x: 24, y: 14 } });
+  await settle(page, 400);
+};
+const v2Archive = async (page, title) => {
+  await v2Hover(page, title);
+  await page.getByRole("button", { name: `Archive ${title}` }).first().click();
+  await settle(page, 600);
+};
+const v2Turn = async (page) => {
+  await page.getByRole("switch", { name: "Archived" }).click();
+  await settle(page, 600);
+};
+/** A row whose actions are over its title, the box's hint wider than the box, or the switch wider
+ *  than the list: each is said. */
+const v2Check = async (page) => {
+  if (!STRICT) return;
+  const wrong = await page.evaluate(() => {
+    const out = [];
+    const nav = document.querySelector("nav[aria-label='Chat history']");
+    const box = document.querySelector("aside[aria-label='Chats'] input");
+    const wall = document.querySelector("aside[aria-label='Chats']").getBoundingClientRect();
+    const canvas = document.createElement("canvas").getContext("2d");
+    const style = getComputedStyle(box);
+    canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const hint = canvas.measureText(box.placeholder).width;
+    if (!box.value && hint > box.clientWidth + 1) out.push(`the search box's hint is cut off (${hint} > ${box.clientWidth}): ${box.placeholder}`);
+    const sw = document.querySelector("[role='switch']");
+    if (sw && sw.getBoundingClientRect().right > wall.right) out.push("the Archived switch is cut off");
+    for (const row of nav.querySelectorAll("li.group")) {
+      const chat = row.querySelector("[data-chat-row]");
+      if (!chat || !chat.matches(":hover")) continue;
+      const actions = chat.parentElement.lastElementChild.getBoundingClientRect();
+      const title = chat.querySelector("span > span").getBoundingClientRect();
+      if (title.right > actions.left + 1) out.push("a row's actions cover its title");
+      if (actions.right > wall.right) out.push("a row's actions are cut off");
+    }
+    return out;
+  });
+  if (wrong.length) throw new Error(wrong.join("; "));
+};
+/** After a row goes, the focus is on a control of the list, never on the page. */
+const v2Focus = async (page, want) => {
+  if (!STRICT) return;
+  const on = await page.evaluate((selector) => document.activeElement?.matches(selector) ?? false, want);
+  if (!on) throw new Error(`the focus should be on ${want}`);
+};
+const V2_SCREENS = [
+  {
+    id: "v2-row",
+    run: async (page) => {
+      await open(page, "");
+      await v2Hover(page, "Vulkan or ROCm on a 7600?");
+      await page.getByRole("button", { name: "Archive Vulkan or ROCm on a 7600?" }).waitFor();
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-project-row",
+    run: async (page) => {
+      await open(page, "projects=1");
+      await v2Hover(page, "Autumn trip packing list");
+      await page.getByRole("button", { name: "Archive Autumn trip packing list" }).waitFor();
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-more",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "More for this chat" }).click();
+      await page.getByRole("menuitem", { name: "Archive" }).waitFor();
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v2-switch",
+    run: async (page) => {
+      await open(page, "");
+      await v2Archive(page, "Regex for nginx access logs");
+      await v2Focus(page, "[data-chat-row]");
+      await page.getByRole("switch", { name: "Archived" }).waitFor();
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-archived",
+    run: async (page) => {
+      await open(page, "projects=1");
+      await v2Archive(page, "Sourdough schedule");
+      await v2Archive(page, "Regex for nginx access logs");
+      await v2Turn(page);
+      await page.getByRole("button", { name: "Unarchive Sourdough schedule" }).waitFor({ state: "attached" });
+      if (STRICT && (await page.locator("[data-projects-section]").count())) throw new Error("the archived view shows the projects");
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-archived-row",
+    run: async (page) => {
+      await open(page, "");
+      await v2Archive(page, "Regex for nginx access logs");
+      await v2Turn(page);
+      await v2Hover(page, "Regex for nginx access logs");
+      await page.getByRole("button", { name: "Unarchive Regex for nginx access logs" }).waitFor();
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-archived-search",
+    run: async (page) => {
+      await open(page, "");
+      await v2Archive(page, "Sourdough schedule");
+      await v2Archive(page, "Regex for nginx access logs");
+      await v2Turn(page);
+      await page.getByRole("textbox", { name: "Search archived chats" }).fill("sour");
+      await settle(page, 600);
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-archived-empty",
+    run: async (page) => {
+      await open(page, "");
+      await v2Archive(page, "Regex for nginx access logs");
+      await v2Turn(page);
+      await v2Hover(page, "Regex for nginx access logs");
+      await page.getByRole("button", { name: "Unarchive Regex for nginx access logs" }).click();
+      await page.getByText("No archived chats.").waitFor();
+      await settle(page, 500);
+      await v2Focus(page, "[role='switch']");
+      await v2Check(page);
+    },
+  },
+  {
+    // Every chat archived, one at a time by its row's own button: the list says so (and not that
+    // there are none), the switch leads to them and the focus is on New chat.
+    id: "v2-all-archived",
+    run: async (page) => {
+      await open(page, "");
+      // (A window under 800 px starts with the list folded.)
+      await showList(page);
+      const rows = page.locator("[data-chat-row]");
+      while (await rows.count()) await v2Archive(page, await rows.first().locator("span > span").first().textContent());
+      await page.getByRole("switch", { name: "Archived" }).waitFor();
+      if (STRICT) {
+        await page.getByText("All chats are archived.").waitFor({ timeout: 3000 });
+        const newChat = page.getByRole("button", { name: "New chat", exact: true });
+        if (!(await newChat.evaluate((el) => el === document.activeElement))) throw new Error("the focus should be on New chat");
+      }
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-archived-more",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await v2Archive(page, "Refactor the download queue");
+      await v2Turn(page);
+      await page.getByRole("button", { name: "More for this chat" }).click();
+      await page.getByRole("menuitem", { name: "Unarchive" }).waitFor();
+      await settle(page, 400);
+    },
+  },
+];
+for (const state of V2_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({ id: `${state.id}-${size.tag}`, name: `${state.id}-${size.tag}`, viewport: size.viewport, run: state.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v2-")) NOT_STUDIO.add(screen.id);
 
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
