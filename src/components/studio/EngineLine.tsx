@@ -17,7 +17,9 @@ import type { EngineProgress, EngineStatus } from "./types";
 // a local model is installed: antivirus quarantine, *Remove*, or a failed engine download while
 // the model finished), its download as `studio-engine-progress` says it goes, with *Cancel*
 // until it unpacks ([1.1.0 V8]; what is downloaded stays, and no error), or installed with
-// *Remove* (which asks first). Every download goes through the store's `downloadEngine`. The
+// *Remove* (which asks first). Cancel and Download stand in one place, so they are two buttons
+// (keys) and neither takes the second click of a double-click. Every download goes through the
+// store's `downloadEngine`. The
 // engine is read again after a removal (no `finished` event follows one), when a download
 // finishes, and when one could not start.
 
@@ -131,10 +133,13 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
         <span>{downloadingWords(engine, progress)}</span>
         {!progress?.unpacking && !removing && (
           <button
+            key="cancel"
             type="button"
             aria-label={ENGINE_LINE.cancelDownload}
             disabled={stopping}
-            onClick={() => void cancel()}
+            onClick={(e) => {
+              if (e.detail <= 1) void cancel();
+            }}
             className={`${button} ${FOCUS_RING}`}
           >
             {ENGINE_LINE.cancel}
@@ -163,10 +168,13 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
       <>
         <span>{engine.state === "partial" ? ENGINE_LINE.partial : ENGINE_LINE.missing}</span>
         <button
+          key="download"
           type="button"
           title={engine.licenseName}
           disabled={busy}
-          onClick={() => void download()}
+          onClick={(e) => {
+            if (e.detail <= 1) void download();
+          }}
           className={button}
         >
           {engineDownloadWords(engine.downloadBytes, engine.licenseName)}

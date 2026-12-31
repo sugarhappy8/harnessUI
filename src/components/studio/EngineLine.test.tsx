@@ -50,9 +50,11 @@ async function says(p: Partial<EngineProgress>) {
   await flush();
 }
 
-async function press(element: HTMLElement) {
+/** A press of `element`: `detail` 0 as the keyboard's Enter, 1 as a mouse's click, 2 as the second
+ *  click of a double-click. */
+async function press(element: HTMLElement, detail = 0) {
   await act(async () => {
-    fireEvent.click(element);
+    fireEvent.click(element, { detail });
   });
   await flush();
 }
@@ -94,6 +96,40 @@ describe.each([
     // Still the same button while the download is ending.
     await says({});
     expect(cancel().disabled).toBe(true);
+  });
+
+  // Cancel and Download stand in one place: Enter pressed twice, or a double-click, must not do
+  // the opposite of what was asked.
+  it("does not start the download again with the second press on Cancel", async () => {
+    await show({ state: "downloading", bytesDone: 0 }, compact);
+    const stop = cancel();
+    await press(stop, 1);
+    // The download ends between the two presses.
+    held = engine({ state: "partial", bytesDone: HERE });
+    await says({ finished: true });
+    const download = screen.getByRole("button", { name: DOWNLOAD });
+    // Enter again: the Cancel button is gone, so there is nothing for it to press.
+    expect(download).not.toBe(stop);
+    expect(stop.isConnected).toBe(false);
+    // A double-click's second click lands on the button that is there now.
+    await press(download, 2);
+    expect(api.studioEngineDownload).not.toHaveBeenCalled();
+    await press(download, 1);
+    expect(api.studioEngineDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not stop the download with the second press on Download", async () => {
+    await show({ state: "partial", bytesDone: HERE }, compact);
+    const download = screen.getByRole("button", { name: DOWNLOAD });
+    held = engine({ state: "downloading", bytesDone: HERE });
+    await press(download, 1);
+    const stop = cancel();
+    expect(stop).not.toBe(download);
+    expect(download.isConnected).toBe(false);
+    await press(stop, 2);
+    expect(api.studioEngineCancel).not.toHaveBeenCalled();
+    await press(stop, 1);
+    expect(api.studioEngineCancel).toHaveBeenCalledTimes(1);
   });
 
   it("offers no Cancel while it unpacks", async () => {
