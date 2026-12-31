@@ -16,7 +16,9 @@ function cancelOnEscape(e: KeyboardEvent, onCancel: () => void) {
 
 function Buttons(props: { onApply: () => void; onCancel: () => void; busy: boolean }) {
   return (
-    <div className="mt-2 flex justify-end gap-2">
+    // [1.1.0 V7] Escape with the focus on Apply or Cancel leaves the edit, as in its field: the key is
+    // taken, so the panel does not close and drop the edit.
+    <div className="mt-2 flex justify-end gap-2" onKeyDown={(e) => cancelOnEscape(e, props.onCancel)}>
       <button
         type="button"
         onClick={props.onCancel}
