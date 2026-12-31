@@ -676,7 +676,13 @@ fn set_leaf(conn: &Connection, chat: ChatId, message: MessageId) -> Result<(), S
     Ok(())
 }
 
-fn insert_message(conn: &mut Connection, new: NewMessage) -> Result<MessageId, StoreError> {
+/// Inserts a message written at `created_at`, or now, and makes it the chat's leaf. The chat is
+/// used now either way.
+fn insert_message(
+    conn: &mut Connection,
+    new: NewMessage,
+    created_at: Option<i64>,
+) -> Result<MessageId, StoreError> {
     let tx = conn.transaction()?;
     ensure_chat(&tx, new.chat_id)?;
     if let Some(parent) = new.parent_id {
@@ -695,7 +701,7 @@ fn insert_message(conn: &mut Connection, new: NewMessage) -> Result<MessageId, S
             new.status,
             new.model_ref,
             new.search_text,
-            now
+            created_at.unwrap_or(now)
         ],
     )?;
     let id = MessageId(tx.last_insert_rowid());
@@ -989,7 +995,18 @@ impl Store {
 
     /// Inserts a message, makes it the chat's leaf and bumps the chat's `updated_at`.
     pub async fn insert_message(&self, new: NewMessage) -> Result<MessageId, StoreError> {
-        self.call(move |c| insert_message(c, new)).await
+        self.call(move |c| insert_message(c, new, None)).await
+    }
+
+    /// [`Store::insert_message`] for a copy of a message into another chat: the copy keeps
+    /// `created_at`, when the original was written (Unix ms). The chat itself is used now.
+    pub async fn insert_message_copy(
+        &self,
+        new: NewMessage,
+        created_at: i64,
+    ) -> Result<MessageId, StoreError> {
+        self.call(move |c| insert_message(c, new, Some(created_at)))
+            .await
     }
 
     /// Changes the fields set in `patch` (streaming updates, final token counts, errors).
@@ -1979,6 +1996,37 @@ mod tests {
         let second = search_snippet(&text, "zebra thread");
         assert!(second.contains("x thread x"), "{second}");
         assert_eq!(search_snippet("short", "zzz yyy"), "short");
+    }
+
+    /// [1.1.0 V1] A copied message keeps the date it was written; the chat it is copied into is
+    /// used now, and shows it, as with any other message.
+    #[tokio::test]
+    async fn a_copied_message_keeps_its_date() {
+        let store = Store::open_in_memory().expect("open");
+        let id = chat(&store, "branch").await;
+        store
+            .call(|conn| Ok(conn.execute("UPDATE chats SET updated_at = 1000", [])?))
+            .await
+            .expect("age the chat");
+        let first = store
+            .insert_message_copy(msg(id, None, Role::User, "old ferry"), 500)
+            .await
+            .expect("copy");
+        let second = store
+            .insert_message_copy(msg(id, Some(first), Role::Assistant, "old reply"), 600)
+            .await
+            .expect("copy");
+        let path = store.current_path(id).await.expect("path");
+        let dates: Vec<_> = path.iter().map(|m| (m.id, m.created_at)).collect();
+        assert_eq!(dates, [(first, 500), (second, 600)]);
+        let chat = store.get_chat(id).await.expect("get").expect("chat");
+        assert!(chat.updated_at > 1000, "{}", chat.updated_at);
+        assert_eq!(search(&store, "ferry").await, [id]);
+        let nowhere = msg(ChatId(999), None, Role::User, "x");
+        assert!(matches!(
+            store.insert_message_copy(nowhere, 1).await,
+            Err(StoreError::NotFound { .. })
+        ));
     }
 
     /// Archives (or brings back) a chat.

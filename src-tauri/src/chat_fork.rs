@@ -238,16 +238,19 @@ async fn populate_branch(
             remap_content_attachments(store, new_id, &m.content, &mut att_map).await?;
         remap_artifacts(&mut content, &artifact_ids, &mut artifact_calls);
         let new_msg_id = store
-            .insert_message(store::NewMessage {
-                chat_id: new_id,
-                parent_id,
-                role: m.role,
-                content,
-                reasoning: m.reasoning.clone(),
-                status: m.status,
-                model_ref: m.model_ref.clone(),
-                search_text: m.search_text.clone(),
-            })
+            .insert_message_copy(
+                store::NewMessage {
+                    chat_id: new_id,
+                    parent_id,
+                    role: m.role,
+                    content,
+                    reasoning: m.reasoning.clone(),
+                    status: m.status,
+                    model_ref: m.model_ref.clone(),
+                    search_text: m.search_text.clone(),
+                },
+                m.created_at,
+            )
             .await?;
 
         if m.prompt_tokens.is_some()
@@ -520,6 +523,114 @@ mod tests {
         assert_eq!(numbers.len(), 3);
         assert_eq!(numbers[0], (1, "https://example.com/1".into()));
         assert_eq!(numbers[2], (3, "https://example.com/3".into()));
+    }
+
+    fn message(
+        chat_id: store::ChatId,
+        parent_id: Option<store::MessageId>,
+        role: store::Role,
+    ) -> store::NewMessage {
+        store::NewMessage {
+            chat_id,
+            parent_id,
+            role,
+            content: text_content("x"),
+            reasoning: None,
+            status: store::MessageStatus::Complete,
+            model_ref: (role == store::Role::Assistant).then(|| "local:/models/a.gguf".into()),
+            search_text: "x".into(),
+        }
+    }
+
+    /// [1.1.0 V1] Branching an old chat does not make its replies new: the copies keep their
+    /// dates, so the last days' usage and when a model was last used stay as they were. The
+    /// branch itself is the chat used last.
+    #[tokio::test]
+    async fn a_branch_keeps_the_dates_of_its_messages() {
+        let (_dir, store) = open_store().await;
+        let old_id = store
+            .create_chat(store::NewChat::default())
+            .await
+            .expect("chat");
+        let question = store
+            .insert_message_copy(message(old_id, None, store::Role::User), 1_000)
+            .await
+            .expect("question");
+        let reply = message(old_id, Some(question), store::Role::Assistant);
+        let reply = store.insert_message_copy(reply, 2_000).await;
+        let reply = reply.expect("reply");
+
+        let forked = fork_chat_in_store(&store, old_id, reply)
+            .await
+            .expect("fork");
+        let path = store.current_path(forked.id).await.expect("path");
+        let dates: Vec<i64> = path.iter().map(|m| m.created_at).collect();
+        assert_eq!(dates, [1_000, 2_000]);
+        let week = store.chat_usage_stats(Some(7)).await.expect("usage");
+        assert_eq!(week.replies, 0);
+        let used = store.chat_model_last_used().await.expect("last used");
+        assert_eq!(used.get("local:/models/a.gguf"), Some(&2_000));
+        let chats = store.list_chats(store::ListChats::default()).await;
+        let chats = chats.expect("list");
+        assert_eq!(chats[0].id, forked.id);
+        assert!(forked.updated_at > 2_000 && forked.created_at > 2_000);
+    }
+
+    /// [1.1.0 V1] A branch of a branch leaves behind the artifact versions of after its last
+    /// message, as a branch of the first chat does: the copied messages and the copied versions
+    /// both keep their dates, so they can be compared.
+    #[tokio::test]
+    async fn a_branch_of_a_branch_leaves_later_versions_behind() {
+        let (_dir, store) = open_store().await;
+        let old_id = store
+            .create_chat(store::NewChat::default())
+            .await
+            .expect("chat");
+        let art = store
+            .create_artifact(store::NewArtifact {
+                chat_id: old_id,
+                title: "Plan".into(),
+                kind: store::ArtifactKind::Markdown,
+                content: "one".into(),
+                author: store::ArtifactAuthor::Model,
+                after_outside: false,
+            })
+            .await
+            .expect("artifact");
+        let pause = || tokio::time::sleep(std::time::Duration::from_millis(5));
+        let mut last = None;
+        for content in ["two", "three"] {
+            pause().await;
+            let id = store
+                .insert_message(message(old_id, last, store::Role::User))
+                .await
+                .expect("message");
+            last = Some(id);
+            pause().await;
+            store
+                .add_artifact_version(
+                    old_id,
+                    art.id,
+                    content.into(),
+                    store::ArtifactAuthor::User,
+                    None,
+                    store::Provenance::default(),
+                )
+                .await
+                .expect("version");
+        }
+
+        let whole = fork_chat_in_store(&store, old_id, last.expect("two messages"))
+            .await
+            .expect("fork");
+        let all = store.list_artifacts(whole.id).await.expect("list");
+        assert_eq!(all[0].versions, 3);
+        for chat in [old_id, whole.id] {
+            let at = store.current_path(chat).await.expect("path")[0].id;
+            let part = fork_chat_in_store(&store, chat, at).await.expect("fork");
+            let kept = store.list_artifacts(part.id).await.expect("list");
+            assert_eq!(kept[0].versions, 2, "from chat {chat}");
+        }
     }
 
     #[tokio::test]
