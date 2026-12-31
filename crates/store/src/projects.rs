@@ -436,7 +436,7 @@ fn list_project_chats(
     let offset = i64::from(offset);
     let mut stmt = conn.prepare_cached(
         "SELECT id, title, updated_at, pinned_at, project_id, \
-         json_extract(tool_prefs, '$.startedBy') FROM chats \
+         json_extract(tool_prefs, '$.startedBy'), archived FROM chats \
          WHERE project_id = ?1 AND archived = 0 \
          ORDER BY updated_at DESC, id DESC LIMIT ?2 OFFSET ?3",
     )?;
@@ -449,6 +449,7 @@ fn list_project_chats(
             pinned_at: r.get(3)?,
             project_id: r.get(4)?,
             started_by: r.get(5)?,
+            archived: r.get(6)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

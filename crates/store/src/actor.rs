@@ -350,6 +350,7 @@ fn configure(conn: &mut Connection, file: Option<DbFile<'_>>) -> Result<(), Stor
     // triggers writes to a table that has triggers, so nothing recurses.
     conn.pragma_update(None, "recursive_triggers", "ON")?;
     crate::ids::add_contains_ci(conn)?;
+    crate::ids::add_contains_words_ci(conn)?;
     // 0.5.0 A1.1. No transaction is open here, which VACUUM INTO needs.
     if let Some(DbFile { path, options }) = file
         && let Some(copy) = &options.copy_before_upgrade
