@@ -40,7 +40,7 @@ const persona = (more: Partial<SavedPrompt> = {}): SavedPrompt => ({
   ...more,
 });
 
-const pickModel = vi.fn(async () => undefined);
+const pickModel = vi.fn<(ref: string, opts?: { onChatSet?: () => void }) => Promise<void>>(async () => undefined);
 const draftText = (chatId: number) => useDrafts.getState().byChat[String(chatId)]?.text;
 const later = () => new Promise((r) => setTimeout(r, 40));
 
@@ -123,6 +123,39 @@ describe("starting a persona", () => {
     expect(ipcMock.setChatModel).not.toHaveBeenCalled();
     expect(useApp.getState().activeChatId).toBe(9);
     expect(draftText(9)).toBe("w");
+  });
+
+  describe("the keyboard once the question about the model is answered", () => {
+    /** What the message box is asked for by a start whose pick ends with the keyboard on the page
+     *  (where a dialog that closed can leave it) or on a control the person went to. */
+    async function asked(where: "the page" | "another control") {
+      const heard: unknown[] = [];
+      const hear = (e: Event) => heard.push((e as CustomEvent).detail);
+      window.addEventListener("app:focus-input", hear);
+      const other = document.body.appendChild(document.createElement("button"));
+      pickModel.mockImplementation(async (_, opts) => {
+        await later();
+        if (where === "another control") other.focus();
+        opts?.onChatSet?.();
+      });
+      await startPersona(persona(), "w");
+      await later();
+      await later();
+      window.removeEventListener("app:focus-input", hear);
+      other.remove();
+      return heard;
+    }
+
+    it("is asked back to the box when nothing has it, its caret left where it is", async () => {
+      const [first, ...again] = await asked("the page");
+      expect(first).toEqual({ caretAtEnd: true });
+      expect(again.length).toBeGreaterThan(0);
+      expect(again).toEqual(again.map(() => ({ caretAtEnd: false })));
+    });
+
+    it("stays on what the person went to meanwhile", async () => {
+      expect(await asked("another control")).toEqual([{ caretAtEnd: true }]);
+    });
   });
 
   it("opens the chat of a model this version cannot open, loads nothing and says so", async () => {
