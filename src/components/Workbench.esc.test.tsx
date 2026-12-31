@@ -66,6 +66,19 @@ it("closes on Esc with the focus in the panel, gives the focus back to what open
   expect(document.activeElement).toBe(opener);
 });
 
+// A click on the panel's text, which is no control, leaves the focus on the panel itself: Esc
+// there closes it too, as it does with the focus on a control.
+it("closes on Esc with the focus on the panel itself, as after a click on its text", () => {
+  render(<Page />);
+  const opener = openPanel();
+  const aside = panel() as HTMLElement;
+  aside.focus();
+  expect(document.activeElement).toBe(aside);
+  expect(fireEvent.keyDown(aside, { key: "Escape" })).toBe(false);
+  expect(panel()).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
+
 it("leaves the panel open when a control in it already took the Esc", () => {
   render(<Page />);
   openPanel();

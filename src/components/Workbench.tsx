@@ -107,9 +107,13 @@ export function Workbench() {
     // lib/layout.ts) there is no room beside the chat: it covers the chat, and Close shows the chat
     // again. That is a small window at a big zoom or Text size (720 px at 150% is 480), never one at
     // 100%. `covers` and not a media query here, whose rem does not follow the Text size.
+    // [1.1.0 V7] The panel itself takes the focus (tabIndex -1, no ring) where a click lands on its
+    // text, as a click on a control does. Without it the focus would fall to the page after such a
+    // click, and Esc there would stop the reply instead of closing the panel.
     <aside
       data-covers={covers || undefined}
-      className="@container workbench-enter relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface data-covers:absolute data-covers:inset-0 data-covers:w-auto data-covers:min-w-0"
+      tabIndex={-1}
+      className="@container workbench-enter relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface outline-none data-covers:absolute data-covers:inset-0 data-covers:w-auto data-covers:min-w-0"
       aria-label="Workbench"
       onKeyDown={onEscape}
     >

@@ -69,6 +69,17 @@ it("Esc with the focus in the panel closes the panel, and the reply goes on", ()
   expect(stop).not.toHaveBeenCalled();
 });
 
+it("Esc with the focus on the panel itself, as after a click on its text, closes it and the reply goes on", () => {
+  render(<App />);
+  act(() => useApp.getState().openWorkbench("artifacts"));
+  const aside = screen.getByRole("complementary", { name: "Workbench" });
+  aside.focus();
+  expect(document.activeElement).toBe(aside);
+  esc();
+  expect(useApp.getState().workbench.open).toBe(false);
+  expect(stop).not.toHaveBeenCalled();
+});
+
 it("Esc with the focus in the chat still stops the reply, and the panel stays open", () => {
   render(<App />);
   act(() => useApp.getState().openWorkbench("artifacts"));
