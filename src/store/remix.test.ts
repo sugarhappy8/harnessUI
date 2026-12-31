@@ -19,7 +19,7 @@ vi.mock("../lib/ipc", () => ({ isTauri: () => true, listDownloads: vi.fn().mockR
 vi.mock("../components/studio/api");
 
 const api = await import("../components/studio/api");
-const { clipText, matchingRemixModels, useRemix } = await import("./remix");
+const { bibleChanged, clipText, matchingRemixModels, mentionLeftBehind, useRemix } = await import("./remix");
 const { useStudio } = await import("./studio");
 type Choice = import("./remix").RemixModelChoice;
 
@@ -284,5 +284,114 @@ describe("clipText", () => {
     );
     const label = vi.mocked(api.studioRemixAddClip).mock.calls[0]?.[0].label;
     expect(JSON.stringify(label)).not.toMatch(/\\ud/);
+  });
+});
+
+// [1.1.0 V8] Rename, Clear and the visual bible's draft.
+
+describe("a renamed ingredient the prompt still names", () => {
+  it.each([
+    ["@Maya walks", "Maya", ["Mia"], true],
+    ["Ask @Maya, then leave @Maya alone", "Maya", ["Mia"], true],
+    ["@Maya's hat", "Maya", ["Mia"], true],
+    // Another ingredient is still called that.
+    ["@Maya walks", "Maya", ["Mia", "Maya"], false],
+    // Another word, and a longer name that is there.
+    ["@Mayan ruins", "Maya", ["Mia"], false],
+    ["@Neon Alley at night", "Neon", ["Pink", "Neon Alley"], false],
+    // The new name only starts like the old one, unless it is what is written.
+    ["@Maya walks", "Maya", ["Maya Chen"], true],
+    ["@Maya Chen walks", "Maya", ["Maya Chen"], false],
+    ["Maya walks", "Maya", ["Mia"], false],
+    // Told apart by case, as the composer adds them.
+    ["@maya walks", "Maya", ["Mia"], false],
+  ])("%j, after %s was renamed (names now %j): %s", (prompt, old, names, left) => {
+    expect(mentionLeftBehind(prompt as string, old as string, names as string[])).toBe(left);
+  });
+});
+
+describe("Clear", () => {
+  const cast = [ingredient("walk", "video"), ingredient("voice", "audio"), ingredient("maya", "image")];
+
+  it("takes every ingredient out, also out of the slot that activating filled", () => {
+    given(
+      { ingredients: cast },
+      {
+        activeIngredientIds: ["walk", "voice", "maya"],
+        joinVideoShotIds: ["maya"],
+        motionVideo: frame("sha-walk"),
+        drivingAudio: frame("sha-voice"),
+        startFrame: frame("sha-maya"),
+        endFrame: frame("uploaded-end"),
+      },
+    );
+    useRemix.getState().clearActiveIngredients();
+    const s = useRemix.getState();
+    expect(s.activeIngredientIds).toEqual([]);
+    expect(s.joinVideoShotIds).toEqual([]);
+    expect(s.motionVideo).toBeNull();
+    expect(s.drivingAudio).toBeNull();
+    // Frames are put there by hand, not by activating an ingredient: they stay.
+    expect(s.startFrame?.sha256).toBe("sha-maya");
+    expect(s.endFrame?.sha256).toBe("uploaded-end");
+  });
+
+  it("leaves a file the person put in a slot themselves", () => {
+    given({ ingredients: cast }, { activeIngredientIds: ["maya"], motionVideo: frame("uploaded"), drivingAudio: frame("other") });
+    useRemix.getState().clearActiveIngredients();
+    expect(useRemix.getState().motionVideo?.sha256).toBe("uploaded");
+    expect(useRemix.getState().drivingAudio?.sha256).toBe("other");
+  });
+});
+
+describe("the visual bible written and not saved", () => {
+  const saved = (visualBible: string) => ({ ...project().project, visualBible });
+  const drafts = () => useRemix.getState().bibleDrafts;
+
+  it("counts as changed only when saving it would change something", () => {
+    expect(bibleChanged(saved("rain"), undefined)).toBe(false);
+    expect(bibleChanged(saved("rain"), "rain")).toBe(false);
+    // The backend trims what it saves.
+    expect(bibleChanged(saved("rain"), "  rain \n")).toBe(false);
+    expect(bibleChanged(saved("rain"), "rain and fog")).toBe(true);
+    expect(bibleChanged(saved("rain"), "")).toBe(true);
+    expect(bibleChanged(undefined, "rain")).toBe(false);
+  });
+
+  it("is let go once saved, unless more was typed while it saved", async () => {
+    given({});
+    useRemix.getState().setBibleDraft("p1", "rain");
+    let done!: (p: ReturnType<typeof saved>) => void;
+    vi.mocked(api.studioRemixUpdateProject).mockImplementation(() => new Promise((r) => (done = r)));
+    const saving = useRemix.getState().saveBible("p1");
+    useRemix.getState().setBibleDraft("p1", "rain and fog");
+    done(saved("rain"));
+    await saving;
+    expect(api.studioRemixUpdateProject).toHaveBeenCalledWith("p1", { visualBible: "rain" });
+    expect(drafts().p1).toBe("rain and fog");
+
+    vi.mocked(api.studioRemixUpdateProject).mockResolvedValue(saved("rain and fog"));
+    await useRemix.getState().saveBible("p1");
+    expect(drafts().p1).toBeUndefined();
+    expect(useRemix.getState().projects[0]?.project.visualBible).toBe("rain and fog");
+  });
+
+  it("stays when the save fails", async () => {
+    given({});
+    useRemix.getState().setBibleDraft("p1", "rain");
+    vi.mocked(api.studioRemixUpdateProject).mockRejectedValue(new Error("disk full"));
+    await expect(useRemix.getState().saveBible("p1")).rejects.toThrow("disk full");
+    expect(drafts().p1).toBe("rain");
+  });
+
+  it("goes when it is let go, and with a deleted project", async () => {
+    given({});
+    useRemix.getState().setBibleDraft("p1", "rain");
+    useRemix.getState().setBibleDraft("p2", "fog");
+    useRemix.getState().dropBibleDraft("p1");
+    expect(drafts()).toEqual({ p2: "fog" });
+    vi.mocked(api.studioRemixDeleteProject).mockResolvedValue(undefined);
+    await useRemix.getState().deleteProject("p2");
+    expect(drafts()).toEqual({});
   });
 });

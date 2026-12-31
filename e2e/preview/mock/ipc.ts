@@ -114,6 +114,10 @@ const cantOpen = new URLSearchParams(location.search).get("cantopen") === "1";
 const checksFlag = new URLSearchParams(location.search).get("checks");
 const checksMode: ChecksMode = checksFlag === "slow" || checksFlag === "mixed" || checksFlag === "limited" ? checksFlag : null;
 
+/** [1.1.0 V8] `?engine=missing|partial|downloading|unpacking`: the Windows engine pack's states
+ *  (30 MB to download, 13 MB of it here when partial or downloading, all of it when unpacking,
+ *  which reads as downloading), which a Mac never has. */
+const engineFlag = new URLSearchParams(location.search).get("engine");
 /** `?empty=1`: Studio as a new user finds it: nothing installed, no endpoint, no runs. */
 const empty = new URLSearchParams(location.search).get("empty") === "1";
 /** `?fits=0` (with `empty=1`): nothing in the catalog fits this computer either, so the empty
@@ -312,6 +316,21 @@ const state = {
   /** Chats created during preview interaction (e.g. picking a model from the Welcome screen). */
   createdChats: [] as { id: number; title: string; updatedAt: number; modelRef: string | null }[],
 };
+
+// [1.1.0 V8] The engine as `?engine=` asks for it.
+if (engineFlag === "missing" || engineFlag === "partial" || engineFlag === "downloading" || engineFlag === "unpacking") {
+  const PACK = 30_303_000;
+  state.local = {
+    ...state.local,
+    engine: {
+      ...state.local.engine,
+      state: engineFlag === "missing" ? "notInstalled" : engineFlag === "unpacking" ? "downloading" : engineFlag,
+      downloadBytes: PACK,
+      licenseName: "MIT",
+      bytesDone: engineFlag === "missing" ? null : engineFlag === "unpacking" ? PACK : 13 * 1024 * 1024,
+    },
+  };
+}
 
 /** [1.1.0 V1] Whether a chat is archived: as last set here, else as `CHATS` has it. */
 function chatArchived(c: { id: number; archived?: boolean }): boolean {
@@ -1303,6 +1322,23 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "studio_engine_status":
       return state.local.engine;
+    // [1.1.0 V8] Cancel ends the download with no error: what was fetched stays.
+    case "studio_engine_download": {
+      const e = state.local.engine;
+      state.local = { ...state.local, engine: { ...e, state: "downloading", bytesDone: e.bytesDone ?? 0 } };
+      return null;
+    }
+    case "studio_engine_cancel": {
+      const e = state.local.engine;
+      if (e.state !== "downloading") return null;
+      const done = e.bytesDone ?? 0;
+      state.local = {
+        ...state.local,
+        engine: { ...e, state: done > 0 ? "partial" : "notInstalled", bytesDone: done > 0 ? done : null },
+      };
+      void emit("studio-engine-progress", { done, total: e.downloadBytes, unpacking: false, finished: true, error: null });
+      return null;
+    }
     case "studio_local_models":
       return { ...state.local, noticeAccepted: state.prefs.localNoticeAcceptedAt !== null };
     case "this_computer":
@@ -1433,6 +1469,18 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
       target.ingredients = [...target.ingredients, ing];
       return ing;
+    }
+    // [1.1.0 V8] Rename and role change: a new object, as a reply over IPC is.
+    case "studio_remix_update_ingredient": {
+      for (const p of remixProjects) {
+        const at = p.ingredients.findIndex((i) => i.id === a.id);
+        const old = p.ingredients[at];
+        if (!old) continue;
+        const next = { ...old, name: a.name != null ? String(a.name) : old.name, role: a.role != null ? String(a.role) : old.role };
+        p.ingredients = p.ingredients.map((i, n) => (n === at ? next : i));
+        return { ...next };
+      }
+      throw new Error("not found");
     }
     case "studio_remix_delete_ingredient":
       for (const p of remixProjects) {

@@ -7,8 +7,8 @@
     "tauriCommandCount": 464,
     "registeredTauriCommandCount": 464,
     "storeCount": 23,
-    "componentFileCount": 238,
-    "frontendTestFiles": 300,
+    "componentFileCount": 240,
+    "frontendTestFiles": 302,
     "oversizedOver1000": 88,
     "oversizedOver2000": 17
   },
@@ -5358,12 +5358,14 @@
       },
       {
         "path": "src/store/remix.ts",
-        "lines": 862,
+        "lines": 929,
         "exports": [
+          "bibleChanged",
           "buildRemixPlanPrompt",
           "clipText",
           "composeRemixPrompt",
           "matchingRemixModels",
+          "mentionLeftBehind",
           "useActiveRemixProject",
           "useRemix"
         ]
@@ -7207,7 +7209,7 @@
       {
         "path": "src/components/studio/ConfirmDialog.tsx",
         "domain": "studio",
-        "lines": 69,
+        "lines": 79,
         "components": [
           "ConfirmDialog"
         ]
@@ -7263,7 +7265,7 @@
       {
         "path": "src/components/studio/EngineLine.tsx",
         "domain": "studio",
-        "lines": 157,
+        "lines": 215,
         "components": [
           "EngineLine"
         ]
@@ -7553,6 +7555,14 @@
         ]
       },
       {
+        "path": "src/components/studio/remix/BibleQuestion.tsx",
+        "domain": "studio",
+        "lines": 65,
+        "components": [
+          "BibleQuestion"
+        ]
+      },
+      {
         "path": "src/components/studio/remix/GalleryPickerDialog.tsx",
         "domain": "studio",
         "lines": 222,
@@ -7564,7 +7574,7 @@
       {
         "path": "src/components/studio/remix/IngredientsBin.tsx",
         "domain": "studio",
-        "lines": 336,
+        "lines": 482,
         "components": [
           "IngredientsBin"
         ]
@@ -7580,9 +7590,17 @@
       {
         "path": "src/components/studio/remix/RemixView.tsx",
         "domain": "studio",
-        "lines": 436,
+        "lines": 576,
         "components": [
           "RemixView"
+        ]
+      },
+      {
+        "path": "src/components/studio/remix/RenameBox.tsx",
+        "domain": "studio",
+        "lines": 55,
+        "components": [
+          "RenameBox"
         ]
       },
       {
@@ -8338,7 +8356,7 @@
       },
       {
         "path": "src/lib/words/studio.ts",
-        "lines": 1293
+        "lines": 1311
       },
       {
         "path": "src/lib/words/voice.ts",
@@ -8351,7 +8369,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 300,
+    "frontendUnitCount": 302,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -8791,6 +8809,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/lib/words/studio.ts",
+      "language": "typescript",
+      "prodLines": 1311,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/computer/src/platform/macos.rs",
       "language": "rust",
       "prodLines": 1299,
@@ -8802,13 +8827,6 @@
       "language": "rust",
       "prodLines": 1297,
       "testLines": 2,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/lib/words/studio.ts",
-      "language": "typescript",
-      "prodLines": 1293,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
