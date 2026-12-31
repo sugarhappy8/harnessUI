@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "appVersion": "1.0.0",
+  "appVersion": "1.1.0",
   "generatedBy": "python3 -I scripts/gen_codebase_index.py",
   "summary": {
     "crateCount": 16,
     "tauriCommandCount": 464,
     "registeredTauriCommandCount": 464,
     "storeCount": 23,
-    "componentFileCount": 240,
-    "frontendTestFiles": 302,
+    "componentFileCount": 241,
+    "frontendTestFiles": 305,
     "oversizedOver1000": 88,
     "oversizedOver2000": 17
   },
@@ -845,13 +845,13 @@
         "net"
       ],
       "fileCount": 13,
-      "prodLines": 5112,
-      "testLines": 2882,
+      "prodLines": 5121,
+      "testLines": 2885,
       "topModules": [
         {
           "path": "crates/search/src/extract.rs",
-          "prodLines": 696,
-          "testLines": 345
+          "prodLines": 705,
+          "testLines": 348
         },
         {
           "path": "crates/search/src/fetch.rs",
@@ -5372,7 +5372,7 @@
       },
       {
         "path": "src/store/startPersona.ts",
-        "lines": 105,
+        "lines": 162,
         "exports": [
           "startPersona"
         ]
@@ -6025,7 +6025,7 @@
       {
         "path": "src/App.tsx",
         "domain": "App.tsx",
-        "lines": 665,
+        "lines": 661,
         "components": [
           "App"
         ]
@@ -6114,7 +6114,7 @@
       {
         "path": "src/components/ChatView.tsx",
         "domain": "components",
-        "lines": 1499,
+        "lines": 1520,
         "components": [
           "ChatView"
         ]
@@ -6130,7 +6130,7 @@
       {
         "path": "src/components/CommandPalette.tsx",
         "domain": "components",
-        "lines": 572,
+        "lines": 855,
         "components": [
           "CommandPalette"
         ]
@@ -6146,7 +6146,7 @@
       {
         "path": "src/components/Composer.tsx",
         "domain": "components",
-        "lines": 1635,
+        "lines": 1650,
         "components": [
           "Composer"
         ]
@@ -6207,7 +6207,7 @@
       {
         "path": "src/components/ExportChatDialog.tsx",
         "domain": "components",
-        "lines": 229,
+        "lines": 234,
         "components": [
           "ExportChatDialog"
         ]
@@ -6277,7 +6277,7 @@
       {
         "path": "src/components/HeaderMoreMenu.tsx",
         "domain": "components",
-        "lines": 201,
+        "lines": 229,
         "components": [
           "HeaderMoreMenu",
           "MORE_MENU_ITEM",
@@ -6336,7 +6336,7 @@
       {
         "path": "src/components/MessageItem.tsx",
         "domain": "components",
-        "lines": 604,
+        "lines": 607,
         "components": [
           "MessageItem"
         ]
@@ -6369,7 +6369,7 @@
       {
         "path": "src/components/ModelSettings.tsx",
         "domain": "components",
-        "lines": 1223,
+        "lines": 1205,
         "components": [
           "Field",
           "ModelSettings",
@@ -6380,7 +6380,7 @@
       {
         "path": "src/components/ModelsDialog.tsx",
         "domain": "components",
-        "lines": 166,
+        "lines": 170,
         "components": [
           "ModelsDialog"
         ]
@@ -6388,7 +6388,7 @@
       {
         "path": "src/components/MoveToProjectMenu.tsx",
         "domain": "components",
-        "lines": 132,
+        "lines": 139,
         "components": [
           "MoveToProjectMenu"
         ]
@@ -6439,7 +6439,7 @@
       {
         "path": "src/components/ProjectList.tsx",
         "domain": "components",
-        "lines": 199,
+        "lines": 206,
         "components": [
           "ProjectList"
         ]
@@ -6458,7 +6458,7 @@
       {
         "path": "src/components/RepeatDialog.tsx",
         "domain": "components",
-        "lines": 214,
+        "lines": 219,
         "components": [
           "RepeatDialog"
         ]
@@ -6492,7 +6492,7 @@
       {
         "path": "src/components/SettingsDialog.tsx",
         "domain": "components",
-        "lines": 1126,
+        "lines": 1129,
         "components": [
           "Diagnostics",
           "SettingsDialog",
@@ -6618,7 +6618,7 @@
       {
         "path": "src/components/Workbench.tsx",
         "domain": "components",
-        "lines": 170,
+        "lines": 181,
         "components": [
           "Workbench"
         ]
@@ -6648,7 +6648,7 @@
       {
         "path": "src/components/artifacts/SelectionBar.tsx",
         "domain": "artifacts",
-        "lines": 262,
+        "lines": 263,
         "components": [
           "SelectionBar"
         ]
@@ -6753,7 +6753,7 @@
       {
         "path": "src/components/context/PinnedList.tsx",
         "domain": "context",
-        "lines": 403,
+        "lines": 398,
         "components": [
           "PinnedList"
         ]
@@ -7133,6 +7133,14 @@
         ]
       },
       {
+        "path": "src/components/settings/UsageStats.tsx",
+        "domain": "settings",
+        "lines": 229,
+        "components": [
+          "UsageStats"
+        ]
+      },
+      {
         "path": "src/components/settings/VoiceSettings.tsx",
         "domain": "settings",
         "lines": 592,
@@ -7265,7 +7273,7 @@
       {
         "path": "src/components/studio/EngineLine.tsx",
         "domain": "studio",
-        "lines": 215,
+        "lines": 240,
         "components": [
           "EngineLine"
         ]
@@ -7649,7 +7657,7 @@
       {
         "path": "src/components/talk/TalkPanel.tsx",
         "domain": "talk",
-        "lines": 517,
+        "lines": 518,
         "components": [
           "TALK_TIP_MS",
           "TalkPanel"
@@ -7666,7 +7674,7 @@
       {
         "path": "src/components/task/TaskEditors.tsx",
         "domain": "task",
-        "lines": 166,
+        "lines": 153,
         "components": [
           "ConstraintsEditor",
           "NEXT_STATUS",
@@ -7724,7 +7732,7 @@
       {
         "path": "src/components/ui/MenuButton.tsx",
         "domain": "ui",
-        "lines": 97,
+        "lines": 106,
         "components": [
           "MenuButton",
           "MenuItem",
@@ -7775,7 +7783,7 @@
       {
         "path": "src/components/ui/Tip.tsx",
         "domain": "ui",
-        "lines": 37,
+        "lines": 45,
         "components": [
           "Tip",
           "TooltipProvided"
@@ -7977,7 +7985,7 @@
       {
         "path": "src/components/voice/VoicePicker.tsx",
         "domain": "voice",
-        "lines": 291,
+        "lines": 294,
         "components": [
           "VoicePicker"
         ]
@@ -8011,7 +8019,7 @@
       {
         "path": "src/components/workbench/ArtifactsTab.tsx",
         "domain": "workbench",
-        "lines": 777,
+        "lines": 773,
         "components": [
           "ArtifactsTab"
         ]
@@ -8127,6 +8135,10 @@
         "lines": 63
       },
       {
+        "path": "src/lib/branchFrom.ts",
+        "lines": 20
+      },
+      {
         "path": "src/lib/chatExport.ts",
         "lines": 78
       },
@@ -8157,6 +8169,10 @@
       {
         "path": "src/lib/dictate/types.ts",
         "lines": 73
+      },
+      {
+        "path": "src/lib/focusInput.ts",
+        "lines": 14
       },
       {
         "path": "src/lib/format.ts",
@@ -8328,7 +8344,7 @@
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 1161
+        "lines": 1185
       },
       {
         "path": "src/lib/words/connect.ts",
@@ -8352,7 +8368,7 @@
       },
       {
         "path": "src/lib/words/settings.ts",
-        "lines": 391
+        "lines": 452
       },
       {
         "path": "src/lib/words/studio.ts",
@@ -8369,7 +8385,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 302,
+    "frontendUnitCount": 305,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -8669,6 +8685,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/Composer.tsx",
+      "language": "typescript",
+      "prodLines": 1650,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/policy/src/allow_all.rs",
       "language": "rust",
       "prodLines": 1643,
@@ -8679,13 +8702,6 @@
       "path": "src/store/studio.ts",
       "language": "typescript",
       "prodLines": 1636,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/Composer.tsx",
-      "language": "typescript",
-      "prodLines": 1635,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8718,17 +8734,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/ChatView.tsx",
+      "language": "typescript",
+      "prodLines": 1520,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/reverse/src/install.rs",
       "language": "rust",
       "prodLines": 1510,
       "testLines": 211,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/ChatView.tsx",
-      "language": "typescript",
-      "prodLines": 1499,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8858,13 +8874,6 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/components/ModelSettings.tsx",
-      "language": "typescript",
-      "prodLines": 1223,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
       "path": "src/store/talk.ts",
       "language": "typescript",
       "prodLines": 1222,
@@ -8890,6 +8899,13 @@
       "language": "rust",
       "prodLines": 1209,
       "testLines": 356,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/components/ModelSettings.tsx",
+      "language": "typescript",
+      "prodLines": 1205,
+      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8928,6 +8944,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/lib/words/chat.ts",
+      "language": "typescript",
+      "prodLines": 1185,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "src-tauri/src/voice/voices.rs",
       "language": "rust",
       "prodLines": 1178,
@@ -8946,13 +8969,6 @@
       "language": "rust",
       "prodLines": 1164,
       "testLines": 524,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/lib/words/chat.ts",
-      "language": "typescript",
-      "prodLines": 1161,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8986,7 +9002,7 @@
     {
       "path": "src/components/SettingsDialog.tsx",
       "language": "typescript",
-      "prodLines": 1126,
+      "prodLines": 1129,
       "testLines": 0,
       "tier": "over_1000"
     },
