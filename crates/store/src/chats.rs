@@ -7,7 +7,8 @@
 //! message) is enforced by the agent loop when it builds a request, not by this crate:
 //! content is stored opaque.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
@@ -402,24 +403,17 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
         return Ok(rows.collect::<Result<_, _>>()?);
     };
 
-    // FTS5 trigram matches nothing for fewer than 3 characters: the index finds the messages
-    // with the longer words, and the short ones are looked for in those. A search of short
-    // words only scans. With no short words the text of the messages found is not read at all,
-    // which is most of the time a search of a common word takes.
-    let (long, short): (Vec<&str>, Vec<&str>) = query
-        .split_whitespace()
-        .partition(|word| word.chars().count() >= 3);
-    let index = fts_every(&long);
+    let (index, rest) = search_words(&query);
     let hits = if index.is_some() {
         "SELECT m.chat_id AS chat_id, MAX(m.id) AS message_id \
          FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid \
          WHERE messages_fts MATCH :index \
-           AND (:short = '' OR contains_words_ci(m.search_text, :short)) \
+           AND (:rest = '' OR contains_words_ci(m.search_text, :rest)) \
          GROUP BY m.chat_id"
     } else {
         "SELECT m.chat_id AS chat_id, MAX(m.id) AS message_id \
          FROM messages m \
-         WHERE :index IS NULL AND contains_words_ci(m.search_text, :short) GROUP BY m.chat_id"
+         WHERE :index IS NULL AND contains_words_ci(m.search_text, :rest) GROUP BY m.chat_id"
     };
     let sql = format!(
         "WITH hits AS ({hits}) \
@@ -437,7 +431,7 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
     let rows = stmt.query_map(
         named_params! {
             ":index": index,
-            ":short": short.join(" "),
+            ":rest": rest,
             ":query": query,
             ":archived": archived,
             ":project": req.project_id,
@@ -477,10 +471,28 @@ fn count_archived_chats(conn: &Connection) -> Result<u64, StoreError> {
     Ok(conn.query_row(sql, [], |r| r.get(0))?)
 }
 
-/// The FTS5 search for text with every one of `words`, or `None` for no words.
-fn fts_every(words: &[&str]) -> Option<String> {
-    let phrases: Vec<String> = words.iter().map(|word| fts_phrase(word)).collect();
-    (!phrases.is_empty()).then(|| phrases.join(" AND "))
+/// The most words of one search that are looked up in the index: more do not narrow it down, and
+/// each one costs a lookup.
+const MAX_INDEX_WORDS: usize = 32;
+
+/// How `query` is looked for: the FTS5 search for its longest words, and its other words, parted
+/// by a space, that must also be in the messages it finds. A word typed twice counts once.
+///
+/// FTS5 trigram matches nothing for fewer than 3 characters, so shorter words are never in the
+/// index search; `None` is a search of short words only, which scans. With no other words the
+/// text of the messages found is not read at all, which is most of the time a search of a common
+/// word takes.
+fn search_words(query: &str) -> (Option<String>, String) {
+    let mut seen = HashSet::new();
+    let (mut indexed, mut rest): (Vec<&str>, Vec<&str>) = query
+        .split_whitespace()
+        .filter(|word| seen.insert(*word))
+        .partition(|word| word.chars().count() >= 3);
+    indexed.sort_by_key(|word| Reverse(word.chars().count()));
+    rest.extend(indexed.drain(MAX_INDEX_WORDS.min(indexed.len())..));
+    let phrases: Vec<String> = indexed.iter().map(|word| fts_phrase(word)).collect();
+    let index = (!phrases.is_empty()).then(|| phrases.join(" AND "));
+    (index, rest.join(" "))
 }
 
 /// Quotes user text as one FTS5 phrase, so operators and punctuation are literal.
@@ -1880,6 +1892,51 @@ mod tests {
         assert_eq!(search(&store, &words.join(" ")).await, [id]);
         words.push("zebra".into());
         assert_eq!(search(&store, &words.join(" ")).await, []);
+    }
+
+    /// [1.1.0 V1] The index is asked for a few words only, the longest, each of them once; every
+    /// other word is looked for in the messages it finds.
+    #[test]
+    fn the_index_is_asked_for_the_longest_words_only() {
+        let quoted = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|w| format!("\"{w}\"")).collect();
+            Some(words.join(" AND "))
+        };
+        assert_eq!(
+            search_words("the ferry to the ferry at to"),
+            (quoted(&["ferry", "the"]), "to at".to_owned())
+        );
+        assert_eq!(search_words("at 9% at"), (None, "at 9%".to_owned()));
+        assert_eq!(search_words("ferry"), (quoted(&["ferry"]), String::new()));
+
+        // 40 words, a letter longer each: the 32 longest go to the index, the rest is checked.
+        let words: Vec<String> = (3..43).map(|n| "x".repeat(n)).collect();
+        let (index, rest) = search_words(&words.join(" "));
+        let index = index.expect("long words");
+        assert_eq!(index.matches(" AND ").count() + 1, MAX_INDEX_WORDS);
+        assert!(index.contains(&format!("\"{}\"", words[8])), "{index}");
+        assert!(!index.contains(&format!("\"{}\"", words[7])), "{index}");
+        let mut others: Vec<&str> = rest.split(' ').collect();
+        others.sort_unstable();
+        assert_eq!(others, words[..8]);
+    }
+
+    /// [1.1.0 V1] ...and what a long search finds is the same: a message that lacks only one of
+    /// its words, long or short, is not found.
+    #[tokio::test]
+    async fn a_long_search_misses_a_message_without_one_of_its_words() {
+        let store = Store::open_in_memory().expect("open");
+        let mut words: Vec<String> = (0..60).map(|n| format!("lighthouse{n:02}")).collect();
+        words.extend(["ferry", "tea", "9%"].map(str::to_owned));
+        let all = words.join(" ");
+        let whole = chat_with(&store, "whole", &[&all]).await;
+        for missing in ["ferry", "tea", "9%", "lighthouse59", "lighthouse00"] {
+            let text = all.replace(missing, "-");
+            chat_with(&store, missing, &[&text]).await;
+        }
+        assert_eq!(search(&store, &all).await, [whole]);
+        words.reverse();
+        assert_eq!(search(&store, &words.join("  ")).await, [whole]);
     }
 
     /// [1.1.0 V1] The snippet is of the newest message that holds every word.
