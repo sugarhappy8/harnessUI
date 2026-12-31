@@ -8,7 +8,7 @@
     "registeredTauriCommandCount": 462,
     "storeCount": 22,
     "componentFileCount": 238,
-    "frontendTestFiles": 294,
+    "frontendTestFiles": 295,
     "oversizedOver1000": 88,
     "oversizedOver2000": 17
   },
@@ -5295,7 +5295,7 @@
       },
       {
         "path": "src/store/modelChange.ts",
-        "lines": 270,
+        "lines": 273,
         "exports": [
           "answerQuestion",
           "ask",
@@ -6331,7 +6331,7 @@
       {
         "path": "src/components/ModelPicker.tsx",
         "domain": "components",
-        "lines": 826,
+        "lines": 839,
         "components": [
           "ModelPicker"
         ]
@@ -6339,7 +6339,7 @@
       {
         "path": "src/components/ModelSettings.tsx",
         "domain": "components",
-        "lines": 1142,
+        "lines": 1195,
         "components": [
           "Field",
           "ModelSettings",
@@ -8293,7 +8293,7 @@
       },
       {
         "path": "src/lib/words/hardware.ts",
-        "lines": 685
+        "lines": 695
       },
       {
         "path": "src/lib/words/models.ts",
@@ -8322,7 +8322,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 294,
+    "frontendUnitCount": 295,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -8846,6 +8846,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/ModelSettings.tsx",
+      "language": "typescript",
+      "prodLines": 1195,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/reverse/src/server.rs",
       "language": "rust",
       "prodLines": 1193,
@@ -8913,13 +8920,6 @@
       "language": "rust",
       "prodLines": 1143,
       "testLines": 2,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/ModelSettings.tsx",
-      "language": "typescript",
-      "prodLines": 1142,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
