@@ -341,12 +341,13 @@ pub(crate) fn ensure_message_in_chat(
     }
 }
 
-fn create_chat(conn: &Connection, new: NewChat) -> Result<ChatId, StoreError> {
+fn create_chat(conn: &Connection, new: NewChat, tool_prefs: &Value) -> Result<ChatId, StoreError> {
+    let prefs = tool_prefs_text(tool_prefs)?;
     let now = now_ms();
     conn.execute(
-        "INSERT INTO chats (title, model_ref, system_prompt, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![new.title, new.model_ref, new.system_prompt, now],
+        "INSERT INTO chats (title, model_ref, system_prompt, tool_prefs, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        params![new.title, new.model_ref, new.system_prompt, prefs, now],
     )?;
     Ok(ChatId(conn.last_insert_rowid()))
 }
@@ -663,6 +664,16 @@ fn delete_chat(conn: &mut Connection, id: ChatId) -> Result<Vec<String>, StoreEr
     Ok(orphaned)
 }
 
+/// A chat's `tool_prefs` as stored; refused unless they are a JSON object.
+fn tool_prefs_text(prefs: &Value) -> Result<String, StoreError> {
+    if !prefs.is_object() {
+        return Err(StoreError::InvalidInput(
+            "tool_prefs must be a JSON object".into(),
+        ));
+    }
+    Ok(json_text(prefs)?)
+}
+
 fn update_chat(conn: &Connection, id: ChatId, patch: ChatPatch) -> Result<(), StoreError> {
     let mut sets = Vec::new();
     if let Some(v) = patch.model_ref {
@@ -672,12 +683,7 @@ fn update_chat(conn: &Connection, id: ChatId, patch: ChatPatch) -> Result<(), St
         sets.push(("system_prompt", sql_opt_text(v)));
     }
     if let Some(v) = patch.tool_prefs {
-        if !v.is_object() {
-            return Err(StoreError::InvalidInput(
-                "tool_prefs must be a JSON object".into(),
-            ));
-        }
-        sets.push(("tool_prefs", SqlValue::Text(json_text(&v)?)));
+        sets.push(("tool_prefs", SqlValue::Text(tool_prefs_text(&v)?)));
     }
     if let Some(v) = patch.working_folder {
         sets.push(("working_folder", sql_opt_text(v)));
@@ -953,7 +959,18 @@ fn messages_after_on_path(
 impl Store {
     /// Creates a chat and returns its id.
     pub async fn create_chat(&self, new: NewChat) -> Result<ChatId, StoreError> {
-        self.call(move |c| create_chat(c, new)).await
+        self.call(move |c| create_chat(c, new, &Value::Object(Default::default())))
+            .await
+    }
+
+    /// [`Store::create_chat`] with the chat's own `tool_prefs` (a JSON object) from the start: they
+    /// are written with the row, so there is never a chat without them (1.1.0 V6).
+    pub async fn create_chat_with_tools(
+        &self,
+        new: NewChat,
+        tool_prefs: Value,
+    ) -> Result<ChatId, StoreError> {
+        self.call(move |c| create_chat(c, new, &tool_prefs)).await
     }
 
     /// Returns the chat, or `None` if it does not exist.
@@ -1203,6 +1220,48 @@ mod tests {
 
     fn ids(path: &[Message]) -> Vec<MessageId> {
         path.iter().map(|m| m.id).collect()
+    }
+
+    /// [1.1.0 V6] The tools come with the chat, in one write: there is no second write that could
+    /// fail and leave a chat with other tools.
+    #[tokio::test]
+    async fn a_chat_with_a_choice_of_tools_is_made_in_one_write() {
+        let store = Store::open_in_memory().expect("open");
+        store
+            .call(|c| {
+                c.execute_batch(
+                    "CREATE TRIGGER no_update BEFORE UPDATE ON chats \
+                     BEGIN SELECT RAISE(ABORT, 'no second write'); END;",
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("trigger");
+        let new = || NewChat {
+            title: "Reviewer".into(),
+            model_ref: Some("qwen3".into()),
+            system_prompt: Some("be brief".into()),
+        };
+        let prefs = json!({ "enabled": [] });
+        let id = store
+            .create_chat_with_tools(new(), prefs.clone())
+            .await
+            .expect("create");
+        let c = store.get_chat(id).await.expect("get").expect("exists");
+        assert_eq!(c.tool_prefs, prefs);
+        assert_eq!(c.title, "Reviewer");
+        assert_eq!(c.model_ref.as_deref(), Some("qwen3"));
+        assert_eq!(c.system_prompt.as_deref(), Some("be brief"));
+
+        // A choice that cannot be kept makes no chat at all.
+        for bad in [json!(null), json!([]), json!("all")] {
+            let err = store
+                .create_chat_with_tools(new(), bad.clone())
+                .await
+                .expect_err("refused");
+            assert!(matches!(err, StoreError::InvalidInput(_)), "{bad}: {err}");
+        }
+        assert_eq!(store.count_chats(true).await.expect("count"), 1);
     }
 
     #[tokio::test]

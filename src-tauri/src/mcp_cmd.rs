@@ -1964,41 +1964,27 @@ pub(crate) async fn prompt_tool_list(state: &AppState) -> Vec<ToolDto> {
         .collect()
 }
 
-/// [0.6.5 C5.2] Sets only one newly created chat's `tool_prefs.enabled` (filtered through
+/// [0.6.5 C5.2] Makes a chat whose own choice of tools is `enabled` (filtered through
 /// `user_switches`), without ever changing `DEFAULT_TOOLS` or any project default.
-pub(crate) async fn set_new_chat_tools_in(
+///
+/// [1.1.0 V6] The choice is written with the chat. Set afterwards, a write that failed, or an app
+/// that quit in between, would leave a chat with the usual tools, which may be more than these.
+pub(crate) async fn create_chat_with_tools_in(
     store: &store::Store,
     host: &mcp_host::Host,
-    chat_id: store::ChatId,
-    enabled: &[String],
-) -> AppResult<()> {
-    let filtered = user_switches(
-        enabled.to_vec(),
-        &host.tools(),
-        &crate::tool_catalog::builtin_servers(host),
-    );
-    let _one_at_a_time = PREFS_WRITES.lock().await;
-    let chat = store
-        .get_chat(chat_id)
-        .await?
-        .ok_or_else(|| AppError::not_found("chat"))?;
-    let mut prefs: crate::turns::ChatTools =
-        serde_json::from_value(chat.tool_prefs.clone()).unwrap_or_default();
-    prefs.enabled = Some(filtered);
-    let value = serde_json::to_value(&prefs).map_err(AppError::internal)?;
-    if value == chat.tool_prefs {
-        return Ok(());
-    }
-    store
-        .update_chat(
-            chat_id,
-            store::ChatPatch {
-                tool_prefs: Some(value),
-                ..Default::default()
-            },
-        )
-        .await?;
-    Ok(())
+    new: store::NewChat,
+    enabled: Vec<String>,
+) -> AppResult<store::ChatId> {
+    let prefs = crate::turns::ChatTools {
+        enabled: Some(user_switches(
+            enabled,
+            &host.tools(),
+            &crate::tool_catalog::builtin_servers(host),
+        )),
+        ..Default::default()
+    };
+    let prefs = serde_json::to_value(&prefs).map_err(AppError::internal)?;
+    Ok(store.create_chat_with_tools(new, prefs).await?)
 }
 
 /// The tools of `before` (the choice being replaced) that belong to a saved outside server
@@ -2389,6 +2375,40 @@ mod tests {
         assert!(!chat.on("create_artifact", "artifacts", true));
         assert!(!chat.on("web_search", "search", true));
         assert!(chat.on("git_status", "git", true));
+    }
+
+    /// [1.1.0 V6] A persona's chat has the persona's tools from the moment there is a chat. Here a
+    /// change of another chat's tools holds [`PREFS_WRITES`], and the start is given up after a
+    /// while, as when the app quits: no chat with the usual tools may be left by that.
+    #[tokio::test]
+    async fn a_personas_chat_is_never_there_with_the_usual_tools() {
+        let store = store::Store::open_in_memory().expect("open store");
+        let host = mcp_host::Host::new(mcp_host::HostOptions::default());
+        store
+            .set_setting(
+                crate::saved_prompts::SAVED_PROMPTS_KEY,
+                &json!([{ "id": "sp_000000000001", "name": "Quiet", "text": "Hi", "tools": [] }]),
+            )
+            .await
+            .expect("seed");
+        let held = PREFS_WRITES.lock().await;
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            crate::saved_prompts::start_chat_in(&store, &host, None, "sp_000000000001", None),
+        )
+        .await;
+        drop(held);
+        let chats = store
+            .list_chats(store::ListChats::default())
+            .await
+            .expect("list");
+        assert_eq!(chats.len(), 1);
+        let chat = store
+            .get_chat(chats[0].id)
+            .await
+            .expect("get")
+            .expect("exists");
+        assert_eq!(chat.tool_prefs, json!({ "enabled": [] }));
     }
 
     /// The Subagents group is never on by itself, whatever the model and whatever else is
