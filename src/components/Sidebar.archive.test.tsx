@@ -287,6 +287,16 @@ describe("the list with every chat archived", () => {
   });
 });
 
+describe("what an empty list says", () => {
+  // The floor for text is 14px: `text-sm`.
+  it("is at the body size, on both sides of the archive", () => {
+    show({ chats: [], chatTotal: 0 });
+    expect(screen.getByText("No chats yet.").className.split(" ")).toContain("text-sm");
+    act(() => useApp.setState({ showArchived: true, archivedChats: [], archivedTotal: 0 }));
+    expect(screen.getByText("No archived chats.").className.split(" ")).toContain("text-sm");
+  });
+});
+
 describe("the archived view", () => {
   const view = (patch: Partial<ReturnType<typeof useApp.getState>> = {}) =>
     show({ showArchived: true, archivedChats: [PAST, OLD], archivedTotal: 2, ...patch }, [BOOK]);

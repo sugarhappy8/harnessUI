@@ -766,7 +766,7 @@ export function Sidebar(props: {
         {listed.length === 0 && (!showArchived || archivedChats !== null) && (
           <div className="flex flex-col items-center gap-2 px-2 py-6 text-center">
             <Scene name={search ? "search" : "chat"} size="sm" />
-            <p className="text-xs text-fg-muted">
+            <p className="text-sm text-fg-muted">
               {showArchived
                 ? search
                   ? ARCHIVE_WORDS.noMatch
