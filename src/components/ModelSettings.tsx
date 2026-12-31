@@ -65,6 +65,7 @@ import { CARD_BUTTON, DIALOG_CLOSE, LINK_BUTTON, PRIMARY_BUTTON } from "./studio
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
 import { FOCUS_RING } from "./ui/styles";
+import { focusQuietly } from "./ui/quietFocus";
 import { Tip } from "./ui/Tip";
 
 // ---- Shared controls (also used by Settings → Local models) ------------------------------
@@ -1144,7 +1145,7 @@ function useFocusBack(): (e: Event) => void {
     const to = back.current;
     if (to?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
       e.preventDefault();
-      to.focus();
+      focusQuietly(to);
       stopIgnoring.current?.();
       stopIgnoring.current = ignoreHeldKeys();
     }

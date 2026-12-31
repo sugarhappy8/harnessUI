@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, type ReactElement } from "react";
 import { Tooltip } from "radix-ui";
+import { isQuietFocus } from "./quietFocus";
 import { POPUP } from "./styles";
 
 /** True inside `UiProviders` (app root and preview harness), so `Tip` uses that single provider. */
@@ -17,7 +18,14 @@ export function Tip(props: {
   const text = props.content || undefined;
   const tip = (
     <Tooltip.Root open={Boolean(text) && open} onOpenChange={(v) => setOpen(Boolean(text) && v)}>
-      <Tooltip.Trigger asChild data-tip={text}>
+      <Tooltip.Trigger
+        asChild
+        data-tip={text}
+        // Radix opens the hint on any focus whose event is not prevented (see `focusQuietly`).
+        onFocus={(e) => {
+          if (isQuietFocus()) e.preventDefault();
+        }}
+      >
         {props.children}
       </Tooltip.Trigger>
       {text && (

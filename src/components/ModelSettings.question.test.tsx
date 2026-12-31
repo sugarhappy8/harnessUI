@@ -22,6 +22,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 const { QuestionHost } = await import("./ModelSettings");
 const { ModelPicker } = await import("./ModelPicker");
+const { Tip } = await import("./ui/Tip");
 const { clearModelFitCache } = await import("./models/fitCache");
 const { useApp } = await import("../store/app");
 const { answerQuestion, ask, unloadModel, useQuestion } = await import("../store/modelChange");
@@ -134,6 +135,35 @@ describe("the question: the focus after it (1.1.0 V5)", () => {
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Load anyway" })));
     await settle();
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Next" }));
+  });
+});
+
+describe("the question: the hint of what gets the focus back (1.1.0 V5)", () => {
+  // The Model menu's hint would open over the waiting line under it, on its Cancel.
+  it("stays shut as the focus comes back, and shows on the next focus of the keyboard", async () => {
+    await act(async () => {
+      render(
+        <>
+          <Tip content="Remembers about 24,000 words">
+            <button type="button">Model menu</button>
+          </Tip>
+          <QuestionHost />
+        </>,
+      );
+    });
+    const opener = screen.getByRole("button", { name: "Model menu" });
+    fireEvent.pointerDown(opener);
+    act(() => opener.focus());
+    fireEvent.pointerUp(document);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    askToLoad();
+    fireEvent.click(screen.getByRole("button", { name: "Load anyway" }));
+    await settle();
+    expect(document.activeElement).toBe(opener);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => opener.blur());
+    act(() => opener.focus());
+    expect(screen.getByRole("tooltip").textContent).toContain("Remembers about 24,000 words");
   });
 });
 

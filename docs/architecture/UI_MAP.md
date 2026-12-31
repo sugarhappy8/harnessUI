@@ -29,7 +29,7 @@ Maps HarnessUI's React 19 UI tree, dialogs, shared primitives, animations, and Z
 
 Pure, accessible Radix UI + Tailwind primitives (must not import domain stores or `ipc.ts`):
 - `Dialog.tsx`, `SlideOver.tsx` (`data-slide-over` spring slide-in/out + backdrop blur)
-- `MenuButton.tsx`, `SelectField.tsx` (rotating chevron), `SwitchField.tsx` (spring thumb), `Tip.tsx`
+- `MenuButton.tsx`, `SelectField.tsx` (rotating chevron), `SwitchField.tsx` (spring thumb), `Tip.tsx` (`quietFocus.ts` gives the keyboard back without opening it)
 - `styles.ts` (`PRIMARY_BUTTON`, `SECONDARY_BUTTON`, `FOCUS_RING`, shared form/surface tokens)
 
 ### The kit of the look (`src/components/light/`)
