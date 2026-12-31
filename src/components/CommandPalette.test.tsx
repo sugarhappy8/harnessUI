@@ -356,6 +356,38 @@ describe("the palette's search in every chat (1.1.0 V4)", () => {
     expect(openChat).toHaveBeenCalledWith(10);
   });
 
+  it("keeps a recent chat its title finds above an answer that was cut before it", async () => {
+    render(<CommandPalette open onOpenChange={vi.fn()} />);
+    type("trip");
+    expect(selected().dataset.paletteItem).toBe("chat:10");
+    await pass(200);
+    // The recent chats start with the pinned ones, the answer has the 20 newest: 10 is an old one.
+    const newest = Array.from({ length: 20 }, (_, i) => chatRow(100 + i, `Trip ${i}`));
+    await asked[0]!.found(newest);
+    const found = () => rowsOf(COMMAND_PALETTE.foundChats).map((r) => r.dataset.paletteItem);
+    expect(found()).toEqual(["chat:10", ...newest.map((c) => `chat:${c.id}`)]);
+    expect(selected().dataset.paletteItem).toBe("chat:10");
+    // One the answer has is there once, in its place there.
+    type("trips");
+    type("trip");
+    await pass(200);
+    await asked[1]!.found([...newest.slice(1), chatRow(10, "Plan weekend trip")]);
+    expect(found()).toEqual([...newest.slice(1).map((c) => `chat:${c.id}`), "chat:10"]);
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(openChat).toHaveBeenCalledWith(10);
+  });
+
+  it("finds a recent chat by its title only, as the app will: no row that the answer takes away", async () => {
+    render(<CommandPalette open onOpenChange={vi.fn()} />);
+    // Neither the words of the row's kind nor those of an older search's snippet.
+    for (const words of ["chat trip", "conversation", "hotels"]) {
+      type(words);
+      expect(rowsOf(COMMAND_PALETTE.groups.chats)).toEqual([]);
+    }
+    type("TRIP plan");
+    expect(rowsOf(COMMAND_PALETTE.groups.chats).map((r) => r.dataset.paletteItem)).toEqual(["chat:10"]);
+  });
+
   it("starts on the first row each time it opens, also when the chats changed meanwhile", () => {
     const { rerender } = render(<CommandPalette open onOpenChange={vi.fn()} />);
     type("trip");

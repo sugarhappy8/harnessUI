@@ -13,6 +13,8 @@ const SEARCH_WAIT_MS = 200;
 export interface ChatSearch {
   /** The chats found for what is typed now; null until they come, and when the search failed. */
   chats: ChatSummary[] | null;
+  /** There may be more than those: a search lists the newest ones, and it listed all it can. */
+  cut: boolean;
   /** The answer for what is typed now has not come yet. */
   pending: boolean;
   failed: boolean;
@@ -45,5 +47,11 @@ export function useChatSearch(open: boolean, query: string): ChatSearch {
     };
   }, [asks, wanted]);
   const here = asks && answer?.query === wanted ? answer : null;
-  return { chats: here?.chats ?? null, pending: asks && here === null, failed: here !== null && here.chats === null };
+  const chats = here?.chats ?? null;
+  return {
+    chats,
+    cut: chats !== null && chats.length >= SEARCH_LIMIT,
+    pending: asks && here === null,
+    failed: here !== null && chats === null,
+  };
 }

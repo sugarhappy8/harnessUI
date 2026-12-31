@@ -35,7 +35,7 @@ import { formatBytes } from "../lib/format";
 import { loadTheme, type ThemeChoice } from "../lib/theme";
 import { switchTheme } from "../lib/themeSwitch";
 import * as ipc from "../lib/ipc";
-import type { ModelOption, SavedPrompt } from "../lib/types";
+import type { ChatSummary, ModelOption, SavedPrompt } from "../lib/types";
 import {
   CHAT_WORDS,
   COMMAND_PALETTE,
@@ -71,6 +71,8 @@ interface PaletteItem {
   keywords: string;
   icon: ReactNode;
   active?: boolean;
+  /** [1.1.0 V4] The app's search found it for what is typed. */
+  found?: boolean;
   onSelect: () => void;
 }
 
@@ -128,8 +130,12 @@ const optionId = (index: number) => `command-palette-option-${index}`;
 
 function matches(item: PaletteItem, query: string): boolean {
   const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const hay = `${item.label} ${item.detail ?? ""} ${item.badge ?? ""} ${item.keywords}`.toLowerCase();
+  // The app looked in the messages too, which are not here to look in.
+  if (!q || item.found) return true;
+  // [1.1.0 V4] A recent chat by its title alone, as the app's search will find it: no row shows
+  // that the answer then takes away.
+  const words = item.group === "chats" ? "" : `${item.detail ?? ""} ${item.badge ?? ""} ${item.keywords}`;
+  const hay = `${item.label} ${words}`.toLowerCase();
   return q.split(/\s+/).every((part) => hay.includes(part));
 }
 
@@ -523,20 +529,28 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
       },
     );
 
-    const listedChats: PaletteItem[] = (search.chats ?? chats.slice(0, 8)).map((c) => ({
+    const chatRow = (c: ChatSummary, isFound: boolean): PaletteItem => ({
       id: `chat:${c.id}`,
       group: "chats",
       label: c.title,
       detail: c.snippet ?? undefined,
       badge: c.id === activeChatId ? COMMAND_PALETTE.active : undefined,
-      keywords: `chat conversation ${c.title} ${c.snippet ?? ""}`,
+      keywords: "",
       icon: <MessageSquare size={14} aria-hidden className="shrink-0 text-fg-muted" />,
       active: c.id === activeChatId,
+      found: isFound,
       onSelect: run(() => {
         showChat();
         return openChat(c.id);
       }),
-    }));
+    });
+    // [1.1.0 V4] The chats a search found take the place of the recent ones. An answer that was cut
+    // has only the newest: a recent chat it leaves out (pinned chats are among those however old
+    // they are) stays where it was, above them, while its title matches.
+    const recent = chats.slice(0, 8);
+    const hits = search.chats;
+    const left = hits === null ? recent : search.cut ? recent.filter((c) => !hits.some((hit) => hit.id === c.id)) : [];
+    const listedChats = [...left.map((c) => chatRow(c, false)), ...(hits ?? []).map((c) => chatRow(c, true))];
 
     const settings: PaletteItem[] = SETTINGS_SECTIONS.map((s) => ({
       id: `settings:${s.value}`,
@@ -570,6 +584,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
     runtime?.state,
     savedPrompts,
     search.chats,
+    search.cut,
     setChatArchived,
     showChat,
     showError,
@@ -583,8 +598,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
   const found = search.chats !== null;
   const now = useMemo<Shown>(
     () => ({
-      // The chats the app found stay: it looked in their messages, which are not here to look in.
-      rows: items.filter((item) => (found && item.group === "chats") || matches(item, query)),
+      rows: items.filter((item) => matches(item, query)),
       found,
       pending: search.pending,
       failed: search.failed,
