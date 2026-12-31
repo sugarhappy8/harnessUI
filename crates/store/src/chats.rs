@@ -404,7 +404,8 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
 
     // FTS5 trigram matches nothing for fewer than 3 characters: the index finds the messages
     // with the longer words, and the short ones are looked for in those. A search of short
-    // words only scans.
+    // words only scans. With no short words the text of the messages found is not read at all,
+    // which is most of the time a search of a common word takes.
     let (long, short): (Vec<&str>, Vec<&str>) = query
         .split_whitespace()
         .partition(|word| word.chars().count() >= 3);
@@ -412,7 +413,8 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
     let hits = if index.is_some() {
         "SELECT m.chat_id AS chat_id, MAX(m.id) AS message_id \
          FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid \
-         WHERE messages_fts MATCH :index AND contains_words_ci(m.search_text, :short) \
+         WHERE messages_fts MATCH :index \
+           AND (:short = '' OR contains_words_ci(m.search_text, :short)) \
          GROUP BY m.chat_id"
     } else {
         "SELECT m.chat_id AS chat_id, MAX(m.id) AS message_id \
