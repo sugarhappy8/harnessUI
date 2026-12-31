@@ -38,10 +38,10 @@ export const ARCHIVE_WORDS = {
   none: "No archived chats.",
   noMatch: "No archived chats match.",
   searchLabel: "Search archived chats",
-  /** The search box's placeholder in the archived view, with their number when it is known. It
-   *  is shorter than the other view's, to fit the box. */
+  /** The search box's placeholder in the archived view, with their number when there are some and
+   *  it is known. It is shorter than the other view's, to fit the box. */
   search: (total: number | null, mac: boolean) =>
-    total === null
+    !total
       ? `Search archived (${shortcut("Mod+K", mac)})`
       : `Search ${count(total)} archived (${shortcut("Mod+K", mac)})`,
 } as const;

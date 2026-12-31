@@ -243,8 +243,10 @@ describe("the archived view", () => {
     view({ archivedTotal: 12 });
     const box = screen.getByRole("textbox", { name: "Search archived chats" });
     expect(box.getAttribute("placeholder")).toBe("Search 12 archived (Ctrl+K)");
-    act(() => useApp.setState({ archivedTotal: null }));
-    expect(box.getAttribute("placeholder")).toBe("Search archived (Ctrl+K)");
+    for (const none of [null, 0]) {
+      act(() => useApp.setState({ archivedTotal: none }));
+      expect(box.getAttribute("placeholder"), String(none)).toBe("Search archived (Ctrl+K)");
+    }
   });
 
   it("offers older archived chats by the archived list's own length and number", () => {
