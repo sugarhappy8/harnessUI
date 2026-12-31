@@ -25,10 +25,17 @@ import type { EngineProgress, EngineStatus } from "./types";
 
 const LINK = "underline hover:text-fg disabled:opacity-60";
 
+/** Whether the pack is being unpacked: as the last event says, else the whole of it is on disk
+ *  (the state does not say it, and a line first drawn after that event has no other to go by). */
+function isUnpacking(engine: EngineStatus, progress: EngineProgress | null): boolean {
+  if (progress) return progress.unpacking;
+  return engine.downloadBytes > 0 && (engine.bytesDone ?? 0) >= engine.downloadBytes;
+}
+
 /** What the line says while the pack downloads: how far `progress` got, else what the engine's
  *  state says is on disk. */
 function downloadingWords(engine: EngineStatus, progress: EngineProgress | null): string {
-  if (progress?.unpacking) return ENGINE_LINE.unpacking;
+  if (isUnpacking(engine, progress)) return ENGINE_LINE.unpacking;
   const done = progress ? progress.done : (engine.bytesDone ?? 0);
   const total = progress ? progress.total : engine.downloadBytes;
   return done > 0 && total > 0
@@ -131,7 +138,7 @@ export function EngineLine(props: { engine: EngineStatus; hasModel: boolean; rem
     line = (
       <>
         <span>{downloadingWords(engine, progress)}</span>
-        {!progress?.unpacking && !removing && (
+        {!isUnpacking(engine, progress) && !removing && (
           <button
             key="cancel"
             type="button"

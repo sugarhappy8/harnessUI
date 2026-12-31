@@ -139,6 +139,14 @@ describe.each([
     expect(hasCancel()).toBe(false);
   });
 
+  // The status read does not say "unpacking", and only one event does: a line first drawn after
+  // it (Get models opened meanwhile) goes by the bytes, which are all here.
+  it("offers no Cancel when first drawn with the whole pack downloaded", async () => {
+    await show({ state: "downloading", bytesDone: PACK }, compact);
+    screen.getByText("Studio engine: unpacking…");
+    expect(hasCancel()).toBe(false);
+  });
+
   it.each(["builtIn", "installed", "notInstalled", "partial", "unavailable"] as const)(
     "offers no Cancel when the engine is %s",
     async (state) => {
