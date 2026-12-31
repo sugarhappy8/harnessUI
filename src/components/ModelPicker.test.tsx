@@ -1043,6 +1043,21 @@ describe("ModelPicker: Unload in the loaded model's row (1.1.0 V5)", () => {
     expect(ipcMock.unloadModel).toHaveBeenCalledTimes(1);
   });
 
+  it("is not where typing its first letters in the menu lands, so a following Enter unloads nothing", async () => {
+    await openMenu();
+    const row = screen.getByRole("menuitem", { name: "a.gguf" });
+    act(() => row.focus());
+    for (const key of ["u", "n"]) {
+      fireEvent.keyDown(document.activeElement!, { key });
+      await tick();
+    }
+    expect(document.activeElement).not.toBe(unload());
+    await act(async () => {
+      fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    });
+    expect(ipcMock.unloadModel).not.toHaveBeenCalled();
+  });
+
   it("says why when the model did not unload", async () => {
     ipcMock.unloadModel.mockRejectedValue({ code: "busy", message: "The model did not unload.", nextStep: "", details: "" });
     await openMenu();

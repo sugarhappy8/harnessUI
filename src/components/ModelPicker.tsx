@@ -638,6 +638,8 @@ export function ModelPicker() {
                 {isLoadedNow(runtime, path) && (
                   <DropdownMenu.Item
                     onSelect={unload}
+                    // Typing in the menu does not land here: after "un" the next Enter would unload.
+                    textValue=""
                     aria-label={MODEL_MENU.unloadName(entryWords(o))}
                     className="flex cursor-default items-center gap-2 rounded-lg py-1 pr-2 pl-8 text-sm text-fg-muted outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
                   >
