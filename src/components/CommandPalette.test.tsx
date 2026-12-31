@@ -84,6 +84,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // A test that pressed Enter lets go of it.
+  fireEvent.keyUp(window, { key: "Enter" });
   cleanup();
   vi.restoreAllMocks();
 });
@@ -352,6 +354,19 @@ describe("the palette's search in every chat (1.1.0 V4)", () => {
     expect(search().getAttribute("aria-activedescendant")).toBe(selected().id);
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(openChat).toHaveBeenCalledWith(10);
+  });
+
+  it("starts on the first row each time it opens, also when the chats changed meanwhile", () => {
+    const { rerender } = render(<CommandPalette open onOpenChange={vi.fn()} />);
+    type("trip");
+    expect(selected().dataset.paletteItem).toBe("chat:10");
+    rerender(<CommandPalette open={false} onOpenChange={vi.fn()} />);
+    act(() => {
+      useApp.setState({ chats: [chatRow(12, "Another trip")] });
+      rerender(<CommandPalette open onOpenChange={vi.fn()} />);
+    });
+    expect(screen.getByText("Another trip")).toBeTruthy();
+    expect(selected().dataset.paletteItem).toBe("action:new-chat");
   });
 
   it("keeps a row the arrow keys chose, and takes the one in its place when it is gone", async () => {
