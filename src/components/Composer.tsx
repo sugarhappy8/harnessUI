@@ -23,6 +23,7 @@ import {
   Plus,
   Square,
   Terminal,
+  UserRound,
   Wrench,
   X,
 } from "lucide-react";
@@ -39,11 +40,12 @@ import type {
 } from "../lib/types";
 import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeImages";
 import * as ipc from "../lib/ipc";
-import { CHAT_WORDS, COMPOSER_ACTION_WORDS, COMPOSER_WORDS, DICTATE, SAVED_PROMPT_WORDS } from "../lib/words";
+import { CHAT_WORDS, COMPOSER_ACTION_WORDS, COMPOSER_WORDS, DICTATE, PERSONA_WORDS, SAVED_PROMPT_WORDS } from "../lib/words";
 import { useLoadEta } from "../lib/useLoadEta";
-import { newChatModel, toErrorInfo, useApp } from "../store/app";
+import { toErrorInfo, useApp } from "../store/app";
 import { useDictate } from "../store/dictate";
 import { openToolsPanel } from "../store/header";
+import { startPersona } from "../store/startPersona";
 import { useTalk } from "../store/talk";
 import {
   type Draft,
@@ -73,6 +75,7 @@ import {
   type ComposerActionRow,
   composerActions,
   filterActions,
+  isPersonaPrompt,
   removeSlashQuery,
   skillSentence,
   slashQueryAt,
@@ -354,6 +357,7 @@ export function Composer(props: {
   const clampedSlashActive = Math.min(slashActive, Math.max(0, filteredSlashRows.length - 1));
   const clampedActive = Math.min(active, Math.max(0, totalMentions - 1));
   const enabledSkills = useMemo(() => skills.filter((s) => s.enabled), [skills]);
+  const personas = useMemo(() => savedPrompts.filter(isPersonaPrompt), [savedPrompts]);
 
   const toolsReqRef = useRef(0);
   const previewReqRef = useRef(0);
@@ -392,19 +396,17 @@ export function Composer(props: {
     }
   }, [chatId]);
 
+  // [1.1.0 V6] The saved prompts, for the "/" list and the "+" menu's personas.
+  const loadSavedPrompts = useCallback(() => {
+    ipcFn("listSavedPrompts")?.().then(setSavedPrompts).catch(() => undefined);
+  }, []);
+
   // Loads saved prompts and (without blocking) MCP prompts whenever the "/" list opens.
   useEffect(() => {
     if (!slashOpen) return;
     loadSkillSources();
+    loadSavedPrompts();
     let alive = true;
-    const listSavedPrompts = ipcFn("listSavedPrompts");
-    if (listSavedPrompts) {
-      listSavedPrompts()
-        .then((list) => {
-          if (alive) setSavedPrompts(list);
-        })
-        .catch(() => undefined);
-    }
     const listMcpPrompts = ipcFn("listMcpPrompts");
     if (listMcpPrompts) {
       listMcpPrompts()
@@ -418,7 +420,7 @@ export function Composer(props: {
     return () => {
       alive = false;
     };
-  }, [slashOpen, loadSkillSources]);
+  }, [slashOpen, loadSkillSources, loadSavedPrompts]);
 
   // Search as the query changes; ask again while the folders are still being indexed.
   useEffect(() => {
@@ -601,19 +603,7 @@ export function Composer(props: {
     insertAt: number,
   ) {
     if (isPersona) {
-      const startChatWithPrompt = ipcFn("startChatWithPrompt");
-      if (!startChatWithPrompt) return;
-      void startChatWithPrompt(prompt.id, newChatModel(useApp.getState()))
-        .then(async (chat) => {
-          editDraft(chat.id, (d) => ({ ...d, text: filledText }));
-          const app = useApp.getState();
-          await app.refreshChats();
-          await app.openChat(chat.id);
-          requestAnimationFrame(() => ref.current?.focus());
-        })
-        .catch((err) => {
-          useApp.getState().showError(toErrorInfo(err));
-        });
+      void startPersona(prompt, filledText);
       return;
     }
     const nextCaret = insertAt + filledText.length;
@@ -628,6 +618,24 @@ export function Composer(props: {
       box.focus();
       box.setSelectionRange(nextCaret, nextCaret);
     });
+  }
+
+  /** [1.1.0 V6] A saved prompt chosen from "/" or "+": its blanks are asked for first, then it is
+   *  written at `insertAt`, or, a persona, starts its chat. */
+  function takeSavedPrompt(prompt: SavedPrompt, isPersona: boolean, insertAt: number) {
+    const parsed = parseBlanks(prompt.text);
+    if (parsed.ok && parsed.blanks.length > 0) {
+      setFillError(null);
+      setPendingFill({
+        kind: "saved",
+        prompt,
+        isPersona,
+        fields: parsed.blanks.map((name) => ({ name, required: true })),
+        insertAt,
+      });
+      return;
+    }
+    applySavedPrompt(prompt, isPersona, fillBlanks(prompt.text, {}), insertAt);
   }
 
   function requestMcpPromptPreview(prompt: McpPromptInfo, args: Record<string, string>) {
@@ -713,24 +721,9 @@ export function Composer(props: {
         });
         return;
       }
-      case "prompt": {
-        const { prompt, isPersona } = row.action;
-        const parsed = parseBlanks(prompt.text);
-        if (parsed.ok && parsed.blanks.length > 0) {
-          setFillError(null);
-          setPendingFill({
-            kind: "saved",
-            prompt,
-            isPersona,
-            fields: parsed.blanks.map((name) => ({ name, required: true })),
-            insertAt: removed.caret,
-          });
-          return;
-        }
-        const filled = fillBlanks(prompt.text, {});
-        applySavedPrompt(prompt, isPersona, filled, removed.caret);
+      case "prompt":
+        takeSavedPrompt(row.action.prompt, row.action.isPersona, removed.caret);
         return;
-      }
       case "mcp": {
         const { prompt } = row.action;
         if (prompt.arguments.length > 0) {
@@ -1364,7 +1357,10 @@ export function Composer(props: {
                 open={plusOpen}
                 onOpenChange={(open) => {
                   setPlusOpen(open);
-                  if (open) loadSkillSources();
+                  if (open) {
+                    loadSkillSources();
+                    loadSavedPrompts();
+                  }
                 }}
                 className={`${BOX_CHIP} text-fg-muted hover:text-fg`}
                 contentClassName="max-h-72 overflow-y-auto"
@@ -1410,6 +1406,27 @@ export function Composer(props: {
                     enabledSkills.map((skill) => (
                       <MenuItem key={skill.name} onSelect={() => insertSkill(skill.name)}>
                         <span className="truncate">{skill.name}</span>
+                      </MenuItem>
+                    ))
+                  )}
+                </MenuSub>
+                <MenuSub
+                  contentClassName="max-h-64 max-w-64 overflow-y-auto"
+                  trigger={
+                    <>
+                      <UserRound size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                      <span>{PERSONA_WORDS.menu}</span>
+                    </>
+                  }
+                >
+                  {personas.length === 0 ? (
+                    <MenuItem disabled onSelect={() => undefined}>
+                      <span>{PERSONA_WORDS.none}</span>
+                    </MenuItem>
+                  ) : (
+                    personas.map((p) => (
+                      <MenuItem key={p.id} onSelect={() => takeSavedPrompt(p, true, 0)}>
+                        <span className="truncate">{p.name}</span>
                       </MenuItem>
                     ))
                   )}

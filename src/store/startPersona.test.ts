@@ -1,0 +1,175 @@
+// [1.1.0 V6] Starting a persona: the chat, its words and its model (loaded when it is a local
+// one that is not loaded, asking first when the model is in use), a model that is gone or cannot
+// be opened, and a press too many.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ModelOption, RuntimeStatus, SavedPrompt } from "../lib/types";
+
+const ipcMock = vi.hoisted(() => ({
+  startChatWithPrompt: vi.fn(),
+  listModelOptions: vi.fn(),
+  createChat: vi.fn(),
+  setSystemPrompt: vi.fn(),
+  modelBusy: vi.fn(),
+  loadLocalModel: vi.fn(),
+  setChatModel: vi.fn(),
+}));
+const confirmMock = vi.hoisted(() => ({ confirmBox: vi.fn() }));
+vi.mock("../lib/ipc", () => ipcMock);
+vi.mock("../lib/confirm", () => confirmMock);
+
+const { startPersona } = await import("./startPersona");
+const { useApp } = await import("./app");
+const { useDrafts } = await import("./drafts");
+const { PERSONA_WORDS } = await import("../lib/words");
+const INITIAL = useApp.getState();
+
+const LOADED = "local:/m/loaded.gguf";
+const OTHER = "local:/m/other.gguf";
+const GONE = "That model is no longer available. Edit the saved prompt to pick another model.";
+
+const option = (ref: string, more: Partial<ModelOption> = {}) =>
+  ({ ref, label: ref, source: "local", contextLength: null, ...more }) as ModelOption;
+const persona = (more: Partial<SavedPrompt> = {}): SavedPrompt => ({
+  id: "sp_1",
+  name: "Reviewer",
+  text: "Review this:",
+  modelRef: OTHER,
+  systemPrompt: "Be brief.",
+  tools: null,
+  ...more,
+});
+
+const pickModel = vi.fn(async () => undefined);
+const draftText = (chatId: number) => useDrafts.getState().byChat[String(chatId)]?.text;
+const later = () => new Promise((r) => setTimeout(r, 40));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  pickModel.mockImplementation(async () => undefined);
+  useDrafts.setState({ byChat: {} });
+  ipcMock.listModelOptions.mockResolvedValue([option(LOADED), option(OTHER), option("provider:1:m", { source: "provider" })]);
+  ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9 });
+  useApp.setState({
+    runtime: { state: "ready", modelPath: "/m/loaded.gguf" } as RuntimeStatus,
+    detail: null,
+    activeChatId: 3,
+    error: null,
+    refreshChats: async () => undefined,
+    openChat: async (chatId) => useApp.setState({ activeChatId: chatId }),
+    pickModel,
+  });
+});
+afterEach(() => useApp.setState(INITIAL, true));
+
+describe("starting a persona", () => {
+  it("makes the chat, writes the words in its box and opens it", async () => {
+    await expect(startPersona(persona(), "Look at this")).resolves.toBe(9);
+    // A persona without a model of its own starts with the one a new chat would take.
+    expect(ipcMock.startChatWithPrompt).toHaveBeenCalledWith("sp_1", LOADED);
+    expect(useApp.getState().activeChatId).toBe(9);
+    expect(draftText(9)).toBe("Look at this");
+  });
+
+  it("puts the keyboard in the message box", async () => {
+    const focus = vi.fn();
+    window.addEventListener("app:focus-input", focus);
+    await startPersona(persona({ modelRef: null }), "w");
+    await vi.waitFor(() => expect(focus).toHaveBeenCalled());
+    window.removeEventListener("app:focus-input", focus);
+  });
+
+  it("loads a local model that is not the loaded one, in the new chat", async () => {
+    const shown: (number | null)[] = [];
+    pickModel.mockImplementation(async () => void shown.push(useApp.getState().activeChatId));
+    await startPersona(persona(), "w");
+    await vi.waitFor(() => expect(pickModel).toHaveBeenCalledWith(OTHER, expect.anything()));
+    expect(shown).toEqual([9]);
+  });
+
+  it.each([
+    ["the loaded model", LOADED],
+    ["a model of an endpoint", "provider:1:m"],
+    ["no model", null],
+  ])("loads nothing for %s", async (_, modelRef) => {
+    await startPersona(persona({ modelRef }), "w");
+    await later();
+    expect(pickModel).not.toHaveBeenCalled();
+  });
+
+  it("asks the app nothing about models when the persona names none", async () => {
+    await startPersona(persona({ modelRef: null }), "w");
+    expect(ipcMock.listModelOptions).not.toHaveBeenCalled();
+  });
+
+  it("keeps the new chat and its words when the question before a switch is cancelled", async () => {
+    // The real pick: the model is in use, and the person cancels.
+    useApp.setState({ pickModel: INITIAL.pickModel });
+    ipcMock.modelBusy.mockResolvedValue({ chatTurns: 1, modelChecks: 0, otherApps: 0, pairedComputers: 0 });
+    confirmMock.confirmBox.mockResolvedValue(false);
+    await startPersona(persona(), "w");
+    await vi.waitFor(() => expect(confirmMock.confirmBox).toHaveBeenCalled());
+    await later();
+    expect(ipcMock.loadLocalModel).not.toHaveBeenCalled();
+    expect(ipcMock.setChatModel).not.toHaveBeenCalled();
+    expect(useApp.getState().activeChatId).toBe(9);
+    expect(draftText(9)).toBe("w");
+  });
+
+  it("opens the chat of a model this version cannot open, loads nothing and says so", async () => {
+    ipcMock.listModelOptions.mockResolvedValue([option(OTHER, { cantOpen: true })]);
+    await expect(startPersona(persona(), "w")).resolves.toBe(9);
+    await later();
+    expect(pickModel).not.toHaveBeenCalled();
+    expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelCantOpen("Reviewer"));
+    expect(draftText(9)).toBe("w");
+  });
+
+  it("opens the chat without a model that is gone, with the instructions, and says so", async () => {
+    ipcMock.listModelOptions.mockResolvedValue([option(LOADED)]);
+    ipcMock.createChat.mockResolvedValue({ id: 12 });
+    ipcMock.setSystemPrompt.mockResolvedValue(undefined);
+    await expect(startPersona(persona(), "w")).resolves.toBe(12);
+    await later();
+    expect(ipcMock.createChat).toHaveBeenCalledWith(LOADED);
+    expect(ipcMock.setSystemPrompt).toHaveBeenCalledWith(12, "Be brief.");
+    expect(ipcMock.startChatWithPrompt).not.toHaveBeenCalled();
+    expect(pickModel).not.toHaveBeenCalled();
+    expect(useApp.getState().activeChatId).toBe(12);
+    expect(draftText(12)).toBe("w");
+    expect(useApp.getState().error?.message).toBe(PERSONA_WORDS.modelGone("Reviewer"));
+  });
+
+  it("does not give the new chat the gone model that the open chat still names", async () => {
+    useApp.setState({ runtime: null, detail: { chat: { id: 3, modelRef: OTHER } } as never });
+    ipcMock.listModelOptions.mockResolvedValue([option(LOADED)]);
+    ipcMock.createChat.mockResolvedValue({ id: 12 });
+    await startPersona(persona({ systemPrompt: null }), "w");
+    expect(ipcMock.createChat).toHaveBeenCalledWith(LOADED);
+    expect(ipcMock.setSystemPrompt).not.toHaveBeenCalled();
+  });
+
+  it("leaves a gone model's persona with chosen tools to the app, which says so and makes no chat", async () => {
+    // Only the app can give the chat the persona's tools without changing the usual ones.
+    ipcMock.listModelOptions.mockResolvedValue([option(LOADED)]);
+    ipcMock.startChatWithPrompt.mockRejectedValue({ code: "bad_request", message: GONE, nextStep: "", details: "" });
+    await expect(startPersona(persona({ tools: [] }), "w")).resolves.toBeNull();
+    expect(ipcMock.createChat).not.toHaveBeenCalled();
+    expect(useApp.getState().error?.message).toBe(GONE);
+    expect(useApp.getState().activeChatId).toBe(3);
+  });
+
+  it("makes one chat for two presses at once, and another for a later one", async () => {
+    await expect(Promise.all([startPersona(persona(), "w"), startPersona(persona(), "w")])).resolves.toEqual([9, 9]);
+    expect(ipcMock.startChatWithPrompt).toHaveBeenCalledTimes(1);
+    await startPersona(persona(), "w");
+    expect(ipcMock.startChatWithPrompt).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads nothing when another chat was opened meanwhile", async () => {
+    useApp.setState({ openChat: async () => undefined });
+    await startPersona(persona(), "w");
+    await later();
+    expect(pickModel).not.toHaveBeenCalled();
+    expect(draftText(9)).toBe("w");
+  });
+});

@@ -17,6 +17,7 @@ const ipcMock = vi.hoisted(() => ({
   previewMcpPrompt: vi.fn(),
   previewMcpResource: vi.fn(),
   startChatWithPrompt: vi.fn(),
+  listModelOptions: vi.fn(async () => []),
   approveFolder: vi.fn(async () => null),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
@@ -25,6 +26,7 @@ vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
 vi.mock("./studio/api");
 
 const { Composer } = await import("./Composer");
+const { PERSONA_WORDS } = await import("../lib/words");
 const studioApi = await import("./studio/api");
 const { useStudio } = await import("../store/studio");
 const { useApp } = await import("../store/app");
@@ -1333,5 +1335,92 @@ describe("the box's actions and the chat they are for", () => {
       setDictateApi(null);
       useDictate.setState({ status: null, notice: null });
     }
+  });
+});
+
+// [1.1.0 V6] The "+" menu lists personas, and their blanks are asked for there too.
+describe("personas in the + menu", () => {
+  const ui = (chatId: number) => (
+    <Composer busy={false} disabledReason={null} chatId={chatId} onSend={vi.fn(async () => true)} onStop={() => undefined} />
+  );
+  const theBox = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+  const PLAIN = { id: "sp_p", name: "Summarise", text: "Summarise:", modelRef: null, systemPrompt: null, tools: null };
+  const PERSONA = { id: "sp_r", name: "Reviewer", text: "Review this:", modelRef: null, systemPrompt: "Be brief.", tools: null };
+  const LETTER = { id: "sp_l", name: "Letter writer", text: "Dear {name}", modelRef: null, systemPrompt: "Warmly.", tools: null };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.listSavedPrompts.mockResolvedValue([PLAIN, PERSONA, LETTER] as never);
+    ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9 });
+    useApp.setState({
+      activeChatId: 3,
+      detail: null,
+      runtime: null,
+      refreshChats: async () => undefined,
+      openChat: async (chatId) => useApp.setState({ activeChatId: chatId }),
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState(INITIAL_APP, true);
+  });
+
+  /** "+" opened, and its personas. */
+  async function openPersonas() {
+    await act(async () => {
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Add to this message" }), { button: 0, ctrlKey: false });
+    });
+    const sub = await screen.findByRole("menuitem", { name: "Start a persona" });
+    await act(async () => void fireEvent.keyDown(sub, { key: "ArrowRight" }));
+  }
+  const pick = async (name: string) => {
+    const item = await screen.findByRole("menuitem", { name });
+    await act(async () => void fireEvent.click(item));
+  };
+
+  it("lists the personas and not the plain prompts, and starts the one chosen", async () => {
+    render(ui(3));
+    await openPersonas();
+    await screen.findByRole("menuitem", { name: "Reviewer" });
+    expect(screen.getByRole("menuitem", { name: "Letter writer" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Summarise" })).toBeNull();
+    await pick("Reviewer");
+    await waitFor(() => expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_r", null));
+    await waitFor(() => expect(useDrafts.getState().byChat["9"]?.text).toBe("Review this:"));
+  });
+
+  it("says where to make one when there is none", async () => {
+    ipcMock.listSavedPrompts.mockResolvedValue([PLAIN] as never);
+    render(ui(3));
+    await openPersonas();
+    expect(await screen.findByRole("menuitem", { name: PERSONA_WORDS.none })).toBeTruthy();
+  });
+
+  it("asks for a persona's blanks first, and writes them in the new chat only", async () => {
+    render(ui(3));
+    type(theBox(), "Half a message");
+    await openPersonas();
+    await pick("Letter writer");
+    const dialog = await screen.findByRole("dialog");
+    expect(ipcMock.startChatWithPrompt).not.toHaveBeenCalled();
+    // The closing menu takes the keyboard back to its button: the dialog keeps it on its first field.
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(document.activeElement).toBe(within(dialog).getByRole("textbox"));
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Ada" } });
+    await act(async () => void fireEvent.click(within(dialog).getByRole("button", { name: "Start chat" })));
+    await waitFor(() => expect(useDrafts.getState().byChat["9"]?.text).toBe("Dear Ada"));
+    expect(useDrafts.getState().byChat["3"]?.text).toBe("Half a message");
+    expect(ipcMock.startChatWithPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a persona's blanks when another chat is opened, and starts nothing", async () => {
+    const view = render(ui(3));
+    await openPersonas();
+    await pick("Letter writer");
+    await screen.findByRole("dialog");
+    view.rerender(ui(4));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(ipcMock.startChatWithPrompt).not.toHaveBeenCalled();
+    expect(useDrafts.getState().byChat["4"]).toBeUndefined();
   });
 });

@@ -1,5 +1,5 @@
 // [0.6.5 C5.3b/C5.3c] Dialog to fill saved-prompt `{blank}` placeholders or MCP prompt arguments.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import { SAVED_PROMPT_WORDS } from "../lib/words";
@@ -31,6 +31,7 @@ export function FillBlanks(props: {
   onCancel: () => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
+  const first = useRef<HTMLInputElement>(null);
   const resetKey = props.open ? `${props.title}\0${props.fields.map((f) => f.name).join("\0")}` : "";
   const [prevResetKey, setPrevResetKey] = useState("");
   if (resetKey !== prevResetKey) {
@@ -54,7 +55,18 @@ export function FillBlanks(props: {
     <Dialog.Root open={props.open} onOpenChange={(o) => !o && props.onCancel()}>
       <Dialog.Portal>
         <Dialog.Overlay className={DIALOG_OVERLAY} />
-        <Dialog.Content className={`${DIALOG_PANEL} max-w-md`} aria-describedby={undefined}>
+        <Dialog.Content
+          className={`${DIALOG_PANEL} max-w-md`}
+          aria-describedby={undefined}
+          // The first field is focused here, not with `autoFocus`: a field focused before the
+          // dialog's focus trap listens is not remembered, and the menu that opened the dialog
+          // then takes the keyboard back to its button.
+          onOpenAutoFocus={(e) => {
+            if (!first.current) return;
+            e.preventDefault();
+            first.current.focus();
+          }}
+        >
           <div className="dialog-bar flex items-center justify-between gap-2 rounded-t-2xl px-5 py-3">
             <div className="min-w-0">
               <Dialog.Title className="truncate text-title">{props.title}</Dialog.Title>
@@ -82,7 +94,7 @@ export function FillBlanks(props: {
                     <input
                       id={inputId}
                       type="text"
-                      autoFocus={index === 0}
+                      ref={index === 0 ? first : undefined}
                       value={values[field.name] ?? ""}
                       disabled={props.busy}
                       onChange={(e) => setValues((prev) => ({ ...prev, [field.name]: e.target.value }))}
