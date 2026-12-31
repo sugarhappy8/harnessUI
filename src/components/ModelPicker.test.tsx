@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { RuntimeStatus } from "../lib/types";
+import type { ModelOption, RuntimeStatus } from "../lib/types";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -11,6 +11,8 @@ globalThis.ResizeObserver ??= class {
 const ipcMock = vi.hoisted(() => ({
   isTauri: () => false,
   modelLoadInfo: vi.fn(),
+  modelBusy: vi.fn(),
+  unloadModel: vi.fn(),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
@@ -19,6 +21,7 @@ const { ModelPicker } = await import("./ModelPicker");
 const { clearModelFitCache } = await import("./models/fitCache");
 const { useApp } = await import("../store/app");
 const { useConnect } = await import("../store/connect");
+const { answerQuestion, registerQuestionHost, useQuestion } = await import("../store/modelChange");
 
 async function openMenu() {
   await act(async () => {
@@ -804,5 +807,214 @@ describe("ModelPicker: loading a model on a paired computer", () => {
     load.mockResolvedValue({ ok: true, reason: null });
     await loadBig();
     expect(useApp.getState().error).toBeNull();
+  });
+});
+
+// [1.1.0 V5] Enter in the filter picks the first model drawn that can be opened, or offers to
+// search Hugging Face when nothing matches, and the loaded local model's row has Unload.
+describe("ModelPicker: Enter picks (1.1.0 V5)", () => {
+  const pickModel = vi.fn(async () => undefined);
+  // The store lists an endpoint first; the menu draws this computer's models above it.
+  const OPTIONS: ModelOption[] = [
+    { ref: "provider:1:qwen-online", label: "qwen-online", source: "provider", contextLength: null, place: "internet" },
+    { ref: "local:/models/qwen-broken.gguf", label: "qwen-broken.gguf", source: "local", contextLength: null, cantOpen: true },
+    { ref: "local:/models/llama.gguf", label: "llama.gguf", source: "local", contextLength: null },
+    { ref: "local:/models/qwen-local.gguf", label: "qwen-local.gguf", source: "local", contextLength: null },
+    { ref: "provider:9:desk", label: "zz-desk", source: "computer", contextLength: null, computerName: "Desk", disabledReason: "Can't be reached" },
+    { ref: "provider:1:zz-net", label: "zz-net", source: "provider", contextLength: null, place: "localNetwork" },
+  ];
+  const opened = vi.fn();
+  const filter = () => document.querySelector("[data-model-picker-filter]") as HTMLInputElement;
+  /** Types `text` into the filter, which has the focus. */
+  async function type(text: string) {
+    await openMenu();
+    act(() => filter().focus());
+    fireEvent.change(filter(), { target: { value: text } });
+  }
+  /** Presses Enter in the filter; false when the key was taken (preventDefault). */
+  async function enter(init: Record<string, unknown> = {}) {
+    let notTaken = true;
+    await act(async () => {
+      notTaken = fireEvent.keyDown(filter(), { key: "Enter", ...init });
+    });
+    return notTaken;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearModelFitCache();
+    ipcMock.modelLoadInfo.mockReset(); // no fit in the rows' names
+    useApp.setState({ detail: null, runtime: null, pickModel, refreshModelOptions: async () => undefined, modelOptions: OPTIONS });
+    window.addEventListener("app:open-models", opened);
+  });
+  afterEach(() => {
+    cleanup();
+    window.removeEventListener("app:open-models", opened);
+    useApp.setState({ runtime: null });
+  });
+
+  it("picks the first model drawn that can be opened, not the first in the store, and closes the menu", async () => {
+    await type("qwen");
+    // Drawn: the broken file (which cannot be opened), the local one, then the online one.
+    expect(await enter(), "taken, so the button the focus returns to is not pressed").toBe(false);
+    expect(pickModel).toHaveBeenCalledTimes(1);
+    expect(pickModel).toHaveBeenCalledWith("local:/models/qwen-local.gguf");
+    expect(screen.queryByRole("menu")).toBeNull();
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Model for this chat" }));
+  });
+
+  it("passes over a computer that cannot be reached", async () => {
+    await type("zz");
+    await enter();
+    expect(pickModel).toHaveBeenCalledWith("provider:1:zz-net");
+  });
+
+  it("does nothing with an empty filter, or one with only spaces: nothing is loaded by accident", async () => {
+    await type("");
+    expect(await enter()).toBe(true);
+    fireEvent.change(filter(), { target: { value: "   " } });
+    expect(await enter()).toBe(true);
+    expect(pickModel).not.toHaveBeenCalled();
+    expect(opened).not.toHaveBeenCalled();
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
+  it("opens Browse with the text typed when nothing matches", async () => {
+    await type("deepseek-r1");
+    expect(await enter()).toBe(false);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect((opened.mock.calls[0]![0] as CustomEvent).detail).toEqual({ tab: "browse", query: "deepseek-r1" });
+    expect(pickModel).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("does nothing when the only matches cannot be opened: the row says why", async () => {
+    await type("broken");
+    await enter();
+    expect(pickModel).not.toHaveBeenCalled();
+    expect(opened).not.toHaveBeenCalled();
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
+  it("does nothing on the Enter that ends an input method's word (WebKit: keyCode 229)", async () => {
+    await type("qwen");
+    expect(await enter({ isComposing: true })).toBe(true);
+    expect(await enter({ keyCode: 229 })).toBe(true);
+    expect(pickModel).not.toHaveBeenCalled();
+    expect(screen.getByRole("menu")).toBeTruthy();
+    await enter();
+    expect(pickModel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ModelPicker: Unload in the loaded model's row (1.1.0 V5)", () => {
+  const A = "/models/a.gguf";
+  const B = "/models/b.gguf";
+  const pickModel = vi.fn(async () => undefined);
+  const runtime = (state: RuntimeStatus["state"], modelPath: string | null) => ({ state, modelPath }) as RuntimeStatus;
+  const unload = () => screen.getByRole("menuitem", { name: "Unload to free memory: b.gguf" });
+  const tick = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  let unhost: () => void = () => undefined;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearModelFitCache();
+    ipcMock.modelLoadInfo.mockReset(); // no fit in the rows' names
+    ipcMock.modelBusy.mockResolvedValue({ chatTurns: 0, modelChecks: 0, otherApps: 0 });
+    ipcMock.unloadModel.mockResolvedValue(true);
+    unhost = registerQuestionHost();
+    useApp.setState({
+      detail: null,
+      error: null,
+      pickModel,
+      refreshModelOptions: async () => undefined,
+      runtime: runtime("ready", B),
+      modelOptions: [
+        { ref: `local:${A}`, label: "a.gguf", source: "local", contextLength: null },
+        { ref: `local:${B}`, label: "b.gguf", source: "local", contextLength: null },
+        { ref: "provider:1:x", label: "x", source: "provider", contextLength: null },
+      ],
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    unhost();
+    useApp.setState({ runtime: null, error: null });
+    useQuestion.setState({ question: null });
+  });
+
+  it("is on the loaded (or loading) local model's row only", async () => {
+    for (const state of ["ready", "starting"] as const) {
+      useApp.setState({ runtime: runtime(state, B) });
+      await openMenu();
+      expect(screen.getAllByRole("menuitem", { name: /^Unload / }), state).toHaveLength(1);
+      expect(unload().textContent, state).toBe("Unload to free memory");
+      // Directly under its model's row, which keeps the whole width of the menu for its words.
+      expect(unload().previousElementSibling?.contains(screen.getByRole("menuitem", { name: "b.gguf" })), state).toBe(true);
+      cleanup();
+    }
+    for (const now of [runtime("failed", B), runtime("stopped", B), runtime("stopped", null), runtime("ready", "/models/elsewhere.gguf"), null]) {
+      useApp.setState({ runtime: now });
+      await openMenu();
+      expect(screen.queryByRole("menuitem", { name: /^Unload / }), JSON.stringify(now)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("unloads through unloadModel, at once when nothing uses the model, and picks nothing", async () => {
+    await openMenu();
+    const item = unload();
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(useQuestion.getState().question).toBeNull();
+    expect(ipcMock.unloadModel).toHaveBeenCalledWith(true);
+    expect(pickModel).not.toHaveBeenCalled();
+  });
+
+  it("asks first when the model is in use, and unloads as answered", async () => {
+    ipcMock.modelBusy.mockResolvedValue({ chatTurns: 1, modelChecks: 0, otherApps: 0 });
+    await openMenu();
+    const item = unload();
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    const question = useQuestion.getState().question!;
+    expect(question.text).toContain("A reply is being written.");
+    expect(ipcMock.unloadModel).not.toHaveBeenCalled();
+    await act(async () => answerQuestion(question.id, "now"));
+    expect(ipcMock.unloadModel).toHaveBeenCalledWith(false);
+  });
+
+  it("is reached from the keyboard: Down past the row's gear, then Enter", async () => {
+    await openMenu();
+    const row = screen.getByRole("menuitem", { name: "b.gguf" });
+    act(() => row.focus());
+    fireEvent.keyDown(row, { key: "ArrowDown" });
+    await tick();
+    const gear = document.activeElement as HTMLElement;
+    expect(gear.getAttribute("aria-label")).toBe("Settings for this model: b.gguf");
+    fireEvent.keyDown(gear, { key: "ArrowDown" });
+    await tick();
+    const item = unload();
+    expect(document.activeElement).toBe(item);
+    act(() => item.focus());
+    await act(async () => {
+      fireEvent.keyDown(item, { key: "Enter" });
+    });
+    expect(ipcMock.unloadModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why when the model did not unload", async () => {
+    ipcMock.unloadModel.mockRejectedValue({ code: "busy", message: "The model did not unload.", nextStep: "", details: "" });
+    await openMenu();
+    const item = unload();
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    await tick();
+    expect(useApp.getState().error?.message).toBe("The model did not unload.");
   });
 });

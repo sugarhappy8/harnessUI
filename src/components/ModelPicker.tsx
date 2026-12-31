@@ -11,6 +11,7 @@ import {
   HardDrive,
   Monitor,
   Network,
+  PowerOff,
   Search,
   Settings2,
   X,
@@ -18,7 +19,7 @@ import {
 import * as ipc from "../lib/ipc";
 import { refreshModelsAfterDownloads, toErrorInfo, useApp } from "../store/app";
 import { useConnect } from "../store/connect";
-import { holdsModel } from "../store/modelChange";
+import { holdsModel, isLoadedNow, unloadModel } from "../store/modelChange";
 import type { ModelOption, Verdict } from "../lib/types";
 import {
   CANT_OPEN,
@@ -247,6 +248,15 @@ export function ModelPicker() {
   /** The rows the arrow keys reach, in order. */
   const menuRows = () =>
     Array.from(contentRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([data-disabled])') ?? []);
+  // [1.1.0 V5] Enter in the filter presses the first model drawn that can be opened (a row that
+  // cannot is not among `menuRows`), or, when nothing matches, the offer to search Hugging Face.
+  const pressFirstMatch = () => menuRows().find((el) => el.hasAttribute("data-enter-target"))?.click();
+  // [1.1.0 V5] The header's "Unload to free memory", from the loaded model's row: it asks first
+  // while the model is in use, and says why when the model did not unload.
+  const unload = () =>
+    void unloadModel(useApp.getState().runtime).catch((err: unknown) =>
+      useApp.getState().showError(toErrorInfo(err)),
+    );
   // The menu moves the focus to the row under the pointer, and to itself as the pointer leaves
   // one. While the filter is being typed in, the focus stays there.
   // A row that opens a submenu is told of no pointer then, so it would not open either: resting on
@@ -425,6 +435,15 @@ export function ModelPicker() {
                     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                       e.preventDefault();
                       menuRows().at(e.key === "ArrowDown" ? 0 : -1)?.focus();
+                    } else if (e.key === "Enter") {
+                      // [1.1.0 V5] An Enter that ends an input method's word is that method's
+                      // (229: WebKit ends the composition first). With nothing typed it picks
+                      // nothing, so a stray Enter loads no model.
+                      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !query) return;
+                      // Not for the button the focus goes back to as the menu closes: the same
+                      // key would press it and open the menu again.
+                      e.preventDefault();
+                      pressFirstMatch();
                     }
                   }}
                   placeholder={MODEL_MENU.filterPlaceholder}
@@ -472,6 +491,7 @@ export function ModelPicker() {
                 {MODEL_MENU.noMatches(query)}
               </p>
               <DropdownMenu.Item
+                data-enter-target
                 onSelect={() =>
                   window.dispatchEvent(
                     new CustomEvent("app:open-models", { detail: { tab: "browse", query } }),
@@ -503,106 +523,123 @@ export function ModelPicker() {
               ? cantOpenReason(o.cantOpenWhy)
               : (friendly(o) ? `${visiblePath(o.label)} · ` : "") + visiblePath(path);
             return (
-              <div key={o.ref} className="flex items-center gap-1 pr-1">
-                <DropdownMenu.Item
-                  onSelect={() => void choose(o.ref)}
-                  // A model this version cannot open is not picked: a pick would stop the model
-                  // that works and fail. The reason is the sentence its page, the chat header and
-                  // its Installed row say, as a tooltip and as the row's description.
-                  disabled={o.cantOpen}
-                  aria-describedby={o.cantOpen ? `${reasonId}-${i}` : undefined}
-                  data-selected={selected ? "true" : undefined}
-                  title={itemTip} // title: shows the whole cut-off name
-                  className={
-                    "flex min-w-0 flex-1 cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted" +
-                    (selected ? " bg-accent/8" : "")
-                  }
-                >
-                  <HardDrive
-                    size={14}
-                    className={`mt-0.5 shrink-0 ${selected ? "text-accent" : "text-fg-muted"}`}
-                    aria-hidden
-                  />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="flex min-w-0 items-baseline gap-1">
-                      <CutName
-                        mark="picker"
-                        full={fullName}
-                        shown={cutName}
-                        className={`min-w-0 flex-1 pr-2 ${selected ? "font-medium" : ""}`}
-                      />
-                      {o.cantOpen && (
-                        <span className="shrink-0 text-xs text-fg-muted">· {CANT_OPEN.picker.short}</span>
-                      )}
-                    </span>
-                    {hasSecondLine && (
-                      <span
-                        data-model-facts
-                        className="mt-0.5 flex min-w-0 items-center gap-1 truncate text-xs text-fg-muted"
-                      >
-                        {headFacts.length > 0 && <span className="shrink-0">{MODEL_MENU.facts(headFacts)}</span>}
-                        {verdict !== null && (
-                          <>
-                            {headFacts.length > 0 && <span aria-hidden>·</span>}
-                            <span className="inline-flex shrink-0 items-center gap-1">
-                              <FitPip verdict={verdict} silent />
-                              <span>{FIT_WORDS[verdict]}</span>
-                            </span>
-                          </>
-                        )}
-                        {hintPart !== null && (
-                          <>
-                            {(headFacts.length > 0 || verdict !== null) && <span aria-hidden>·</span>}
-                            <span className="min-w-0 truncate">{hintPart}</span>
-                          </>
+              <div key={o.ref}>
+                <div className="flex items-center gap-1 pr-1">
+                  <DropdownMenu.Item
+                    data-enter-target
+                    onSelect={() => void choose(o.ref)}
+                    // A model this version cannot open is not picked: a pick would stop the model
+                    // that works and fail. The reason is the sentence its page, the chat header and
+                    // its Installed row say, as a tooltip and as the row's description.
+                    disabled={o.cantOpen}
+                    aria-describedby={o.cantOpen ? `${reasonId}-${i}` : undefined}
+                    data-selected={selected ? "true" : undefined}
+                    title={itemTip} // title: shows the whole cut-off name
+                    className={
+                      "flex min-w-0 flex-1 cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted" +
+                      (selected ? " bg-accent/8" : "")
+                    }
+                  >
+                    <HardDrive
+                      size={14}
+                      className={`mt-0.5 shrink-0 ${selected ? "text-accent" : "text-fg-muted"}`}
+                      aria-hidden
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex min-w-0 items-baseline gap-1">
+                        <CutName
+                          mark="picker"
+                          full={fullName}
+                          shown={cutName}
+                          className={`min-w-0 flex-1 pr-2 ${selected ? "font-medium" : ""}`}
+                        />
+                        {o.cantOpen && (
+                          <span className="shrink-0 text-xs text-fg-muted">· {CANT_OPEN.picker.short}</span>
                         )}
                       </span>
-                    )}
-                    {!o.cantOpen &&
-                      (() => {
-                        const measured = measuredSpeedLine(o.measuredSpeed);
-                        if (!measured) return null;
-                        return (
-                          <span
-                            data-measured-speed
-                            className="mt-0.5 truncate text-xs text-fg-muted"
-                            title={measured.stale ? `${measured.text} · ${MODEL_SPEED.stale}` : measured.text} // title: shows the whole cut-off name
-                          >
-                            {measured.text}
-                            {measured.stale && <> · {MODEL_SPEED.stale}</>}
-                          </span>
-                        );
-                      })()}
-                  </span>
-                  {selected && <Check size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden />}
-                </DropdownMenu.Item>
-                {o.cantOpen && (
-                  <span id={`${reasonId}-${i}`} className="sr-only">
-                    {cantOpenReason(o.cantOpenWhy)}
-                  </span>
-                )}
-                {/* 0.3.0 Voice: a voice model is not picked here; Voice gets it. */}
-                {o.cantOpen && o.cantOpenWhy === "voice" && (
+                      {hasSecondLine && (
+                        <span
+                          data-model-facts
+                          className="mt-0.5 flex min-w-0 items-center gap-1 truncate text-xs text-fg-muted"
+                        >
+                          {headFacts.length > 0 && <span className="shrink-0">{MODEL_MENU.facts(headFacts)}</span>}
+                          {verdict !== null && (
+                            <>
+                              {headFacts.length > 0 && <span aria-hidden>·</span>}
+                              <span className="inline-flex shrink-0 items-center gap-1">
+                                <FitPip verdict={verdict} silent />
+                                <span>{FIT_WORDS[verdict]}</span>
+                              </span>
+                            </>
+                          )}
+                          {hintPart !== null && (
+                            <>
+                              {(headFacts.length > 0 || verdict !== null) && <span aria-hidden>·</span>}
+                              <span className="min-w-0 truncate">{hintPart}</span>
+                            </>
+                          )}
+                        </span>
+                      )}
+                      {!o.cantOpen &&
+                        (() => {
+                          const measured = measuredSpeedLine(o.measuredSpeed);
+                          if (!measured) return null;
+                          return (
+                            <span
+                              data-measured-speed
+                              className="mt-0.5 truncate text-xs text-fg-muted"
+                              title={measured.stale ? `${measured.text} · ${MODEL_SPEED.stale}` : measured.text} // title: shows the whole cut-off name
+                            >
+                              {measured.text}
+                              {measured.stale && <> · {MODEL_SPEED.stale}</>}
+                            </span>
+                          );
+                        })()}
+                    </span>
+                    {selected && <Check size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden />}
+                  </DropdownMenu.Item>
+                  {o.cantOpen && (
+                    <span id={`${reasonId}-${i}`} className="sr-only">
+                      {cantOpenReason(o.cantOpenWhy)}
+                    </span>
+                  )}
+                  {/* 0.3.0 Voice: a voice model is not picked here; Voice gets it. */}
+                  {o.cantOpen && o.cantOpenWhy === "voice" && (
+                    <DropdownMenu.Item
+                      onSelect={openVoiceModels}
+                      aria-label={`${CANT_OPEN.openVoice}: ${entryWords(o)}`}
+                      className="shrink-0 cursor-default rounded-lg px-2 py-1.5 text-xs text-fg-muted underline outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
+                    >
+                      {CANT_OPEN.openVoice}
+                    </DropdownMenu.Item>
+                  )}
+                  <Tip content="Settings for this model">
+                    <DropdownMenu.Item
+                      onSelect={() => {
+                        openingSettings.current = true;
+                        openModelSettings(path);
+                      }}
+                      aria-label={`Settings for this model: ${entryWords(o)}`}
+                      className="shrink-0 cursor-default rounded-lg p-1.5 text-fg-muted outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
+                    >
+                      <Settings2 size={14} aria-hidden />
+                    </DropdownMenu.Item>
+                  </Tip>
+                </div>
+                {/* [1.1.0 V5] The loaded model's row unloads it: a menu item of its own under the row,
+                    as Load a model on a paired computer is. A button inside the model's item could not
+                    be reached with the keyboard (a menu item holds no button), and beside the gear it
+                    would cut the row's lines short. */}
+                {isLoadedNow(runtime, path) && (
                   <DropdownMenu.Item
-                    onSelect={openVoiceModels}
-                    aria-label={`${CANT_OPEN.openVoice}: ${entryWords(o)}`}
-                    className="shrink-0 cursor-default rounded-lg px-2 py-1.5 text-xs text-fg-muted underline outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
+                    onSelect={unload}
+                    aria-label={MODEL_MENU.unloadName(entryWords(o))}
+                    className="flex cursor-default items-center gap-2 rounded-lg py-1 pr-2 pl-8 text-sm text-fg-muted outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
                   >
-                    {CANT_OPEN.openVoice}
+                    <PowerOff size={14} className="shrink-0" aria-hidden />
+                    {MODEL_MENU.unload}
                   </DropdownMenu.Item>
                 )}
-                <Tip content="Settings for this model">
-                  <DropdownMenu.Item
-                    onSelect={() => {
-                      openingSettings.current = true;
-                      openModelSettings(path);
-                    }}
-                    aria-label={`Settings for this model: ${entryWords(o)}`}
-                    className="shrink-0 cursor-default rounded-lg p-1.5 text-fg-muted outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
-                  >
-                    <Settings2 size={14} aria-hidden />
-                  </DropdownMenu.Item>
-                </Tip>
               </div>
             );
           })}
@@ -621,6 +658,7 @@ export function ModelPicker() {
               <div key={o.ref}>
                 <Tip content={o.disabledReason ?? fullName}>
                   <DropdownMenu.Item
+                    data-enter-target
                     onSelect={() => void choose(o.ref)}
                     disabled={disabled}
                     aria-describedby={disabled ? `${reasonId}-computer-${i}` : undefined}
@@ -710,6 +748,7 @@ export function ModelPicker() {
             return (
               <DropdownMenu.Item
                 key={o.ref}
+                data-enter-target
                 onSelect={() => void choose(o.ref)}
                 data-selected={selected ? "true" : undefined}
                 className={
@@ -743,6 +782,7 @@ export function ModelPicker() {
             return (
               <DropdownMenu.Item
                 key={o.ref}
+                data-enter-target
                 onSelect={() => void choose(o.ref)}
                 data-selected={selected ? "true" : undefined}
                 className={
