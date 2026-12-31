@@ -19,7 +19,7 @@ Find it, file it away, and see how it went: search by several words and from the
 
 ### Changed
 - **Deleting a saved prompt asks first.**
-- **Esc with the focus in the side panel closes the panel** and does not stop the reply.
+- **Esc with the focus in the side panel closes the panel** and does not stop the reply. While you edit something there it leaves the edit, and a half-typed new pin is kept.
 - **A persona whose model was removed** still starts, and the app says which model the chat has instead and where that one runs. In place of a model on this computer it takes only another one on this computer, or none until you pick one. Its instructions and tools stay its own.
 
 ### Fixed
@@ -27,6 +27,7 @@ Find it, file it away, and see how it went: search by several words and from the
 - **A branched chat keeps the dates of the messages it copies.**
 - **A key held down** does one thing. Enter no longer picks a model and then answers the question that follows, closes the dialog it opened or sends a persona's words, and Esc no longer closes the side panel and then stops the reply.
 - **The keyboard comes back to the message box** after Export and Repeat on a schedule close.
+- **Tools…** in the message box's "+" menu opens the Tools panel; it closed again at once.
 
 ### Known limits
 - A branched chat copies its replies, so Usage and speed counts those twice.

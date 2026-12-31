@@ -257,6 +257,9 @@ export function Composer(props: {
   const dropped = useDroppedPrograms(chatId, ref, setText, talking);
   const fileInput = useRef<HTMLInputElement>(null);
   const micRef = useRef<HTMLButtonElement>(null);
+  // [1.1.0 V6] What the "+" menu's Tools… does once the menu is gone: the menu gives the focus back
+  // as it closes, and the Tools panel, opened sooner, closed again at that.
+  const afterPlus = useRef<(() => void) | null>(null);
   const boxHasSomething = text !== "" || images.length + documents.length + audios.length + mcpItems.length > 0;
   // Mentions: the picker while an `@` is typed.
   const [picking, setPicking] = useState<{ start: number; query: string } | null>(null);
@@ -1373,6 +1376,13 @@ export function Composer(props: {
                     loadSavedPrompts();
                   }
                 }}
+                onCloseAutoFocus={(e) => {
+                  const next = afterPlus.current;
+                  afterPlus.current = null;
+                  if (!next) return;
+                  e.preventDefault();
+                  next();
+                }}
                 className={`${BOX_CHIP} text-fg-muted hover:text-fg`}
                 contentClassName="max-h-72 overflow-y-auto"
                 trigger={
@@ -1404,7 +1414,7 @@ export function Composer(props: {
                       <MenuItem disabled onSelect={() => undefined}>
                         <span className="text-xs text-fg-muted">{COMPOSER_ACTION_WORDS.skillsOff}</span>
                       </MenuItem>
-                      <MenuItem onSelect={triggerTools}>
+                      <MenuItem onSelect={() => (afterPlus.current = triggerTools)}>
                         <Wrench size={14} className="shrink-0 text-fg-muted" aria-hidden />
                         <span>{COMPOSER_ACTION_WORDS.openTools}</span>
                       </MenuItem>
@@ -1474,7 +1484,7 @@ export function Composer(props: {
                     ))}
                   </MenuSub>
                 )}
-                <MenuItem onSelect={triggerTools}>
+                <MenuItem onSelect={() => (afterPlus.current = triggerTools)}>
                   <Wrench size={14} className="shrink-0 text-fg-muted" aria-hidden />
                   <span>{COMPOSER_ACTION_WORDS.tools}</span>
                 </MenuItem>

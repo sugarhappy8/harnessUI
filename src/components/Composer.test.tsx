@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Popover } from "radix-ui";
 import { render } from "../lib/testing/renderWithUi";
 import { COMPOSE_IMAGES_EVENT } from "../lib/composeImages";
 import type { McpResourceInfo, MentionCheck, MentionHit, MentionInput, MentionSearch } from "../lib/types";
@@ -1096,6 +1097,29 @@ describe("Composer / list and MCP items (0.6.5 B14/C5)", () => {
     expect(ev.defaultPrevented).toBe(true);
     await waitFor(() => expect(screen.queryByRole("listbox", { name: "Actions and prompts" })).toBeNull());
     expect(box.value).toBe("/to");
+  });
+
+  it("Tools… from + leaves the Tools panel open once the menu has closed", async () => {
+    const { useHeader } = await import("../store/header");
+    useHeader.setState({ toolsOpen: false, panelMounted: true });
+    // The panel closes when the keyboard goes elsewhere, as ToolsPanel's popover does.
+    function Panel() {
+      const open = useHeader((h) => h.toolsOpen);
+      return (
+        <Popover.Root open={open} onOpenChange={useHeader.getState().setToolsOpen}>
+          <Popover.Anchor />
+          <Popover.Content aria-label="Tools of this chat" />
+        </Popover.Root>
+      );
+    }
+    render(<Panel />);
+    setup();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Add to this message" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Tools…" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
+    const panel = screen.getByRole("dialog", { name: "Tools of this chat" });
+    expect(panel.contains(document.activeElement)).toBe(true);
   });
 
   it("Tools… from / sets the header store's toolsOpen", async () => {

@@ -16,6 +16,9 @@ export function MenuButton(props: {
   side?: "top" | "bottom" | "left" | "right";
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Runs as the menu, closed, gives the focus back to the button; `preventDefault` keeps it from
+   *  that. What closes when the focus leaves it (a popover) has to open here, not from its row. */
+  onCloseAutoFocus?: (e: Event) => void;
   disabled?: boolean;
   className?: string;
   contentClassName?: string;
@@ -35,7 +38,10 @@ export function MenuButton(props: {
           side={props.side}
           sideOffset={4}
           // [1.1.0 V5] The key that chose a row can still be held as what it opens takes the focus.
-          onCloseAutoFocus={ignoreHeldKeys}
+          onCloseAutoFocus={(e) => {
+            ignoreHeldKeys();
+            props.onCloseAutoFocus?.(e);
+          }}
           className={`${POPUP} min-w-40 ${props.contentClassName ?? ""}`}
         >
           {props.children}
