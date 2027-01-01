@@ -1519,6 +1519,39 @@ pub(crate) fn turn_settings(
     (caps, template)
 }
 
+/// Runs `work` one store call at a time and returns its result with every chat there was after
+/// each call: what an app that quits at that moment would leave behind. `work` may wait for
+/// nothing but the store.
+#[cfg(test)]
+pub(crate) async fn chats_at_each_step<T>(
+    store: &store::Store,
+    work: impl Future<Output = T>,
+) -> (T, Vec<store::Chat>) {
+    use futures_util::FutureExt as _;
+
+    let mut work = std::pin::pin!(work);
+    let mut seen = Vec::new();
+    loop {
+        // The store does one thing at a time. Held here, it cannot answer the next call of
+        // `work`, so `work` stops at that call and what the call did can be looked at.
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let hold = store.change_task(store::ChatId(0), move |_| held.recv().is_ok());
+        assert!(hold.now_or_never().is_none(), "the store is held");
+        let done = work.as_mut().now_or_never();
+        drop(go_on);
+        if let Some(out) = done {
+            return (out, seen);
+        }
+        let all = store::ListChats {
+            include_archived: true,
+            ..Default::default()
+        };
+        for chat in store.list_chats(all).await.expect("list chats") {
+            seen.extend(store.get_chat(chat.id).await.expect("get chat"));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

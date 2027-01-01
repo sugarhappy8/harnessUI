@@ -539,6 +539,8 @@ Other areas add code that reads folders and pins in this release, so C3.2a searc
   - takes the project's default model when it has one, otherwise the model passed in;
   - copies the project's tool choice when it has one;
   - copies the project's folder as the working folder only when its approval row exists.
+
+  *Added after 1.1.0:* `create_chat_in_project_with_tools(project, NewChat, tool_prefs)` does the same with the chat's own tool choice in place of the project's, written in the same insert.
 - **`list_project_chats(project, limit, offset)`** returns a project's chats (not archived), newest first, for "Show all".
 - **Chat fields.** `ChatSummary` gets `project_id` in C3.2a; only the store builds it (chats.rs:334, :381). `Chat` gets `project_id` in C3.3b, because a test in `src-tauri/src/chat.rs` (:971) builds a `Chat` field by field and that file is in C3.3b's chain.
 - **`NewChat` and `ListChats` do not change.** About thirty places build them field by field (`chat.rs:389`, `:414`, `carry_over.rs:85`, `mentions.rs`, `mcp_cmd.rs`, `attachments.rs` and others), so a new field would touch files across the app. A project's chat is made with `create_chat_in_project`, and "Show all" uses `list_project_chats`.
@@ -570,7 +572,7 @@ Further, in C3.3a:
 - **`set_chat_tools`** in a project's chat writes the project's choice instead of `DEFAULT_TOOLS`, and then the chat's own.
 - **`chat_tool_list` does not change.** A chat with no choice of its own follows `DEFAULT_TOOLS` as today, also inside a project. A project's choice reaches a chat only as the copy `create_chat_in_project` makes when the chat is made. So a change to a project's tools never reaches a chat that already exists, and a chat moved into a project keeps what it had, as the dialog's line says.
 - **`carry_added_tools` and `carry_tool_choices`** treat each project's choice like a chat's.
-- **`carry_over`** makes the new chat with `create_chat_in_project` when the old chat has a project, so a continued chat stays in its project. `fill()` (carry_over.rs:103-117) also sets `model_ref` from the old chat, because `create_chat_in_project` would give it the project's default model; the continued chat keeps the model that wrote the summary.
+- **`carry_over`** makes the new chat with `create_chat_in_project` when the old chat has a project, so a continued chat stays in its project. `fill()` (carry_over.rs:103-117) also sets `model_ref` from the old chat, because `create_chat_in_project` would give it the project's default model; the continued chat keeps the model that wrote the summary. *Changed after 1.1.0:* it uses `create_chat_in_project_with_tools` (`create_chat_with_tools` outside a project), so the old chat's tool choice is written with the new chat and not by `fill()`; `fork_chat` does the same. Tests: `the_new_chat_is_never_there_without_the_old_chats_tools`, `a_branch_is_never_there_without_the_old_chats_tools`.
 
 **Pins with three scopes** (C3.2b), in the store and the commands:
 - Every pin command takes either `chatId` or `projectId`, exactly one. With `projectId`, the list holds the project's own pins, and adding makes a project pin. `set_pin_scope` and `pin_message` stay chat-only.

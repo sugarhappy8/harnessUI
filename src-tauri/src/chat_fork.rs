@@ -4,6 +4,8 @@
 //! - Only the main window may invoke `fork_chat`.
 //! - In-memory approvals (`Allow all` / `Full access`), approved folders, and file
 //!   checkpoints are NOT copied to the branched chat.
+//! - The old chat's tool switches are written in the same insert as the branch, so an app that
+//!   quits before the rest is copied never leaves a chat with the usual tools.
 //! - Origin markers (`started_by` such as `"quickAsk"` or `"schedule"`) are cleared so
 //!   the new branch behaves as a normal chat.
 //! - Attachment rows referenced by copied messages are cloned with new ids belonging to
@@ -205,19 +207,12 @@ async fn populate_branch(
     up_to_message_id: store::MessageId,
     path: &[store::Message],
 ) -> AppResult<()> {
-    let mut prefs = serde_json::from_value::<crate::turns::ChatTools>(old.tool_prefs.clone())
-        .unwrap_or_default();
-    prefs.started_by = None;
-    let tool_prefs = serde_json::to_value(prefs)
-        .map_err(|e| AppError::internal(format!("could not serialize tool prefs: {e}")))?;
-
     store
         .update_chat(
             new_id,
             store::ChatPatch {
                 // Keep the original model even if the project default differs.
                 model_ref: Some(old.model_ref.clone()),
-                tool_prefs: Some(tool_prefs),
                 working_folder: Some(old.working_folder.clone()),
                 ..Default::default()
             },
@@ -322,9 +317,18 @@ pub(crate) async fn fork_chat_in_store(
         model_ref: old.model_ref.clone(),
         system_prompt: old.system_prompt.clone(),
     };
+    let mut prefs = serde_json::from_value::<crate::turns::ChatTools>(old.tool_prefs.clone())
+        .unwrap_or_default();
+    prefs.started_by = None;
+    let tool_prefs = serde_json::to_value(prefs)
+        .map_err(|e| AppError::internal(format!("could not serialize tool prefs: {e}")))?;
     let new_id = match old.project_id {
-        Some(project_id) => store.create_chat_in_project(project_id, new_chat).await?,
-        None => store.create_chat(new_chat).await?,
+        Some(project_id) => {
+            store
+                .create_chat_in_project_with_tools(project_id, new_chat, tool_prefs)
+                .await?
+        }
+        None => store.create_chat_with_tools(new_chat, tool_prefs).await?,
     };
 
     match populate_branch(store, &old, new_id, up_to_message_id, &path).await {
@@ -574,6 +578,53 @@ mod tests {
         let chats = chats.expect("list");
         assert_eq!(chats[0].id, forked.id);
         assert!(forked.updated_at > 2_000 && forked.created_at > 2_000);
+    }
+
+    /// A branch has the old chat's tools from the moment there is a branch. Written later, an app
+    /// that quit in between would leave a chat with the usual tools, or its project's, which may
+    /// be more than these.
+    #[tokio::test]
+    async fn a_branch_is_never_there_without_the_old_chats_tools() {
+        for in_project in [false, true] {
+            let (_dir, store) = open_store().await;
+            let new = store::NewChat::default();
+            let old_id = if in_project {
+                let project = store.create_project("Proj".into()).await.expect("project");
+                let more = json!({ "enabled": ["read_file", "run_command"] });
+                store
+                    .set_project_tool_prefs(project.id, more)
+                    .await
+                    .expect("project tools");
+                store.create_chat_in_project(project.id, new).await
+            } else {
+                store.create_chat(new).await
+            }
+            .expect("chat");
+            let patch = store::ChatPatch {
+                tool_prefs: Some(json!({ "enabled": ["read_file"], "startedBy": "quickAsk" })),
+                ..Default::default()
+            };
+            store.update_chat(old_id, patch).await.expect("tools");
+            let question = store
+                .insert_message(message(old_id, None, store::Role::User))
+                .await
+                .expect("question");
+
+            let fork = fork_chat_in_store(&store, old_id, question);
+            let (forked, seen) = crate::chat::chats_at_each_step(&store, fork).await;
+            forked.expect("fork");
+            let tools: Vec<&Value> = seen
+                .iter()
+                .filter(|chat| chat.id != old_id)
+                .map(|chat| &chat.tool_prefs)
+                .collect();
+            assert!(!tools.is_empty(), "the branch was seen being made");
+            let own = json!({ "enabled": ["read_file"] });
+            assert!(
+                tools.iter().all(|t| **t == own),
+                "in a project: {in_project}, {tools:?}"
+            );
+        }
     }
 
     /// [1.1.0 V1] A branch of a branch leaves behind the artifact versions of after its last

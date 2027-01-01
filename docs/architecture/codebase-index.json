@@ -902,8 +902,8 @@
       "purpose": "SQLite persistence actor (WAL mode), schema migrations, backup snapshots, FTS chat search, and OS keychain secrets.",
       "internalDeps": [],
       "fileCount": 30,
-      "prodLines": 17731,
-      "testLines": 14375,
+      "prodLines": 17748,
+      "testLines": 14435,
       "topModules": [
         {
           "path": "crates/store/src/actor.rs",
@@ -1002,8 +1002,8 @@
         },
         {
           "path": "crates/store/src/projects.rs",
-          "prodLines": 604,
-          "testLines": 173
+          "prodLines": 621,
+          "testLines": 233
         },
         {
           "path": "crates/store/src/remix.rs",
@@ -1248,8 +1248,8 @@
         "voice"
       ],
       "fileCount": 262,
-      "prodLines": 130584,
-      "testLines": 121553,
+      "prodLines": 130599,
+      "testLines": 121693,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1278,13 +1278,13 @@
         },
         {
           "path": "src-tauri/src/carry_over.rs",
-          "prodLines": 259,
+          "prodLines": 264,
           "testLines": 2
         },
         {
           "path": "src-tauri/src/chat.rs",
-          "prodLines": 1521,
-          "testLines": 1240
+          "prodLines": 1525,
+          "testLines": 1269
         },
         {
           "path": "src-tauri/src/chat_export.rs",
@@ -1298,8 +1298,8 @@
         },
         {
           "path": "src-tauri/src/chat_fork.rs",
-          "prodLines": 354,
-          "testLines": 656
+          "prodLines": 358,
+          "testLines": 703
         },
         {
           "path": "src-tauri/src/chat_memory.rs",
@@ -1508,8 +1508,8 @@
         },
         {
           "path": "src-tauri/src/pinned.rs",
-          "prodLines": 406,
-          "testLines": 14
+          "prodLines": 408,
+          "testLines": 25
         },
         {
           "path": "src-tauri/src/projects.rs",
@@ -2189,7 +2189,7 @@
     {
       "name": "continue_in_new_chat",
       "file": "src-tauri/src/carry_over.rs",
-      "line": 178,
+      "line": 183,
       "subsystem": "carry_over",
       "registered": true
     },
@@ -2357,7 +2357,7 @@
     {
       "name": "fork_chat",
       "file": "src-tauri/src/chat_fork.rs",
-      "line": 344,
+      "line": 348,
       "subsystem": "chat_fork",
       "registered": true
     },
@@ -3778,49 +3778,49 @@
     {
       "name": "add_pin",
       "file": "src-tauri/src/pinned.rs",
-      "line": 240,
+      "line": 253,
       "subsystem": "pinned",
       "registered": true
     },
     {
       "name": "edit_pin",
       "file": "src-tauri/src/pinned.rs",
-      "line": 314,
+      "line": 327,
       "subsystem": "pinned",
       "registered": true
     },
     {
       "name": "list_pins",
       "file": "src-tauri/src/pinned.rs",
-      "line": 227,
+      "line": 240,
       "subsystem": "pinned",
       "registered": true
     },
     {
       "name": "move_pin",
       "file": "src-tauri/src/pinned.rs",
-      "line": 372,
+      "line": 385,
       "subsystem": "pinned",
       "registered": true
     },
     {
       "name": "pin_message",
       "file": "src-tauri/src/pinned.rs",
-      "line": 294,
+      "line": 307,
       "subsystem": "pinned",
       "registered": true
     },
     {
       "name": "remove_pin",
       "file": "src-tauri/src/pinned.rs",
-      "line": 343,
+      "line": 356,
       "subsystem": "pinned",
       "registered": true
     },
     {
       "name": "set_pin_scope",
       "file": "src-tauri/src/pinned.rs",
-      "line": 401,
+      "line": 414,
       "subsystem": "pinned",
       "registered": true
     },
@@ -8720,17 +8720,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/chat.rs",
+      "language": "rust",
+      "prodLines": 1525,
+      "testLines": 1269,
+      "tier": "over_1000"
+    },
+    {
       "path": "src-tauri/src/hub/compare.rs",
       "language": "rust",
       "prodLines": 1524,
       "testLines": 2,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src-tauri/src/chat.rs",
-      "language": "rust",
-      "prodLines": 1521,
-      "testLines": 1240,
       "tier": "over_1000"
     },
     {

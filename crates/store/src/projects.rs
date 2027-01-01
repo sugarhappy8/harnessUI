@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Store;
-use crate::chats::{ChatSummary, NewChat, ensure_chat};
+use crate::chats::{ChatSummary, NewChat, ensure_chat, tool_prefs_text};
 use crate::error::StoreError;
 use crate::ids::{
     ChatId, JsonColumn, ProjectId, json_text, now_ms, sql_limit, sql_opt_text, update_columns,
@@ -384,10 +384,12 @@ fn remove_project_folder(conn: &mut Connection, id: ProjectId) -> Result<Project
     Ok(project)
 }
 
+/// `tool_prefs` are the chat's own tools; `None` gives it the project's.
 fn create_chat_in_project(
     conn: &mut Connection,
     project_id: ProjectId,
     new: NewChat,
+    tool_prefs: Option<&Value>,
 ) -> Result<ChatId, StoreError> {
     let tx = conn.transaction()?;
     let project = get_project(&tx, project_id)?
@@ -404,7 +406,10 @@ fn create_chat_in_project(
         }
         None => None,
     };
-    let tool_prefs_json = json_text(&project.tool_prefs)?;
+    let tool_prefs_json = match tool_prefs {
+        Some(own) => tool_prefs_text(own)?,
+        None => json_text(&project.tool_prefs)?,
+    };
     let now = now_ms();
     tx.execute(
         "INSERT INTO chats (title, model_ref, system_prompt, tool_prefs, working_folder, \
@@ -574,7 +579,19 @@ impl Store {
         project_id: ProjectId,
         new: NewChat,
     ) -> Result<ChatId, StoreError> {
-        self.call(move |c| create_chat_in_project(c, project_id, new))
+        self.call(move |c| create_chat_in_project(c, project_id, new, None))
+            .await
+    }
+
+    /// [`Store::create_chat_in_project`] with the chat's own `tool_prefs` (a JSON object) in place
+    /// of the project's. They are written with the row, as by [`Store::create_chat_with_tools`].
+    pub async fn create_chat_in_project_with_tools(
+        &self,
+        project_id: ProjectId,
+        new: NewChat,
+        tool_prefs: Value,
+    ) -> Result<ChatId, StoreError> {
+        self.call(move |c| create_chat_in_project(c, project_id, new, Some(&tool_prefs)))
             .await
     }
 
@@ -668,6 +685,66 @@ mod tests {
             .expect("chat");
         let chat = store.get_chat(chat_id).await.expect("get").expect("chat");
         assert_eq!(chat.working_folder, None);
+    }
+
+    /// A chat in a project with tools of its own gets them in the one write that makes it, in
+    /// place of the project's: there is no second write that could fail and leave it with more.
+    /// The rest of what the project gives a new chat stays.
+    #[tokio::test]
+    async fn a_project_chat_with_its_own_tools_is_made_in_one_write() {
+        let store = Store::open_in_memory().expect("open");
+        let p = store.create_project("Book".into()).await.expect("project");
+        store
+            .set_project_tool_prefs(p.id, json!({ "enabled": ["read_file", "run_command"] }))
+            .await
+            .expect("prefs");
+        store
+            .set_project_folder(p.id, "/tmp/book".into())
+            .await
+            .expect("folder");
+        let patch = ProjectPatch {
+            default_model_ref: Some(Some("project-model".into())),
+            ..Default::default()
+        };
+        store.update_project(p.id, patch).await.expect("model");
+        store
+            .call(|c| {
+                c.execute_batch(
+                    "CREATE TRIGGER no_update BEFORE UPDATE ON chats \
+                     BEGIN SELECT RAISE(ABORT, 'no second write'); END;",
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("trigger");
+
+        let new = || NewChat {
+            title: "Chapter".into(),
+            model_ref: Some("own-model".into()),
+            system_prompt: Some("be brief".into()),
+        };
+        let prefs = json!({ "enabled": ["read_file"] });
+        let id = store
+            .create_chat_in_project_with_tools(p.id, new(), prefs.clone())
+            .await
+            .expect("create");
+        let chat = store.get_chat(id).await.expect("get").expect("exists");
+        assert_eq!(chat.tool_prefs, prefs);
+        assert_eq!(chat.project_id, Some(p.id));
+        assert_eq!(chat.title, "Chapter");
+        assert_eq!(chat.system_prompt.as_deref(), Some("be brief"));
+        assert_eq!(chat.model_ref.as_deref(), Some("project-model"));
+        assert_eq!(chat.working_folder.as_deref(), Some("/tmp/book"));
+
+        // A choice that cannot be kept makes no chat at all.
+        for bad in [json!(null), json!([]), json!("all")] {
+            let err = store
+                .create_chat_in_project_with_tools(p.id, new(), bad.clone())
+                .await
+                .expect_err("refused");
+            assert!(matches!(err, StoreError::InvalidInput(_)), "{bad}: {err}");
+        }
+        assert_eq!(store.count_chats(true).await.expect("count"), 1);
     }
 
     #[tokio::test]

@@ -172,6 +172,19 @@ pub(crate) async fn pin_for_test(
         .unwrap();
 }
 
+/// [`pin_for_test`] for a project's own pin.
+#[cfg(test)]
+pub(crate) async fn project_pin_for_test(
+    store: &store::Store,
+    project: store::ProjectId,
+    text: &str,
+) {
+    store
+        .add_project_pin(project, text.to_owned())
+        .await
+        .unwrap();
+}
+
 /// Tells the main window that pins changed: for one chat, or (`None`) for every chat.
 fn tell_window(app: &AppHandle, chat_id: Option<i64>) {
     let _ = app.emit_to(crate::MAIN_WINDOW, CHANGED, chat_id);

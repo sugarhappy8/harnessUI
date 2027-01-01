@@ -10,7 +10,9 @@
 //!   the Stop button stops it and no reply starts in that chat meanwhile.
 //! - The new chat gets the old chat's model, system prompt, tool switches and working folder,
 //!   its own pinned instructions (an "every chat" pin applies to it by itself) and its task.
-//!   Approved folders and Allow all are NOT copied: the new chat asks again.
+//!   Approved folders and Allow all are NOT copied: the new chat asks again. The tool switches
+//!   are written in the same insert as the chat, so an app that quits before the rest is copied
+//!   never leaves a chat with the usual tools.
 //! - The old chat is not changed. A new chat that cannot be finished is deleted, so no
 //!   half-made chat is left.
 
@@ -86,9 +88,18 @@ async fn carry_over(
         model_ref: old.model_ref.clone(),
         system_prompt: old.system_prompt.clone(),
     };
+    // The person starts the new chat, whatever started the old one (a schedule, Quick ask).
+    let mut tool_prefs = old.tool_prefs.clone();
+    if let Some(prefs) = tool_prefs.as_object_mut() {
+        prefs.remove("startedBy");
+    }
     let new = match old.project_id {
-        Some(project_id) => store.create_chat_in_project(project_id, new_chat).await?,
-        None => store.create_chat(new_chat).await?,
+        Some(project_id) => {
+            store
+                .create_chat_in_project_with_tools(project_id, new_chat, tool_prefs)
+                .await?
+        }
+        None => store.create_chat_with_tools(new_chat, tool_prefs).await?,
     };
     match fill(store, old, new, summary).await {
         Ok(()) => store
@@ -108,11 +119,6 @@ async fn fill(
     new: store::ChatId,
     summary: String,
 ) -> AppResult<()> {
-    // The person starts the new chat, whatever started the old one (a schedule, Quick ask).
-    let mut tool_prefs = old.tool_prefs.clone();
-    if let Some(prefs) = tool_prefs.as_object_mut() {
-        prefs.remove("startedBy");
-    }
     store
         .update_chat(
             new,
@@ -120,7 +126,6 @@ async fn fill(
                 // [0.6.5 C3.3b] Keep the model that wrote the summary even if the project's
                 // default model is different.
                 model_ref: Some(old.model_ref.clone()),
-                tool_prefs: Some(tool_prefs),
                 working_folder: Some(old.working_folder.clone()),
                 ..Default::default()
             },
