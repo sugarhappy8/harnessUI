@@ -665,7 +665,7 @@ fn delete_chat(conn: &mut Connection, id: ChatId) -> Result<Vec<String>, StoreEr
 }
 
 /// A chat's `tool_prefs` as stored; refused unless they are a JSON object.
-fn tool_prefs_text(prefs: &Value) -> Result<String, StoreError> {
+pub(crate) fn tool_prefs_text(prefs: &Value) -> Result<String, StoreError> {
     if !prefs.is_object() {
         return Err(StoreError::InvalidInput(
             "tool_prefs must be a JSON object".into(),

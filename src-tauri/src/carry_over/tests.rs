@@ -140,6 +140,47 @@ async fn the_new_chat_was_not_started_by_a_schedule() {
     assert!(prefs.thinking_off, "the switches are kept");
 }
 
+/// The new chat has the old chat's tools from the moment there is a new chat. Written later, an
+/// app that quit in between would leave a chat with the usual tools, or its project's, which may
+/// be more than these.
+#[tokio::test]
+async fn the_new_chat_is_never_there_without_the_old_chats_tools() {
+    for in_project in [false, true] {
+        let store = store::Store::open_in_memory().unwrap();
+        let mut old = old_chat(&store, "Report").await;
+        if in_project {
+            let project = store.create_project("Proj".into()).await.unwrap();
+            let more = json!({ "enabled": ["read_file", "run_command"] });
+            store
+                .set_project_tool_prefs(project.id, more)
+                .await
+                .unwrap();
+            store
+                .set_chat_project(old.id, Some(project.id))
+                .await
+                .unwrap();
+            old = store.get_chat(old.id).await.unwrap().unwrap();
+            assert_eq!(old.project_id, Some(project.id));
+        }
+        old.tool_prefs = json!({ "enabled": ["read_file"], "startedBy": "schedule" });
+
+        let work = carry_over(&store, &old, SUMMARY.into());
+        let (new, seen) = crate::chat::chats_at_each_step(&store, work).await;
+        new.unwrap();
+        let tools: Vec<&serde_json::Value> = seen
+            .iter()
+            .filter(|chat| chat.id != old.id)
+            .map(|chat| &chat.tool_prefs)
+            .collect();
+        assert!(!tools.is_empty(), "the new chat was seen being made");
+        let own = json!({ "enabled": ["read_file"] });
+        assert!(
+            tools.iter().all(|t| **t == own),
+            "in a project: {in_project}, {tools:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_old_chat_is_left_untouched() {
     let store = store::Store::open_in_memory().unwrap();
@@ -166,7 +207,19 @@ async fn the_old_chat_is_left_untouched() {
 async fn a_failure_after_the_chat_is_made_leaves_no_chat() {
     let store = store::Store::open_in_memory().unwrap();
     let mut old = old_chat(&store, "Report").await;
-    // Tool switches must be an object: the store refuses this one once the chat exists.
+    // The project's pin leaves no room for the last of the chat's own, which is found out only
+    // once the new chat exists.
+    for _ in 0..store::MAX_PINS_PER_CHAT {
+        crate::pinned::pin_for_test(&store, old.id, false, "Use metric units.").await;
+    }
+    let project = store.create_project("Proj".into()).await.unwrap();
+    crate::pinned::project_pin_for_test(&store, project.id, "Be polite.").await;
+    old.project_id = Some(project.id);
+    let work = carry_over(&store, &old, SUMMARY.into());
+    let (new, seen) = crate::chat::chats_at_each_step(&store, work).await;
+    assert!(new.is_err());
+    assert!(seen.iter().any(|chat| chat.id != old.id), "it was made");
+    // Tool switches must be an object: with this one the store makes no chat at all.
     old.tool_prefs = json!(5);
     assert!(carry_over(&store, &old, SUMMARY.into()).await.is_err());
     let chats = store
