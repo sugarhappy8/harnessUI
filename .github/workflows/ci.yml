@@ -221,6 +221,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: ${{ matrix.rust-targets }}
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
@@ -296,6 +297,12 @@ jobs:
             cp src-tauri/binaries/llama-fit-params-aarch64-apple-darwin .cache/llama-mac/llama-fit-params
             echo "LLAMA_SERVER_BIN=$PWD/.cache/llama-mac/llama-server" >> "$GITHUB_ENV"
           fi
+      # The Linux job's clippy never sees code built only on macOS, nor code left without a
+      # caller there. After the llama.cpp and Studio steps: the app's build script needs the
+      # bundled programs in src-tauri/binaries.
+      - name: Clippy (macOS)
+        if: runner.os == 'macOS'
+        run: cargo clippy --workspace --all-targets --target ${{ matrix.test-target }} -- -D warnings
       # The browser tool's end-to-end tests run against the runner's Chrome on Windows,
       # which is the only check of its pipe mode there.
       - name: Browser end-to-end tests on (Windows)

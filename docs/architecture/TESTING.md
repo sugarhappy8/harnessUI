@@ -43,6 +43,7 @@ CI runs on pull requests and `main`:
 2. **Architecture & docs checks:** `scripts/docs_test.py`, `scripts/check_architecture.py`, `scripts/check_architecture_test.py`, `scripts/check-net.sh`, `scripts/check-spawn.sh`, `scripts/notices.py --check`.
 3. **Frontend job:** `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 4. **Rust job:** `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, workspace tests.
+5. **Installer builds (Windows, macOS):** workspace tests on each system, `tauri build`, and on macOS the same clippy command, for the code the Linux job does not build.
 
 ## 4. Platform-Specific & Manual Verification Notes
 

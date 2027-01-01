@@ -2870,6 +2870,14 @@ class CiRunsConnectOffline(unittest.TestCase):
         self.assertNotIn("intel-mac:", ci)
         self.assertNotIn("universal-apple-darwin", ci)
 
+    def test_clippy_runs_on_linux_and_on_macos(self):
+        # Two functions with no caller on macOS failed clippy there, unseen while CI ran it on
+        # Linux only. Matched as live lines, so a commented-out step does not count.
+        blocks = job_blocks("ci.yml")
+        self.assertRegex(blocks["checks"], r"\n +- run: cargo clippy --workspace --all-targets -- -D warnings\n")
+        self.assertRegex(blocks["build"], r"\n +if: runner\.os == 'macOS'\n +run: cargo clippy --workspace --all-targets "
+                                          r"--target \$\{\{ matrix\.test-target \}\} -- -D warnings\n")
+
     def test_release_yml_uses_aarch64_dmg_while_keeping_stable_mac_name(self):
         rel = read(".github/workflows/release.yml")
         self.assertIn("STABLE_MAC: harnessUI-universal.dmg", rel)
