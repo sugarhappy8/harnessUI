@@ -52,8 +52,10 @@ fn lookup_network_symbols() -> Option<NetworkSymbols> {
     }
 }
 
-/// Pure helper deciding whether the macOS version supports `WKWebsiteDataStore` proxy
-/// configurations (14.0 and later).
+/// The version rule as a pure function, for tests only: `WKWebsiteDataStore` takes proxy
+/// configurations from macOS 14.0 on. The guard the app runs is `objc2::available!` in
+/// [`configure_default_data_store_proxy`], which reads the running system's version.
+#[cfg(test)]
 pub(crate) fn supports_proxy_for_version(major: u32) -> bool {
     major >= 14
 }

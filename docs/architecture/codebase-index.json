@@ -1248,8 +1248,8 @@
         "voice"
       ],
       "fileCount": 262,
-      "prodLines": 130584,
-      "testLines": 121553,
+      "prodLines": 130585,
+      "testLines": 121557,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1643,7 +1643,7 @@
         },
         {
           "path": "src-tauri/src/webview_net.rs",
-          "prodLines": 378,
+          "prodLines": 381,
           "testLines": 244
         },
         {
@@ -5192,7 +5192,7 @@
     {
       "name": "preview_network_status",
       "file": "src-tauri/src/webview_net.rs",
-      "line": 193,
+      "line": 196,
       "subsystem": "webview_net",
       "registered": true
     }

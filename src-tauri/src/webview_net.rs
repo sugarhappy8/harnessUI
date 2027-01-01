@@ -164,6 +164,9 @@ impl WebviewNet {
 }
 
 /// [0.6.5 E5.3] Loopback proxy URL passed to `WebviewWindowBuilder::proxy_url` on Linux.
+/// Built only there and in tests: Windows takes the proxy as a WebView2 argument and macOS
+/// through [`macos::configure_default_data_store_proxy`].
+#[cfg(any(target_os = "linux", test))]
 pub fn proxy_url_for(port: u16) -> url::Url {
     url::Url::parse(&format!("http://127.0.0.1:{port}")).expect("loopback proxy url is valid")
 }
