@@ -670,6 +670,9 @@ pub fn run() {
             connect::commands::connect_clear_rpc_cache,
             // 0.6.5 Wave 1: pinned chats and start notices.
             chat::set_chat_pinned,
+            // 1.1.0 V1: archived chats, and what the models have written.
+            chat::set_chat_archived,
+            chat::chat_usage_stats,
             start_notice::take_start_notices,
             // 0.6.5 Wave 2: full backup & restore, reply redo & diff.
             backup::format::backup_inspect,

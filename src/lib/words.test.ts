@@ -390,6 +390,19 @@ describe("plain words", () => {
     expect(waitingWords("switch", busy({ chatTurns: 1 }))).toBe("Changes the model when the reply ends");
   });
 
+  it("says unload, not restart, in the D3 question before an unload (1.1.0 V5)", () => {
+    const busy = (b: Partial<ModelBusy>): ModelBusy => ({ chatTurns: 0, modelChecks: 0, otherApps: 0, ...b });
+    expect(busyQuestion(busy({}), "unload")).toBeNull();
+    expect(busyQuestion(busy({ chatTurns: 1 }), "unload")).toBe("A reply is being written. Stop it and unload the model?");
+    expect(busyQuestion(busy({ otherApps: 1 }), "unload")).toBe(
+      "Another app is using the model. Stop its request and unload the model?",
+    );
+    expect(busyQuestion(busy({ pairedComputers: 1 }), "unload")).toBe(
+      "One of your other computers is using the model. Stop its request and unload the model?",
+    );
+    expect(busyQuestion(busy({ modelChecks: 1 }), "unload")).toBe("A model check is running. Stop it and unload the model?");
+  });
+
   it("[0.3.0 F2] the message box of the chat a waiting switch loads says what the header's line says", () => {
     const busy = (b: Partial<ModelBusy>): ModelBusy => ({ chatTurns: 0, modelChecks: 0, otherApps: 0, ...b });
     expect(switchWaitingReason(busy({ chatTurns: 1 }))).toBe("The model changes when the reply ends.");
@@ -2387,6 +2400,17 @@ describe("[0.5.0 B20.3] the shortcut words", () => {
     expect(SHORTCUT_WORDS.talkEnd).toBe("End Talk");
     const all = [...Object.values(SHORTCUT_WORDS.groups), SHORTCUT_WORDS.studioCreate, SHORTCUT_WORDS.voiceClip, SHORTCUT_WORDS.talkEnd];
     for (const text of all) {
+      plain(text);
+      expect(text).not.toMatch(/ctrl|⌘|cmd/i);
+    }
+  });
+
+  // [1.1.0 V7] The chat's two Esc rows: what Esc does with the focus in the chat, and in the panel.
+  it("names the chat's two Esc rows, with no key in them", async () => {
+    const { SHORTCUT_ESC } = await import("./words");
+    expect(SHORTCUT_ESC.stopReply).toBe("Stop the reply and any running tool, with the focus in the chat");
+    expect(SHORTCUT_ESC.closePanel).toBe("Close the panel, with the focus in it");
+    for (const text of Object.values(SHORTCUT_ESC)) {
       plain(text);
       expect(text).not.toMatch(/ctrl|⌘|cmd/i);
     }

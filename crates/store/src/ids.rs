@@ -193,6 +193,35 @@ pub(crate) fn add_contains_ci(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// Adds the SQL function `contains_words_ci(text, words)`: whether `text` holds every one of
+/// `words` (parted by white space) as `contains_ci` would find it, in any order. No words at all
+/// are in every text.
+pub(crate) fn add_contains_words_ci(conn: &Connection) -> rusqlite::Result<()> {
+    conn.create_scalar_function(
+        "contains_words_ci",
+        2,
+        FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_DIRECTONLY,
+        |ctx| {
+            // The words are the same for every row of a search: lower-cased once.
+            let words = ctx.get_or_create_aux(1, |v| -> Result<_, FromSqlError> {
+                Ok(v.as_str()?
+                    .split_whitespace()
+                    .map(lowered)
+                    .collect::<Vec<_>>())
+            })?;
+            Ok(match ctx.get_raw(0) {
+                ValueRef::Null => false,
+                text => {
+                    let text = text.as_str()?;
+                    words.iter().all(|word| find_lowered(text, word).is_some())
+                }
+            })
+        },
+    )
+}
+
 /// Serialises a JSON value to the text stored in a JSON column.
 pub(crate) fn json_text(value: &serde_json::Value) -> Result<String, serde_json::Error> {
     serde_json::to_string(value)
@@ -342,6 +371,26 @@ mod tests {
         assert!(!has(Some("a-b"), "a%b"));
         assert!(has(Some("x"), ""));
         assert!(!has(None, "x"));
+    }
+
+    /// [1.1.0 V1] Every word must be there, in any order and any case; no words are in any text.
+    #[test]
+    fn contains_words_ci_wants_every_word() {
+        let conn = Connection::open_in_memory().expect("open");
+        add_contains_words_ci(&conn).expect("add");
+        let has = |text: Option<&str>, words: &str| -> bool {
+            conn.query_row("SELECT contains_words_ci(?1, ?2)", (text, words), |r| {
+                r.get(0)
+            })
+            .expect("call")
+        };
+        assert!(has(Some("Привет, большой мир"), "МИР привет"));
+        assert!(!has(Some("Привет, большой мир"), "мир кот"));
+        assert!(has(Some("50% off_x"), " \t_X\u{3000}%  "));
+        assert!(!has(Some("a-b"), "a a_b"));
+        assert!(has(Some("x"), ""));
+        assert!(has(Some("x"), "  "));
+        assert!(!has(None, ""));
     }
 
     #[test]

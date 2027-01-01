@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { DropdownMenu, Popover } from "radix-ui";
 import { Ellipsis, Gauge, Loader2, RotateCcw, Settings2, PowerOff } from "lucide-react";
 import * as ipc from "../lib/ipc";
@@ -199,6 +199,13 @@ const QUIET_MORE_BUTTON =
  *  in the header's control height, with a border and the surface, as Thinking's box. */
 const LOAD_BUTTON = `${HEADER_CONTROL} border border-border bg-surface px-2.5`;
 const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop";
+/** [1.1.0 V5] An Enter or Space held down presses nothing on a Model menu's button or rows, or in
+ *  the narrow header's popover: the press that opens the menu repeats on its first row (Reload, or
+ *  Unload), one that picks a row repeats on the button the focus goes back to, and one on the status
+ *  chip repeats on Load, which the popover gives the focus. A new press works at once. */
+function ignoreRepeats(e: KeyboardEvent) {
+  if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+}
 
 /** [0.5.0 B1.1] What the compact status chip shows for the open chat's model. */
 export type CompactStatusKind =
@@ -433,6 +440,7 @@ function StatusChip(props: {
           sideOffset={6}
           aria-label={HEADER.status.title}
           className="enter z-50 rounded-xl border border-border bg-surface p-2 text-sm shadow-pop"
+          onKeyDownCapture={ignoreRepeats}
         >
           <div className="@container w-[36rem] max-w-[calc(100vw-2rem)] space-y-2">
             {isLocal && <Status quiet={props.quiet} />}
@@ -719,7 +727,7 @@ function Status(props: { quiet?: boolean; inBar?: boolean } = {}) {
           <DropdownMenu.Root>
             <Tip content={menuTip}>
               <DropdownMenu.Trigger asChild>
-                <button type="button" aria-label="Model menu" className={menuOnly ? QUIET_MORE_BUTTON : MENU_BUTTON}>
+                <button type="button" aria-label="Model menu" onKeyDown={ignoreRepeats} className={menuOnly ? QUIET_MORE_BUTTON : MENU_BUTTON}>
                 {menuOnly && <Ellipsis size={14} className="shrink-0 @min-[78rem]/header:hidden" aria-hidden />}
                 {/* [0.3.0 C4] No dot of its own: the model chip beside the line has the green dot
                     while its model is ready, and two side by side said one thing twice. */}
@@ -750,7 +758,7 @@ function Status(props: { quiet?: boolean; inBar?: boolean } = {}) {
               </DropdownMenu.Trigger>
             </Tip>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
+              <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST} onKeyDownCapture={ignoreRepeats}>
                 <DropdownMenu.Label className="px-2.5 py-1 text-xs text-fg-muted">
                   <bdi dir="ltr">{visiblePath(runtimeModelText(runtime, modelOptions))}</bdi> · runs on{" "}
                   {backendWords(runtime.backend)}
@@ -969,12 +977,12 @@ function Status(props: { quiet?: boolean; inBar?: boolean } = {}) {
       {runtime.state === "ready" && (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button type="button" aria-label="Model menu" className={QUIET_MORE_BUTTON}>
+            <button type="button" aria-label="Model menu" onKeyDown={ignoreRepeats} className={QUIET_MORE_BUTTON}>
               <Ellipsis size={14} className="shrink-0" aria-hidden />
             </button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
-            <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
+            <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST} onKeyDownCapture={ignoreRepeats}>
               <DropdownMenu.Item className={MENU_ITEM} onSelect={unload}>
                 <PowerOff size={14} aria-hidden />
                 <span className="min-w-0 wrap-anywhere">
@@ -1003,13 +1011,13 @@ function Status(props: { quiet?: boolean; inBar?: boolean } = {}) {
         // width. Reload and Model settings… are that model's, and stay in a chat on it.
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button type="button" aria-label="Model menu" className={MORE_BUTTON}>
+            <button type="button" aria-label="Model menu" onKeyDown={ignoreRepeats} className={MORE_BUTTON}>
               <Ellipsis size={14} className="shrink-0" aria-hidden />
               {words}
             </button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
-            <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
+            <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST} onKeyDownCapture={ignoreRepeats}>
               <DropdownMenu.Item className={MENU_ITEM} onSelect={unload}>
                 <PowerOff size={14} aria-hidden />
                 <span className="min-w-0 wrap-anywhere">

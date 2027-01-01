@@ -3,10 +3,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Copy, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo, SavedPrompt } from "../../lib/types";
-import { SAVED_PROMPT_WORDS } from "../../lib/words";
+import { PERSONA_WORDS, SAVED_PROMPT_WORDS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { isPersonaPrompt } from "../composerActions";
+import { ConfirmDialog } from "../studio/ConfirmDialog";
 import { SMALL_BUTTON } from "../studio/styles";
 import { SavedPromptEditor } from "./SavedPromptEditor";
 import { SettingsCard } from "./SettingsPage";
@@ -20,6 +21,11 @@ export function SavedPrompts() {
   const [loading, setLoading] = useState(true);
   const list = useRef<HTMLUListElement>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // [1.1.0 V6] The question before a delete (kept while its dialog fades out), and where the
+  // keyboard goes when it closes: the row's *Delete*, or the next one once the row is gone.
+  const [asked, setAsked] = useState<{ prompt: SavedPrompt; open: boolean } | null>(null);
+  const after = useRef<HTMLElement | null>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState<{ open: boolean; initial: SavedPrompt | null }>({
     open: false,
     initial: null,
@@ -57,9 +63,16 @@ export function SavedPrompts() {
 
   async function handleDelete(prompt: SavedPrompt) {
     setError(null);
+    const at = prompts.findIndex((p) => p.id === prompt.id);
+    // The row after the one that goes, else the one before.
+    const neighbour = prompts[at + 1] ?? prompts[at - 1];
     try {
       await ipc.deleteSavedPrompt(prompt.id);
       await refresh();
+      after.current =
+        (neighbour && list.current?.querySelector<HTMLElement>(`[data-item="${neighbour.id}"] [data-delete]`)) ||
+        addButton.current;
+      after.current?.focus();
     } catch (err) {
       setError(toErrorInfo(err));
     }
@@ -104,6 +117,7 @@ export function SavedPrompts() {
               <span>{SAVED_PROMPT_WORDS.restoreStarters}</span>
             </button>
             <button
+              ref={addButton}
               type="button"
               onClick={() => setEditing({ open: true, initial: null })}
               className={LINE_BUTTON}
@@ -152,8 +166,12 @@ export function SavedPrompts() {
                     </button>
                     <button
                       type="button"
+                      data-delete
                       aria-label={`${SAVED_PROMPT_WORDS.delete} ${prompt.name}`}
-                      onClick={() => void handleDelete(prompt)}
+                      onClick={(e) => {
+                        after.current = e.currentTarget;
+                        setAsked({ prompt, open: true });
+                      }}
                       className={`inline-flex items-center gap-1 ${SMALL_BUTTON} hover:text-danger`}
                     >
                       <Trash2 size={12} aria-hidden />
@@ -167,6 +185,22 @@ export function SavedPrompts() {
         )}
         <ListMotion list={list} items={prompts.map((p) => p.id)} />
       </SettingsCard>
+      <ConfirmDialog
+        open={asked?.open ?? false}
+        onOpenChange={(open) => {
+          if (!open) setAsked((a) => a && { ...a, open: false });
+        }}
+        title={SAVED_PROMPT_WORDS.deleteConfirm(asked?.prompt.name ?? "")}
+        body={PERSONA_WORDS.deleteBody}
+        cancelLabel={SAVED_PROMPT_WORDS.cancel}
+        actionLabel={SAVED_PROMPT_WORDS.delete}
+        destructive
+        onConfirm={() => asked && void handleDelete(asked.prompt)}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          after.current?.focus();
+        }}
+      />
       <SavedPromptEditor
         open={editing.open}
         initial={editing.initial}

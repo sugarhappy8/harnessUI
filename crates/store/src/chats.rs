@@ -7,7 +7,8 @@
 //! message) is enforced by the agent loop when it builds a request, not by this crate:
 //! content is stored opaque.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
@@ -92,8 +93,9 @@ pub struct Chat {
 /// Input for [`Store::list_chats`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListChats {
-    /// Search text. Matches chat titles (substring) and message text: full-text trigram
-    /// search for 3 or more characters, a plain substring scan for 1–2 characters.
+    /// Search text: the words between its white space, in any order. A chat is found when its
+    /// title holds every word, or one of its messages does. A word is a substring, in any case:
+    /// full-text trigram search for 3 or more characters, a plain check for 1–2 characters.
     pub query: Option<String>,
     /// Maximum rows; 0 means no limit.
     pub limit: u32,
@@ -101,6 +103,9 @@ pub struct ListChats {
     pub offset: u32,
     /// Include archived chats.
     pub include_archived: bool,
+    /// Only archived chats, whatever `include_archived` says (1.1.0 V1).
+    #[serde(default)]
+    pub only_archived: bool,
     /// Only the chats of this project; `None` lists the chats of every project and of none.
     #[serde(default)]
     pub project_id: Option<ProjectId>,
@@ -124,6 +129,9 @@ pub struct ChatSummary {
     pub project_id: Option<ProjectId>,
     /// Optional origin tag from `tool_prefs.startedBy` (`"schedule"` or `"quickAsk"`).
     pub started_by: Option<String>,
+    /// Hidden from the default chat list (1.1.0 V1).
+    #[serde(default)]
+    pub archived: bool,
 }
 
 /// Result of [`Store::messages_after_on_path`] (0.6.5 D6.2).
@@ -333,12 +341,13 @@ pub(crate) fn ensure_message_in_chat(
     }
 }
 
-fn create_chat(conn: &Connection, new: NewChat) -> Result<ChatId, StoreError> {
+fn create_chat(conn: &Connection, new: NewChat, tool_prefs: &Value) -> Result<ChatId, StoreError> {
+    let prefs = tool_prefs_text(tool_prefs)?;
     let now = now_ms();
     conn.execute(
-        "INSERT INTO chats (title, model_ref, system_prompt, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![new.title, new.model_ref, new.system_prompt, now],
+        "INSERT INTO chats (title, model_ref, system_prompt, tool_prefs, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        params![new.title, new.model_ref, new.system_prompt, prefs, now],
     )?;
     Ok(ChatId(conn.last_insert_rowid()))
 }
@@ -357,18 +366,24 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
         .map(|q| q.replace('\0', ""))
         .map(|q| q.trim().to_owned())
         .filter(|q| !q.is_empty());
+    // Which side of the archive to list; `None` is both.
+    let archived = match (req.only_archived, req.include_archived) {
+        (true, _) => Some(true),
+        (false, true) => None,
+        (false, false) => Some(false),
+    };
 
     let Some(query) = query else {
         let mut stmt = conn.prepare_cached(
             "SELECT id, title, updated_at, pinned_at, project_id, \
-             json_extract(tool_prefs, '$.startedBy') FROM chats \
-             WHERE (:all OR archived = 0) AND (:project IS NULL OR project_id = :project) \
+             json_extract(tool_prefs, '$.startedBy'), archived FROM chats \
+             WHERE (:archived IS NULL OR archived = :archived) AND (:project IS NULL OR project_id = :project) \
              ORDER BY (pinned_at IS NULL), pinned_at DESC, updated_at DESC, id DESC \
              LIMIT :limit OFFSET :offset",
         )?;
         let rows = stmt.query_map(
             named_params! {
-                ":all": req.include_archived,
+                ":archived": archived,
                 ":project": req.project_id,
                 ":limit": limit,
                 ":offset": offset,
@@ -382,44 +397,44 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
                     pinned_at: r.get(3)?,
                     project_id: r.get(4)?,
                     started_by: r.get(5)?,
+                    archived: r.get(6)?,
                 })
             },
         )?;
         return Ok(rows.collect::<Result<_, _>>()?);
     };
 
-    // FTS5 trigram matches nothing for fewer than 3 characters, so short queries scan.
-    let hits = if query.chars().count() >= 3 {
+    let (index, rest) = search_words(&query);
+    let hits = if index.is_some() {
         "SELECT m.chat_id AS chat_id, MAX(m.id) AS message_id \
          FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid \
-         WHERE messages_fts MATCH :needle GROUP BY m.chat_id"
+         WHERE messages_fts MATCH :index \
+           AND (:rest = '' OR contains_words_ci(m.search_text, :rest)) \
+         GROUP BY m.chat_id"
     } else {
         "SELECT m.chat_id AS chat_id, MAX(m.id) AS message_id \
-         FROM messages m WHERE contains_ci(m.search_text, :needle) GROUP BY m.chat_id"
-    };
-    let needle = if query.chars().count() >= 3 {
-        fts_phrase(&query)
-    } else {
-        query.clone()
+         FROM messages m \
+         WHERE :index IS NULL AND contains_words_ci(m.search_text, :rest) GROUP BY m.chat_id"
     };
     let sql = format!(
         "WITH hits AS ({hits}) \
          SELECT c.id, c.title, c.updated_at, hm.search_text, c.pinned_at, c.project_id, \
-         json_extract(c.tool_prefs, '$.startedBy') \
+         json_extract(c.tool_prefs, '$.startedBy'), c.archived \
          FROM chats c \
          LEFT JOIN hits h ON h.chat_id = c.id \
          LEFT JOIN messages hm ON hm.id = h.message_id \
-         WHERE (contains_ci(c.title, :query) OR h.chat_id IS NOT NULL) \
-           AND (:all OR c.archived = 0) \
+         WHERE (contains_words_ci(c.title, :query) OR h.chat_id IS NOT NULL) \
+           AND (:archived IS NULL OR c.archived = :archived) \
            AND (:project IS NULL OR c.project_id = :project) \
          ORDER BY c.updated_at DESC, c.id DESC LIMIT :limit OFFSET :offset"
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(
         named_params! {
-            ":needle": needle,
+            ":index": index,
+            ":rest": rest,
             ":query": query,
-            ":all": req.include_archived,
+            ":archived": archived,
             ":project": req.project_id,
             ":limit": limit,
             ":offset": offset,
@@ -430,10 +445,11 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
                 id: r.get(0)?,
                 title: r.get(1)?,
                 updated_at: r.get(2)?,
-                snippet: text.map(|t| snippet(&t, &query)),
+                snippet: text.map(|t| search_snippet(&t, &query)),
                 pinned_at: r.get(4)?,
                 project_id: r.get(5)?,
                 started_by: r.get(6)?,
+                archived: r.get(7)?,
             })
         },
     )?;
@@ -451,6 +467,36 @@ fn count_chats(conn: &Connection, include_archived: bool) -> Result<u64, StoreEr
     Ok(conn.query_row(sql, [], |r| r.get(0))?)
 }
 
+fn count_archived_chats(conn: &Connection) -> Result<u64, StoreError> {
+    let sql = "SELECT count(*) FROM chats WHERE archived = 1";
+    Ok(conn.query_row(sql, [], |r| r.get(0))?)
+}
+
+/// The most words of one search that are looked up in the index: more do not narrow it down, and
+/// each one costs a lookup.
+const MAX_INDEX_WORDS: usize = 32;
+
+/// How `query` is looked for: the FTS5 search for its longest words, and its other words, parted
+/// by a space, that must also be in the messages it finds. A word typed twice, in any case, counts
+/// once.
+///
+/// FTS5 trigram matches nothing for fewer than 3 characters, so shorter words are never in the
+/// index search; `None` is a search of short words only, which scans. With no other words the
+/// text of the messages found is not read at all, which is most of the time a search of a common
+/// word takes.
+fn search_words(query: &str) -> (Option<String>, String) {
+    let mut seen = HashSet::new();
+    let (mut indexed, mut rest): (Vec<&str>, Vec<&str>) = query
+        .split_whitespace()
+        .filter(|word| seen.insert(lowered(word)))
+        .partition(|word| word.chars().count() >= 3);
+    indexed.sort_by_key(|word| Reverse(word.chars().count()));
+    rest.extend(indexed.drain(MAX_INDEX_WORDS.min(indexed.len())..));
+    let phrases: Vec<String> = indexed.iter().map(|word| fts_phrase(word)).collect();
+    let index = (!phrases.is_empty()).then(|| phrases.join(" AND "));
+    (index, rest.join(" "))
+}
+
 /// Quotes user text as one FTS5 phrase, so operators and punctuation are literal.
 fn fts_phrase(query: &str) -> String {
     format!("\"{}\"", query.replace('"', "\"\""))
@@ -463,18 +509,45 @@ fn find_case_insensitive(hay: &str, needle: &str) -> Option<usize> {
 
 /// `text` in lower case, for [`find_lowered`].
 pub(crate) fn lowered(text: &str) -> Vec<char> {
-    text.chars().flat_map(char::to_lowercase).collect()
+    text.chars().flat_map(lowered_char).collect()
+}
+
+/// `c` in lower case, and as one letter with every other one that the FTS5 trigram index takes
+/// for the same: what the index finds, [`find_lowered`] must find too. The index has its own
+/// table for that, with a few letters that `to_lowercase` leaves alone, and it passes over a NUL.
+fn lowered_char(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase().filter(|c| *c != '\0').map(|c| match c {
+        'µ' => 'μ',
+        'ſ' => 's',
+        'ẛ' => 'ṡ',
+        'ς' => 'σ',
+        'ϐ' => 'β',
+        'ϑ' => 'θ',
+        'ϕ' => 'φ',
+        'ϖ' => 'π',
+        'ϰ' => 'κ',
+        'ϱ' => 'ρ',
+        'ϵ' => 'ε',
+        '\u{345}' | '\u{1fbe}' => 'ι',
+        '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
+        c => c,
+    })
 }
 
 /// Byte offset of the first occurrence in `hay`, in any case, of `needle` (from [`lowered`]).
 pub(crate) fn find_lowered(hay: &str, needle: &[char]) -> Option<usize> {
-    if needle.is_empty() {
+    let Some(&first) = needle.first() else {
         return Some(0);
-    }
-    hay.char_indices().map(|(i, _)| i).find(|&i| {
-        let mut rest = hay[i..].chars().flat_map(char::to_lowercase);
+    };
+    let at = hay.char_indices().find(|&(i, c)| {
+        // Most letters are not the first one of `needle`: the plain ones are passed over quickly.
+        if c.is_ascii() && c.to_ascii_lowercase() != first {
+            return false;
+        }
+        let mut rest = hay[i..].chars().flat_map(lowered_char);
         needle.iter().all(|n| rest.next() == Some(*n))
-    })
+    });
+    at.map(|(i, _)| i)
 }
 
 /// Up to about 100 characters of `text` around the first match of `query`, on one line.
@@ -511,6 +584,15 @@ pub(crate) fn snippet(text: &str, query: &str) -> String {
         out.push('…');
     }
     out
+}
+
+/// [`snippet`] for a search of several words: around the whole search when `text` has it as it
+/// was typed, else around the first of its words that `text` has.
+fn search_snippet(text: &str, query: &str) -> String {
+    let around = std::iter::once(query)
+        .chain(query.split_whitespace())
+        .find(|part| find_case_insensitive(text, part).is_some());
+    snippet(text, around.unwrap_or(query))
 }
 
 fn rename_chat(conn: &Connection, id: ChatId, title: String) -> Result<(), StoreError> {
@@ -582,6 +664,16 @@ fn delete_chat(conn: &mut Connection, id: ChatId) -> Result<Vec<String>, StoreEr
     Ok(orphaned)
 }
 
+/// A chat's `tool_prefs` as stored; refused unless they are a JSON object.
+fn tool_prefs_text(prefs: &Value) -> Result<String, StoreError> {
+    if !prefs.is_object() {
+        return Err(StoreError::InvalidInput(
+            "tool_prefs must be a JSON object".into(),
+        ));
+    }
+    Ok(json_text(prefs)?)
+}
+
 fn update_chat(conn: &Connection, id: ChatId, patch: ChatPatch) -> Result<(), StoreError> {
     let mut sets = Vec::new();
     if let Some(v) = patch.model_ref {
@@ -591,12 +683,7 @@ fn update_chat(conn: &Connection, id: ChatId, patch: ChatPatch) -> Result<(), St
         sets.push(("system_prompt", sql_opt_text(v)));
     }
     if let Some(v) = patch.tool_prefs {
-        if !v.is_object() {
-            return Err(StoreError::InvalidInput(
-                "tool_prefs must be a JSON object".into(),
-            ));
-        }
-        sets.push(("tool_prefs", SqlValue::Text(json_text(&v)?)));
+        sets.push(("tool_prefs", SqlValue::Text(tool_prefs_text(&v)?)));
     }
     if let Some(v) = patch.working_folder {
         sets.push(("working_folder", sql_opt_text(v)));
@@ -623,7 +710,13 @@ fn set_leaf(conn: &Connection, chat: ChatId, message: MessageId) -> Result<(), S
     Ok(())
 }
 
-fn insert_message(conn: &mut Connection, new: NewMessage) -> Result<MessageId, StoreError> {
+/// Inserts a message written at `created_at`, or now, and makes it the chat's leaf. The chat is
+/// used now either way.
+fn insert_message(
+    conn: &mut Connection,
+    new: NewMessage,
+    created_at: Option<i64>,
+) -> Result<MessageId, StoreError> {
     let tx = conn.transaction()?;
     ensure_chat(&tx, new.chat_id)?;
     if let Some(parent) = new.parent_id {
@@ -642,7 +735,7 @@ fn insert_message(conn: &mut Connection, new: NewMessage) -> Result<MessageId, S
             new.status,
             new.model_ref,
             new.search_text,
-            now
+            created_at.unwrap_or(now)
         ],
     )?;
     let id = MessageId(tx.last_insert_rowid());
@@ -866,7 +959,18 @@ fn messages_after_on_path(
 impl Store {
     /// Creates a chat and returns its id.
     pub async fn create_chat(&self, new: NewChat) -> Result<ChatId, StoreError> {
-        self.call(move |c| create_chat(c, new)).await
+        self.call(move |c| create_chat(c, new, &Value::Object(Default::default())))
+            .await
+    }
+
+    /// [`Store::create_chat`] with the chat's own `tool_prefs` (a JSON object) from the start: they
+    /// are written with the row, so there is never a chat without them (1.1.0 V6).
+    pub async fn create_chat_with_tools(
+        &self,
+        new: NewChat,
+        tool_prefs: Value,
+    ) -> Result<ChatId, StoreError> {
+        self.call(move |c| create_chat(c, new, &tool_prefs)).await
     }
 
     /// Returns the chat, or `None` if it does not exist.
@@ -884,6 +988,11 @@ impl Store {
     /// chats are counted only when `include_archived`).
     pub async fn count_chats(&self, include_archived: bool) -> Result<u64, StoreError> {
         self.call(move |c| count_chats(c, include_archived)).await
+    }
+
+    /// How many archived chats there are (1.1.0 V1).
+    pub async fn count_archived_chats(&self) -> Result<u64, StoreError> {
+        self.call(|c| count_archived_chats(c)).await
     }
 
     /// Changes a chat's title.
@@ -931,7 +1040,18 @@ impl Store {
 
     /// Inserts a message, makes it the chat's leaf and bumps the chat's `updated_at`.
     pub async fn insert_message(&self, new: NewMessage) -> Result<MessageId, StoreError> {
-        self.call(move |c| insert_message(c, new)).await
+        self.call(move |c| insert_message(c, new, None)).await
+    }
+
+    /// [`Store::insert_message`] for a copy of a message into another chat: the copy keeps
+    /// `created_at`, when the original was written (Unix ms). The chat itself is used now.
+    pub async fn insert_message_copy(
+        &self,
+        new: NewMessage,
+        created_at: i64,
+    ) -> Result<MessageId, StoreError> {
+        self.call(move |c| insert_message(c, new, Some(created_at)))
+            .await
     }
 
     /// Changes the fields set in `patch` (streaming updates, final token counts, errors).
@@ -1100,6 +1220,48 @@ mod tests {
 
     fn ids(path: &[Message]) -> Vec<MessageId> {
         path.iter().map(|m| m.id).collect()
+    }
+
+    /// [1.1.0 V6] The tools come with the chat, in one write: there is no second write that could
+    /// fail and leave a chat with other tools.
+    #[tokio::test]
+    async fn a_chat_with_a_choice_of_tools_is_made_in_one_write() {
+        let store = Store::open_in_memory().expect("open");
+        store
+            .call(|c| {
+                c.execute_batch(
+                    "CREATE TRIGGER no_update BEFORE UPDATE ON chats \
+                     BEGIN SELECT RAISE(ABORT, 'no second write'); END;",
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("trigger");
+        let new = || NewChat {
+            title: "Reviewer".into(),
+            model_ref: Some("qwen3".into()),
+            system_prompt: Some("be brief".into()),
+        };
+        let prefs = json!({ "enabled": [] });
+        let id = store
+            .create_chat_with_tools(new(), prefs.clone())
+            .await
+            .expect("create");
+        let c = store.get_chat(id).await.expect("get").expect("exists");
+        assert_eq!(c.tool_prefs, prefs);
+        assert_eq!(c.title, "Reviewer");
+        assert_eq!(c.model_ref.as_deref(), Some("qwen3"));
+        assert_eq!(c.system_prompt.as_deref(), Some("be brief"));
+
+        // A choice that cannot be kept makes no chat at all.
+        for bad in [json!(null), json!([]), json!("all")] {
+            let err = store
+                .create_chat_with_tools(new(), bad.clone())
+                .await
+                .expect_err("refused");
+            assert!(matches!(err, StoreError::InvalidInput(_)), "{bad}: {err}");
+        }
+        assert_eq!(store.count_chats(true).await.expect("count"), 1);
     }
 
     #[tokio::test]
@@ -1656,6 +1818,572 @@ mod tests {
             assert_eq!(find(Some(projects[1])).await, [chats[1]], "{query:?}");
             assert_eq!(find(None).await, [chats[0], chats[1], outside], "{query:?}");
         }
+    }
+
+    /// The chats a search finds, by id.
+    async fn search(store: &Store, query: &str) -> Vec<ChatId> {
+        listed(
+            store,
+            ListChats {
+                query: Some(query.into()),
+                ..ListChats::default()
+            },
+        )
+        .await
+    }
+
+    /// The chats a request lists, by id.
+    async fn listed(store: &Store, req: ListChats) -> Vec<ChatId> {
+        let mut ids: Vec<ChatId> = store
+            .list_chats(req.clone())
+            .await
+            .unwrap_or_else(|e| panic!("{req:?}: {e}"))
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        ids.sort_by_key(|id| id.0);
+        ids
+    }
+
+    /// A chat titled `title` with one message for each of `texts`.
+    async fn chat_with(store: &Store, title: &str, texts: &[&str]) -> ChatId {
+        let id = chat(store, title).await;
+        let mut parent = None;
+        for text in texts {
+            parent = Some(
+                store
+                    .insert_message(msg(id, parent, Role::User, text))
+                    .await
+                    .expect("message"),
+            );
+        }
+        id
+    }
+
+    /// [1.1.0 V1] The words of a search can be in any order and in different places of one
+    /// message, in any case, and all of them must be there.
+    #[tokio::test]
+    async fn a_search_finds_several_words_in_any_order() {
+        let store = Store::open_in_memory().expect("open");
+        let ferry = chat_with(
+            &store,
+            "Travel",
+            &["Take the ferry from Lisbon to Cacilhas at nine"],
+        )
+        .await;
+        let bus = chat_with(&store, "Travel", &["Take the bus from Lisbon to Porto"]).await;
+
+        assert_eq!(search(&store, "ferry lisbon").await, [ferry]);
+        assert_eq!(search(&store, "cacilhas FERRY").await, [ferry]);
+        assert_eq!(search(&store, "  cacilhas \t\n ferry  ").await, [ferry]);
+        assert_eq!(search(&store, "ferry ferry Ferry").await, [ferry]);
+        assert_eq!(search(&store, "lisbon take").await, [ferry, bus]);
+        assert_eq!(search(&store, "ferry porto").await, []);
+        // Part of a word is enough, as it is for one word.
+        assert_eq!(search(&store, "isbo cilh").await, [ferry]);
+        // The words as they stand in the message are still found.
+        assert_eq!(search(&store, "from Lisbon to Porto").await, [bus]);
+    }
+
+    /// [1.1.0 V1] One message, or the title, holds every word: words spread over two messages,
+    /// or over the title and a message, do not make a match.
+    #[tokio::test]
+    async fn words_spread_over_two_messages_do_not_match() {
+        let store = Store::open_in_memory().expect("open");
+        let id = chat_with(
+            &store,
+            "Autumn trip to Sintra",
+            &["Where is the ferry?", "Go to Lisbon first"],
+        )
+        .await;
+
+        assert_eq!(search(&store, "ferry lisbon").await, []);
+        assert_eq!(search(&store, "sintra ferry").await, []);
+        assert_eq!(search(&store, "re go").await, [], "short words too");
+        assert_eq!(search(&store, "sintra AUTUMN").await, [id]);
+        assert_eq!(search(&store, "to sintra").await, [id], "a short word");
+        let by_title = store
+            .list_chats(ListChats {
+                query: Some("sintra autumn".into()),
+                ..ListChats::default()
+            })
+            .await
+            .expect("title");
+        assert_eq!(by_title[0].snippet, None, "a match in the title only");
+    }
+
+    /// [1.1.0 V1] A word of one or two characters is not in the full-text index, but it must be
+    /// in the message all the same, with a long word beside it or without one.
+    #[tokio::test]
+    async fn short_words_are_checked_too() {
+        let store = Store::open_in_memory().expect("open");
+        let nine = chat_with(&store, "one", &["The ferry leaves AT 9% speed"]).await;
+        let soon = chat_with(&store, "two", &["The ferry leaves soon"]).await;
+        let other = chat_with(&store, "three", &["go to 京 now, at 9%"]).await;
+
+        assert_eq!(search(&store, "ferry").await, [nine, soon]);
+        assert_eq!(search(&store, "ferry at").await, [nine]);
+        assert_eq!(search(&store, "9% ferry").await, [nine]);
+        assert_eq!(search(&store, "ferry go").await, []);
+        assert_eq!(search(&store, "at 9%").await, [nine, other]);
+        assert_eq!(search(&store, "京 GO").await, [other]);
+        assert_eq!(search(&store, "京 xy").await, []);
+    }
+
+    /// [1.1.0 V1] Upper and lower case are the same in every language, an accent is a letter of
+    /// its own as it was, and any white space parts words.
+    #[tokio::test]
+    async fn several_words_in_other_scripts() {
+        let store = Store::open_in_memory().expect("open");
+        let latin = chat_with(&store, "a", &["Die École liegt über dem Fluß"]).await;
+        let cyrillic = chat_with(&store, "b", &["Привет, большой мир"]).await;
+        let tokyo = chat_with(&store, "c", &["明日は東京タワーに行きます"]).await;
+        let title = chat(&store, "Ünter den LINDEN").await;
+
+        assert_eq!(search(&store, "ÜBER école").await, [latin]);
+        assert_eq!(search(&store, "uber ecole").await, []);
+        assert_eq!(search(&store, "мир ПРИВЕТ").await, [cyrillic]);
+        assert_eq!(search(&store, "京タワ 明日は").await, [tokyo]);
+        assert_eq!(search(&store, "行きます\u{3000}東京").await, [tokyo]);
+        assert_eq!(search(&store, "linden ünter").await, [title]);
+    }
+
+    /// [1.1.0 V1] Nothing typed is read as the index's own syntax, or fails.
+    #[tokio::test]
+    async fn search_syntax_in_several_words_is_literal() {
+        let store = Store::open_in_memory().expect("open");
+        let id = chat_with(
+            &store,
+            "a",
+            &["the ferry (slow) said \"yes, NEAR\" -lisbon*"],
+        )
+        .await;
+        chat_with(&store, "b", &["ferry"]).await;
+
+        for literal in [
+            "ferry \"yes,",
+            "ferry (slow)",
+            "near\" ferry",
+            "-lisbon* ferry",
+            "( \" *",
+        ] {
+            assert_eq!(search(&store, literal).await, [id], "{literal}");
+        }
+        for none in [
+            "ferry OR zebra",
+            "ferry NOT zebra",
+            "NEAR(ferry slow)",
+            "search_text : ferry",
+            "ferry*",
+            "^ferry the",
+            "\" \" \"\"\" ferry",
+            "ferry\0 AND zebra",
+        ] {
+            assert_eq!(search(&store, none).await, [], "{none}");
+        }
+    }
+
+    /// [1.1.0 V1] A page of text pasted into the search box is a search of many words, not an
+    /// error.
+    #[tokio::test]
+    async fn a_search_of_thousands_of_words_works() {
+        let store = Store::open_in_memory().expect("open");
+        let mut words: Vec<String> = (0..3000).map(|n| format!("word{n}")).collect();
+        words.extend((0..90).map(|n| n.to_string()));
+        let text = words.join(" ");
+        let id = chat_with(&store, "long", &[&text]).await;
+        words.reverse();
+        assert_eq!(search(&store, &words.join(" ")).await, [id]);
+        words.push("zebra".into());
+        assert_eq!(search(&store, &words.join(" ")).await, []);
+    }
+
+    /// [1.1.0 V1] The index is asked for a few words only, the longest, each of them once; every
+    /// other word is looked for in the messages it finds.
+    #[test]
+    fn the_index_is_asked_for_the_longest_words_only() {
+        let quoted = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|w| format!("\"{w}\"")).collect();
+            Some(words.join(" AND "))
+        };
+        assert_eq!(
+            search_words("the ferry to the ferry at to"),
+            (quoted(&["ferry", "the"]), "to at".to_owned())
+        );
+        assert_eq!(search_words("at 9% at"), (None, "at 9%".to_owned()));
+        assert_eq!(search_words("ferry"), (quoted(&["ferry"]), String::new()));
+
+        // In another case it is the same word, and takes no second place.
+        assert_eq!(
+            search_words("Ferry AT ferry at FERRY ΤΗΣ της"),
+            (quoted(&["Ferry", "ΤΗΣ"]), "AT".to_owned())
+        );
+
+        // 40 words, a letter longer each: the 32 longest go to the index, the rest is checked.
+        let words: Vec<String> = (3..43).map(|n| "x".repeat(n)).collect();
+        let (index, rest) = search_words(&words.join(" "));
+        let index = index.expect("long words");
+        assert_eq!(index.matches(" AND ").count() + 1, MAX_INDEX_WORDS);
+        assert!(index.contains(&format!("\"{}\"", words[8])), "{index}");
+        assert!(!index.contains(&format!("\"{}\"", words[7])), "{index}");
+        let mut others: Vec<&str> = rest.split(' ').collect();
+        others.sort_unstable();
+        assert_eq!(others, words[..8]);
+    }
+
+    /// [1.1.0 V1] A message that lacks only one of the words of a long search, long or short, is
+    /// not found; the one with all of them is.
+    #[tokio::test]
+    async fn a_long_search_misses_a_message_without_one_of_its_words() {
+        let store = Store::open_in_memory().expect("open");
+        let mut words: Vec<String> = (0..60).map(|n| format!("lighthouse{n:02}")).collect();
+        words.extend(["ferry", "tea", "9%"].map(str::to_owned));
+        let all = words.join(" ");
+        let whole = chat_with(&store, "whole", &[&all]).await;
+        for missing in ["ferry", "tea", "9%", "lighthouse59", "lighthouse00"] {
+            let text = all.replace(missing, "-");
+            chat_with(&store, missing, &[&text]).await;
+        }
+        assert_eq!(search(&store, &all).await, [whole]);
+        words.reverse();
+        assert_eq!(search(&store, &words.join("  ")).await, [whole]);
+    }
+
+    /// [1.1.0 V1] A word past the 32 that go to the index is found wherever the index would have
+    /// found it: the letters that only the index takes for one are one there too.
+    #[tokio::test]
+    async fn a_left_over_word_is_found_as_the_index_finds_it() {
+        let long: Vec<String> = (0..MAX_INDEX_WORDS)
+            .map(|n| format!("lighthouse{n:02}"))
+            .collect();
+        for (typed, written) in [
+            ("ΤΗΣ", "της"),
+            ("ΠΩΣ", "πως"),
+            ("πως", "ΠΩΣ"),
+            ("5µs", "5μs"),
+            ("sun", "ſun"),
+            ("ferry", "fer\0ry"),
+        ] {
+            let store = Store::open_in_memory().expect("open");
+            let text = format!("{} {written}", long.join(" "));
+            let id = chat_with(&store, "a", &[&text]).await;
+            for others in [&long[1..], &long[..]] {
+                let query = format!("{} {typed}", others.join(" "));
+                let found = search(&store, &query).await;
+                assert_eq!(found, [id], "{typed} and {} words", others.len());
+            }
+        }
+    }
+
+    /// [1.1.0 V1] The characters up to U+1FFFF but the Chinese and Korean ones and those for
+    /// private use: every letter that has a case is among them.
+    #[tokio::test]
+    async fn letters_that_are_one_in_the_index_are_one_in_the_check() {
+        let letters = ('\0'..='\u{33ff}')
+            .chain('\u{a000}'..='\u{abff}')
+            .chain('\u{f900}'..='\u{1ffff}');
+        check_the_letters_of_the_index(letters.collect()).await;
+    }
+
+    /// [1.1.0 V1] ...and every character there is. For a new version of SQLite or Rust.
+    #[tokio::test]
+    #[ignore = "takes about ten seconds; run with --ignored"]
+    async fn characters_that_are_one_in_the_index_are_one_in_the_check() {
+        check_the_letters_of_the_index(('\0'..=char::MAX).collect()).await;
+    }
+
+    /// Puts `letters` through the index of the bundled SQLite: those it takes for the same one,
+    /// or leaves out, must be the same, or left out, for `find_lowered`.
+    async fn check_the_letters_of_the_index(letters: Vec<char>) {
+        let store = Store::open_in_memory().expect("open");
+        let mut left_out: HashSet<char> = letters.iter().copied().collect();
+        let folded: Vec<(u32, String)> = store
+            .call(move |conn| {
+                let tx = conn.transaction()?;
+                {
+                    // One row for each character, which makes one trigram: "ab" and the character.
+                    let mut add =
+                        tx.prepare("INSERT INTO messages_fts(rowid, search_text) VALUES (?1, ?2)")?;
+                    for c in letters {
+                        add.execute(params![u32::from(c), format!("ab{c}")])?;
+                    }
+                }
+                tx.execute_batch(
+                    "CREATE VIRTUAL TABLE temp.trigrams \
+                     USING fts5vocab('main', 'messages_fts', 'instance')",
+                )?;
+                let mut stmt = tx.prepare("SELECT doc, term FROM temp.trigrams")?;
+                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(rows.collect::<Result<_, _>>()?)
+            })
+            .await
+            .expect("trigrams");
+
+        let mut same: HashMap<String, Vec<char>> = HashMap::new();
+        for (code, trigram) in folded {
+            let c = char::from_u32(code).expect("a character");
+            left_out.remove(&c);
+            same.entry(trigram).or_default().push(c);
+        }
+        assert_eq!(same["abσ"].len(), 3, "{:?}", same["abσ"]);
+
+        let mut missed: Vec<String> = left_out
+            .iter()
+            .filter(|c| find_case_insensitive(&format!("a{c}b"), "ab").is_none())
+            .map(|c| format!("{c:?} is left out"))
+            .collect();
+        for letters in same.values() {
+            for other in &letters[1..] {
+                let (one, other) = (letters[0].to_string(), other.to_string());
+                if find_case_insensitive(&one, &other) != Some(0)
+                    || find_case_insensitive(&other, &one) != Some(0)
+                {
+                    missed.push(format!("{one:?} is {other:?}"));
+                }
+            }
+        }
+        missed.sort_unstable();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    /// [1.1.0 V1] A snippet is cut from the text as it was written, also after letters that take
+    /// more or fewer bytes in lower case.
+    #[test]
+    fn a_snippet_is_cut_right_after_letters_that_change_their_length() {
+        let before = "\u{212A}\u{212B}İẞſ\u{1FBE}\u{0345}Ⱥϐϵẛ".repeat(20);
+        let text = format!("{before} πως {}", "ẞİ".repeat(100));
+        assert_eq!(find_case_insensitive(&text, "ΠΩΣ"), text.find("πως"));
+        let start = before.char_indices().rev().nth(28).expect("long").0;
+        let expected = format!("…{} πως {}…", &before[start..], "ẞİ".repeat(33));
+        assert_eq!(snippet(&text, "ΠΩΣ"), expected);
+        assert_eq!(search_snippet(&text, "zebra ΠΩΣ"), expected);
+    }
+
+    /// [1.1.0 V1] The snippet is of the newest message that holds every word.
+    #[tokio::test]
+    async fn the_snippet_of_several_words_is_of_a_message_with_all_of_them() {
+        let store = Store::open_in_memory().expect("open");
+        chat_with(
+            &store,
+            "a",
+            &[
+                "old: lisbon by ferry",
+                "new: ferry to lisbon",
+                "only the ferry",
+            ],
+        )
+        .await;
+        let hits = store
+            .list_chats(ListChats {
+                query: Some("lisbon ferry".into()),
+                ..ListChats::default()
+            })
+            .await
+            .expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].snippet.as_deref(), Some("new: ferry to lisbon"));
+    }
+
+    /// [1.1.0 V1] The text around the whole search when it stands in the message as typed, else
+    /// around the first word of it.
+    #[test]
+    fn a_search_snippet_is_around_the_whole_text_or_the_first_word() {
+        let pad = "x ".repeat(100);
+        let text = format!("needle {pad}thread {pad}Needle Thread {pad}");
+        let whole = search_snippet(&text, "needle thread");
+        assert!(whole.contains("Needle Thread"), "{whole}");
+        let first = search_snippet(&text, "thread needle");
+        assert!(first.contains("x thread x"), "{first}");
+        assert!(!first.contains("Needle"), "{first}");
+        // A word that is not there is passed over.
+        let second = search_snippet(&text, "zebra thread");
+        assert!(second.contains("x thread x"), "{second}");
+        assert_eq!(search_snippet("short", "zzz yyy"), "short");
+    }
+
+    /// [1.1.0 V1] A copied message keeps the date it was written; the chat it is copied into is
+    /// used now, and shows it, as with any other message.
+    #[tokio::test]
+    async fn a_copied_message_keeps_its_date() {
+        let store = Store::open_in_memory().expect("open");
+        let id = chat(&store, "branch").await;
+        store
+            .call(|conn| Ok(conn.execute("UPDATE chats SET updated_at = 1000", [])?))
+            .await
+            .expect("age the chat");
+        let first = store
+            .insert_message_copy(msg(id, None, Role::User, "old ferry"), 500)
+            .await
+            .expect("copy");
+        let second = store
+            .insert_message_copy(msg(id, Some(first), Role::Assistant, "old reply"), 600)
+            .await
+            .expect("copy");
+        let path = store.current_path(id).await.expect("path");
+        let dates: Vec<_> = path.iter().map(|m| (m.id, m.created_at)).collect();
+        assert_eq!(dates, [(first, 500), (second, 600)]);
+        let chat = store.get_chat(id).await.expect("get").expect("chat");
+        assert!(chat.updated_at > 1000, "{}", chat.updated_at);
+        assert_eq!(search(&store, "ferry").await, [id]);
+        let nowhere = msg(ChatId(999), None, Role::User, "x");
+        assert!(matches!(
+            store.insert_message_copy(nowhere, 1).await,
+            Err(StoreError::NotFound { .. })
+        ));
+    }
+
+    /// Archives (or brings back) a chat.
+    async fn archive(store: &Store, id: ChatId, archived: bool) {
+        store
+            .update_chat(
+                id,
+                ChatPatch {
+                    archived: Some(archived),
+                    ..ChatPatch::default()
+                },
+            )
+            .await
+            .expect("archive");
+    }
+
+    /// [1.1.0 V1] The archived chats can be left out, listed with the others, or listed alone:
+    /// with and without a search, and in a project and out of it.
+    #[tokio::test]
+    async fn archived_chats_are_left_out_included_or_listed_alone() {
+        let store = Store::open_in_memory().expect("open");
+        let project = store
+            .create_project("Book".into())
+            .await
+            .expect("project")
+            .id;
+        // [here, archived] outside the project, then the same inside it.
+        let mut chats = Vec::new();
+        for in_project in [false, true] {
+            for archived in [false, true] {
+                let new = NewChat {
+                    title: "Budget plan".into(),
+                    ..NewChat::default()
+                };
+                let id = if in_project {
+                    store.create_chat_in_project(project, new).await
+                } else {
+                    store.create_chat(new).await
+                }
+                .expect("chat");
+                store
+                    .insert_message(msg(id, None, Role::User, "the zebra costs 9%"))
+                    .await
+                    .expect("message");
+                if archived {
+                    archive(&store, id, true).await;
+                }
+                chats.push(id);
+            }
+        }
+
+        for query in [
+            None,
+            Some("budget"),
+            Some("plan budget"),
+            Some("zebra"),
+            Some("costs zebra 9%"),
+            Some("9%"),
+        ] {
+            let ask = |include_archived, only_archived, project_id| {
+                listed(
+                    &store,
+                    ListChats {
+                        query: query.map(str::to_owned),
+                        include_archived,
+                        only_archived,
+                        project_id,
+                        ..ListChats::default()
+                    },
+                )
+            };
+            let inside = Some(project);
+            assert_eq!(ask(false, false, None).await, [chats[0], chats[2]]);
+            assert_eq!(ask(true, false, None).await, chats, "{query:?}");
+            assert_eq!(ask(false, true, None).await, [chats[1], chats[3]]);
+            assert_eq!(ask(false, false, inside).await, [chats[2]], "{query:?}");
+            assert_eq!(ask(true, false, inside).await, chats[2..], "{query:?}");
+            assert_eq!(ask(false, true, inside).await, [chats[3]], "{query:?}");
+            // Archived only wins over archived too.
+            assert_eq!(ask(true, true, None).await, [chats[1], chats[3]]);
+        }
+        assert_eq!(store.count_chats(false).await.expect("count"), 2);
+        assert_eq!(store.count_archived_chats().await.expect("archived"), 2);
+        store.delete_chat(chats[1]).await.expect("delete");
+        assert_eq!(store.count_archived_chats().await.expect("archived"), 1);
+        archive(&store, chats[3], false).await;
+        assert_eq!(store.count_archived_chats().await.expect("archived"), 0);
+    }
+
+    /// [1.1.0 V1] A request written before `only_archived` reads as one without it.
+    #[test]
+    fn a_list_request_without_only_archived_still_reads() {
+        let old: ListChats =
+            serde_json::from_str(r#"{"query":null,"limit":5,"offset":0,"include_archived":true}"#)
+                .expect("an older request");
+        assert!(old.include_archived);
+        assert!(!old.only_archived);
+    }
+
+    /// [1.1.0 V1] Archiving a chat and bringing it back changes nothing else about it: not when
+    /// it was last used, not its pin, not its project. A chat that is not there is an error.
+    #[tokio::test]
+    async fn archiving_changes_only_the_archive() {
+        let store = Store::open_in_memory().expect("open");
+        let project = store
+            .create_project("Book".into())
+            .await
+            .expect("project")
+            .id;
+        let id = store
+            .create_chat_in_project(project, NewChat::default())
+            .await
+            .expect("chat");
+        store
+            .set_chat_pinned_at(id, true, 5_000)
+            .await
+            .expect("pin");
+        store
+            .call(|conn| Ok(conn.execute("UPDATE chats SET updated_at = 1000", [])?))
+            .await
+            .expect("age the chat");
+        let before = store.get_chat(id).await.expect("get").expect("chat");
+
+        archive(&store, id, true).await;
+        let after = store.get_chat(id).await.expect("get").expect("chat");
+        assert_eq!(
+            after,
+            Chat {
+                archived: true,
+                ..before.clone()
+            }
+        );
+        assert_eq!(after.updated_at, 1000);
+        assert_eq!(after.pinned_at, Some(5_000));
+        archive(&store, id, true).await; // twice is once
+        archive(&store, id, false).await;
+        assert_eq!(store.get_chat(id).await.expect("get"), Some(before));
+
+        let missing = store
+            .update_chat(
+                ChatId(999),
+                ChatPatch {
+                    archived: Some(true),
+                    ..ChatPatch::default()
+                },
+            )
+            .await;
+        assert!(matches!(
+            missing,
+            Err(StoreError::NotFound {
+                what: "chat",
+                id: 999
+            })
+        ));
     }
 
     #[tokio::test]

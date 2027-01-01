@@ -307,18 +307,29 @@ async fn lists_and_calls_tools() {
     assert!(text.len() < 1024 * 1024 + 200, "{}", text.len());
     assert!(text.ends_with("the rest was discarded]"));
 
+    // The SDK hands each notification to its own task, so on a busy computer a step can be
+    // handled after the answer came back; it then finds the call over and is not shown. So
+    // the server holds its answer until the last step has been shown, which this file tells it.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let last_shown = dir.path().join("last-step-shown");
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = lines.clone();
     let mut with_progress = ctx();
-    with_progress.progress = Some(Arc::new(move |line: String| {
-        sink.lock().unwrap().push(line)
+    with_progress.progress = Some(Arc::new({
+        let last_shown = last_shown.clone();
+        move |line: String| {
+            let last = line.starts_with("step 3 ");
+            sink.lock().unwrap().push(line);
+            if last {
+                std::fs::write(&last_shown, "").expect("tells the server");
+            }
+        }
     }));
-    let out = call(&host, "fake__progress", json!({}), with_progress).await;
+    let args = json!({"answer_after": last_shown.to_str().expect("UTF-8 path")});
+    let out = call(&host, "fake__progress", args, with_progress).await;
     assert_eq!(out.joined_text(), "progressed");
-    // The SDK hands each notification to its own task, so the three steps can arrive in
-    // any order; a step lower than one already shown is dropped. What is shown only goes
-    // up. Which steps are shown is not fixed: one handled after the answer came back finds
-    // the call over and is not shown at all.
+    // The three steps can arrive in any order; a step lower than one already shown is
+    // dropped. What is shown only goes up, and the last step is always there.
     let shown = lines.lock().unwrap().clone();
     let steps: Vec<u32> = shown
         .iter()
@@ -329,7 +340,7 @@ async fn lists_and_calls_tools() {
                 .unwrap_or_else(|| panic!("not a step line: {line:?}"))
         })
         .collect();
-    assert!(!steps.is_empty(), "no progress lines");
+    assert_eq!(steps.last(), Some(&3), "{shown:?}");
     assert!(steps.windows(2).all(|w| w[0] < w[1]), "{shown:?}");
     host.shutdown().await;
 }
@@ -874,7 +885,11 @@ mod fake {
             tool("big", "Two megabytes of text", empty()),
             tool("image", "A tiny image", empty()),
             tool("fail", "Always fails", empty()),
-            tool("progress", "Reports progress", empty()),
+            tool(
+                "progress",
+                "Reports progress, and answers once the file `answer_after` exists",
+                json!({"type": "object", "properties": {"answer_after": {"type": "string"}}}),
+            ),
             tool("ask", "Needs input (2026-07-28 only)", empty()),
             tool("crash", "Exits the server with code 7", empty()),
         ]
@@ -968,6 +983,17 @@ mod fake {
                                 )
                                 .await;
                         }
+                    }
+                    if let Some(file) = args.get("answer_after").and_then(Value::as_str) {
+                        // Without the file it answers all the same, and the test says which
+                        // steps were shown.
+                        let file = std::path::Path::new(file);
+                        let shown = async {
+                            while !file.exists() {
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
+                        };
+                        let _ = tokio::time::timeout(Duration::from_secs(10), shown).await;
                     }
                     text("progressed")
                 }

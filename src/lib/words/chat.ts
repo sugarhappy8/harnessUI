@@ -27,6 +27,27 @@ export const SIDEBAR_WORDS = {
   showOlder: "Show older chats",
 } as const;
 
+// [1.1.0 V2] Archiving a chat: the chat list's Archived switch, its row buttons and the chat's More
+// menu, and what the list says while it shows the archived chats.
+export const ARCHIVE_WORDS = {
+  switch: "Archived",
+  archive: "Archive",
+  unarchive: "Unarchive",
+  archiveChat: (title: string) => `Archive ${title}`,
+  unarchiveChat: (title: string) => `Unarchive ${title}`,
+  none: "No archived chats.",
+  noMatch: "No archived chats match.",
+  /** The chat list when every chat is archived: it has chats, under the switch. */
+  allArchived: "All chats are archived.",
+  searchLabel: "Search archived chats",
+  /** The search box's placeholder in the archived view, with their number when there are some and
+   *  it is known. It is shorter than the other view's, to fit the box. */
+  search: (total: number | null, mac: boolean) =>
+    !total
+      ? `Search archived (${shortcut("Mod+K", mac)})`
+      : `Search ${count(total)} archived (${shortcut("Mod+K", mac)})`,
+} as const;
+
 // 0.6.5 (E2.1, E2.5): the delete question in the chat list.
 export const DELETE_CHAT = {
   title: "Delete this chat?",
@@ -405,6 +426,14 @@ export const SHORTCUT_WORDS = {
   talkEnd: "End Talk",
 } as const;
 
+// [1.1.0 V7] The chat's Esc, as the sheet's two rows: with the focus in the chat it stops the reply,
+// and with the focus in the panel beside the chat it closes the panel (App.tsx, Workbench.tsx). The
+// sheet writes the key itself (shortcutKeys()).
+export const SHORTCUT_ESC = {
+  stopReply: "Stop the reply and any running tool, with the focus in the chat",
+  closePanel: "Close the panel, with the focus in it",
+} as const;
+
 // 0.5.0 (E1.2): Settings → General → Text size, and the zoom keys in the Shortcuts dialog. E1.1
 // wrote `keys`, the words of the sheet's three rows; E1.2 adds the Settings words to this block.
 // The sheet writes the keys themselves with shortcutKeys() (src/lib/shortcut.ts), so none of
@@ -688,8 +717,28 @@ export const SAVED_PROMPT_WORDS = {
   mcpArgsPreview: "Preview",
   badBrace: "An opening brace { needs a matching } with 1 to 30 letters, digits or spaces. Write {{ for a literal brace.",
   tooManyBlanks: "A saved prompt can have at most 5 blanks.",
-  modelGone: "That model is no longer available. Edit the saved prompt to pick another model.",
   tooLongForModel: "That attached item is too long for this model's memory.",
+} as const;
+
+// [1.1.0 V6] Deleting a saved prompt, and personas in the "+" menu and when they start.
+export const PERSONA_WORDS = {
+  /** Under the title of the question before a prompt is deleted (SAVED_PROMPT_WORDS.deleteConfirm). */
+  deleteBody: "It is removed from your saved prompts. This cannot be undone.",
+  /** The "+" menu's list of personas, and the line in it when there is none. */
+  menu: "Start a persona",
+  none: "No personas yet. Make one in Settings, Saved prompts.",
+  /** A persona's chat starts also when its model is gone or cannot be opened; then it says so. With
+   *  a gone one it names the `model` its chat has instead, null for none, and `where` that runs when
+   *  not on this computer. Another chat may be on screen by then, so "its new chat". */
+  modelGone: (name: string, model: string | null, where: "network" | "cloud" | null = null) => {
+    const runs = { network: ", which runs on your network", cloud: ", which runs in the cloud" };
+    const now = model === null ? "has no model yet" : `uses ${model}${where ? runs[where] : ""}`;
+    return `The model of “${name}” is no longer available, so its new chat ${now}.`;
+  },
+  modelGoneNext: "Edit the saved prompt to pick another model.",
+  modelNoneNext: "Pick a model in the new chat, or edit the saved prompt.",
+  modelCantOpen: (name: string) => `This version can't open the model of “${name}” yet.`,
+  modelCantOpenNext: "Pick another model for this chat, or edit the saved prompt.",
 } as const;
 
 // [0.6.5 C3] Projects.
@@ -969,6 +1018,12 @@ export const COMPARE_ANSWERS = {
   compareModelsTab: "Compare models",
 } as const;
 
+// [1.1.0 V7] A Compare answer's reasoning, folded above the answer. Its line says "Thinking…" while
+// only the reasoning has come, and THINKING_HEADER.thinking ("Thinking") once the answer's words have.
+export const COMPARE_REASONING = {
+  thinkingNow: "Thinking…",
+} as const;
+
 /** [0.7.0 C14] Scheduled tasks (while harnessUI is open). */
 export const SCHEDULES = {
   menuItem: "Repeat on a schedule…",
@@ -1091,9 +1146,13 @@ export const COMMAND_PALETTE = {
   placeholder: "Search models, chats, settings, or actions…",
   clear: "Clear search",
   empty: "Nothing matches that search.",
+  /** [1.1.0 V4] In place of `empty` while the chats are still being searched. */
+  searching: "Searching your chats…",
+  searchFailed: "Your chats could not be searched. Only the titles of recent ones are matched.",
   groups: {
     actions: "Actions",
     models: "Switch model",
+    personas: PERSONA_WORDS.menu,
     chats: "Recent chats",
     settings: "Settings",
   },
@@ -1102,6 +1161,19 @@ export const COMMAND_PALETTE = {
     computer: "My computer",
     network: "Local network",
     online: "Online",
+  },
+  /** [1.1.0 V4] The heading over the chats a search found, in place of the recent ones. */
+  foundChats: "Chats",
+  /** [1.1.0 V4] The actions on the open chat. Export, Repeat and Branch have the names they have in
+   *  the chat; "Archive" alone would not say what. */
+  chat: {
+    exportDetail: "Save it as Markdown, a web page or a PDF",
+    repeatDetail: "Send a prompt by itself at a time you choose",
+    branchDetail: "Go on in a new chat from the last finished reply",
+    archive: "Archive this chat",
+    archiveDetail: "Take it out of the chat list and keep it under Archived",
+    unarchive: "Unarchive this chat",
+    unarchiveDetail: "Put it back in the chat list",
   },
   active: "Current",
   hint: "Use ↑ ↓ to move, Enter to run, Esc to close",

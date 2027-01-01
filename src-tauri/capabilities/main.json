@@ -354,6 +354,8 @@
     "allow-connect-list-engines",
     "allow-connect-clear-rpc-cache",
     "allow-set-chat-pinned",
+    "allow-set-chat-archived",
+    "allow-chat-usage-stats",
     "allow-take-start-notices",
     "allow-backup-inspect",
     "allow-backup-overview",

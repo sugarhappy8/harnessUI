@@ -79,6 +79,9 @@ returns a finished Vulkan vs ROCm report (`done`), with multi-engine measured sp
 model picker and Installed rows.
 `?talklive=1` (0.6.0 D7.3) opens Talk in the `hearing` phase with live partial words shown muted
 under the circle (`Words heard so far`).
+`?compare=reasoning` (1.1.0 V7) gives Compare answers a first column with its reasoning and its words,
+and a second with only its reasoning so far (`mock/compare.ts`). `shoot.mjs --only 'v7-*'` shoots the sheet
+at the three sizes; at 720 x 480 it scrolls to the second column.
 `?connect=sharing|paired|unreachable|busy|blocked|window|pair-request` (0.6.0 CN1) exercises
 Settings → My computers, the model menu's *My computers* group (including remote model load),
 the chat header computer chip, the host *Using* bar + *Used by* status indicator, the blocked
@@ -125,10 +128,21 @@ The chat list (0.5.0, A6): `?chats=734` makes the mock hold that many chats, the
 then older made-up ones (at most 5000). The sidebar asks for its first 500 and says "Search 734
 chats" in the search box; because the list came back full, it ends with *Show older chats*, which
 adds 200 a press. The mock's `list_chats` slices to the `limit` the page sends (500 when none) and
-`count_chats` answers how many it holds. A full page gets no row when the total says that it holds every
+`count_chats` answers how many it holds. Archiving a chat (1.1.0) lasts until the page is loaded again:
+both leave archived chats out, or answer with those alone when the page asks. A full page gets no row when the total says that it holds every
 chat: `?chats=500` has none, and `?chats=700` loses its row at the first press. `shoot.mjs --only
 'a6-*'` shoots it: the end of the list as Windows and as a Mac, and the list after two presses,
 when the row is gone.
+
+A search in the chats (1.1.0), from the list's box or the command palette (Ctrl+P), looks in the
+titles and in the messages of the chats named above. `?chatsearch=slow` answers it after three
+seconds and `?chatsearch=fail` with an error. `shoot.mjs --only 'v4-*'` shoots the palette at the
+three sizes: the open chat's actions, what a search finds, the search under way and failed, the
+personas (`?personas=1`) and the dialogs it opens.
+
+Studio's engine (1.1.0): `?engine=missing|partial|downloading|unpacking` draws the Windows engine
+pack in that state (30 MB to download), which a Mac never has; Cancel in the preview ends the
+download with no error.
 
 Reading aloud (0.3.0): a finished reply's *Read aloud* speaks it a piece at a time; the flags
 are under Voice's states below (`&speak=`, `&readaloud=1`, `&voiceengine=processor`).
@@ -421,6 +435,31 @@ the card at the top of the page, as it opens (`e83-browser-old-1200`, `-1024`, `
 download held (`e83-browser-downloading-*`), once it is done (`e83-browser-done-*`) and with the
 current build (`e83-browser-current-*`), at 1200x800, 1024x768 and 720x480: `--only 'e83-*'`. A
 build without the button (a "before" run) shows its own paragraph about the newer build instead.
+
+## Usage and speed (1.1.0)
+
+*Settings → Diagnostics → Usage and speed* counts what the models have written. The mock answers more
+models the further back it looks: three in the last 30 days, five for all time (one that recorded no
+numbers, and the replies that name no model). `?usage=many` adds eighteen deleted models, more than
+the table's box holds, `?usage=none` has nothing recorded, `?usage=slow` counts for four seconds each
+time and `?usage=fail` cannot count. The `v3-*` screens of `shoot.mjs` take the card at 1200x800,
+1024x768 and 720x480 (`--only 'v3-*'`): as it opens (`v3-usage`), all time (`v3-all`), and with each flag
+(`v3-many`, `v3-none`, `v3-slow`, `v3-fail`). With `--strict` a screen fails when the page scrolls
+sideways, the table is wider than its card or higher than the page, or many models do not scroll in
+their box.
+
+## Archive in the chat list (1.1.0)
+
+A chat row's actions and the header's More menu archive a chat, and the chat list's **Archived** switch
+shows the archived ones. The `v2-*` screens of `shoot.mjs` take these at 1200x800, 1024x768 and
+720x480 (`--only 'v2-*'`): a row's actions with Archive (`v2-row`; `v2-project-row` with `?projects=1`,
+where a row has five buttons), the More menu (`v2-more`, and `v2-archived-more` for an archived chat,
+with Unarchive), the switch once a chat is archived (`v2-switch`), the list with every chat
+archived (`v2-all-archived`), and the archived view: the list (`v2-archived`), a row's Unarchive
+(`v2-archived-row`), a search (`v2-archived-search`) and none left (`v2-archived-empty`). Each screen
+archives through the page's own buttons. With `--strict` a screen fails when the switch or a row's
+actions are cut off, a row's actions cover its title, the search box's hint is cut off, the list with
+every chat archived does not say so, or, after a row went, the focus is not where it should be.
 
 ## Run it
 

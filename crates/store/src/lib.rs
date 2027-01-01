@@ -18,6 +18,7 @@ mod actor;
 mod artifacts;
 mod audit;
 mod books;
+mod chat_usage;
 mod chats;
 mod config;
 pub mod copy;
@@ -58,6 +59,7 @@ pub use books::{
     BookState, ChapterState, FinishedVoiceBookChapter, PartState, PronunciationRule,
     VoiceBookChapterRow, VoiceBookFull, VoiceBookPartRow, VoiceBookRow,
 };
+pub use chat_usage::{ChatUsageStats, ModelUsage};
 pub use chats::{
     Chat, ChatPatch, ChatSummary, ListChats, Message, MessagePatch, MessageStatus, MessagesAfter,
     NewChat, NewMessage, Role,

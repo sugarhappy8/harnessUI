@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Boxes, Command, Eye, FolderPlus, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil, X } from "lucide-react";
+import { Archive, ArchiveRestore, Boxes, Command, Eye, FolderPlus, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil, X } from "lucide-react";
 import { AlertDialog } from "radix-ui";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { useDownloads } from "../store/downloads";
@@ -12,6 +12,7 @@ import * as ipc from "../lib/ipc";
 import type { ChatSummary } from "../lib/types";
 import { isMac } from "../lib/shortcut";
 import {
+  ARCHIVE_WORDS,
   CHAT_GROUP_WORDS,
   COMMAND_PALETTE,
   DELETE_CHAT,
@@ -37,6 +38,7 @@ import { ProjectList } from "./ProjectList";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
 import { ICON_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
+import { SwitchField } from "./ui/SwitchField";
 import { Tip } from "./ui/Tip";
 
 /** [0.3.0 C4] A button of the sidebar's top row (Models, Studio, Settings, and any section added
@@ -79,8 +81,12 @@ const CURRENT_ROW = "row-lit";
 const ROW_ACTIONS =
   "pointer-events-none absolute inset-y-0 right-0 flex items-center opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
 /** The room the chat's own button leaves for them, only while they show: at rest a title has
- *  the whole row. Three 28px icon buttons (Pin, Rename, Delete) take 5.25rem (`pr-21`). */
-const ROW_ACTIONS_ROOM = "group-hover:pr-21 group-focus-within:pr-21 [@media(hover:none)]:pr-21";
+ *  the whole row. [1.1.0 V2] Four 28px icon buttons (Pin, Rename, Archive, Delete) take 7rem
+ *  (`pr-28`). */
+const ROW_ACTIONS_ROOM = "group-hover:pr-28 group-focus-within:pr-28 [@media(hover:none)]:pr-28";
+
+/** [1.1.0 V2] The archived list before it is read. */
+const NO_CHATS: ChatSummary[] = [];
 
 /** [0.8.5] Compact 1-click launcher for the floating Hands Free pill with live active dot. */
 function HandsFreeLaunchButton(props: { onError: (e: unknown) => void }) {
@@ -178,6 +184,13 @@ export function Sidebar(props: {
     chats,
     chatLimit,
     chatTotal,
+    showArchived,
+    archivedChats,
+    archivedLimit,
+    archivedTotal,
+    setShowArchived,
+    setChatArchived,
+    refreshArchivedTotal,
     activeChatId,
     search,
     setSearch,
@@ -189,6 +202,15 @@ export function Sidebar(props: {
     deleteChat,
     showError,
   } = useApp();
+  // [1.1.0 V2] The chats of the side shown (the archived view is a list of its own), how many the
+  // list asked for, and how many there are of that kind.
+  const listed = showArchived ? (archivedChats ?? NO_CHATS) : chats;
+  const limit = showArchived ? archivedLimit : chatLimit;
+  const total = showArchived ? archivedTotal : chatTotal;
+  // Read here, when the chats change: the switch is offered only while there are archived chats.
+  useEffect(() => {
+    void refreshArchivedTotal();
+  }, [chats, showArchived, refreshArchivedTotal]);
   // [0.0.7 P6] Which chat's reply runs, and which chats wait for an approval: their cards are
   // drawn in their own chat only, so the list marks them.
   const turnChat = useApp(turnChatId);
@@ -230,6 +252,11 @@ export function Sidebar(props: {
   /** A chat's own button. */
   const rowButton = (chatId: number) => inChats(`[data-chat-row="${chatId}"]`);
   const newChatRef = useRef<HTMLButtonElement>(null);
+  const archivedSwitch = useRef<HTMLDivElement>(null);
+  /** [1.1.0 V2] Where the focus goes when no row is left to take it: New chat, or, in the archived
+   *  view, the switch that goes back to the chats. */
+  const emptyFocus = () =>
+    (showArchived ? archivedSwitch.current?.querySelector<HTMLElement>('[role="switch"]') : null) ?? newChatRef.current;
   // [0.6.5 B13.4] Keep focus on a chat's Pin/Unpin button when pinning moves the row to/from Pinned.
   const focusPinId = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -240,7 +267,60 @@ export function Sidebar(props: {
     if (pin) pin.focus();
     // Unpinned, a chat of a folded project is in no list.
     else if (!document.activeElement || document.activeElement === document.body) newChatRef.current?.focus();
-  }, [chats]);
+  }, [chats, archivedChats]);
+  // [1.1.0 V2] A row that was archived (or unarchived) goes when the lists are read: the focus then
+  // goes to the row that followed it, else the one before it, never to the page. A project's full
+  // list is kept apart (ProjectList), so its changes are watched too.
+  useProjects((s) => s.allChatsByProject);
+  const afterArchive = useRef<{ row: string; next: string[] } | null>(null);
+  useLayoutEffect(() => {
+    const pending = afterArchive.current;
+    if (!pending || inChats(`[data-row-key="${pending.row}"]`)) return;
+    afterArchive.current = null;
+    // A person who went elsewhere meanwhile stays there.
+    const on = document.activeElement;
+    if (on && on !== document.body && on.isConnected) return;
+    const next = pending.next.map((key) => inChats(`[data-row-key="${key}"]`)).find((el) => el !== null);
+    (next ?? emptyFocus())?.focus();
+  });
+  /** [1.1.0 V2] Archives a row's chat, or brings it back. */
+  function archiveChat(c: ChatSummary, rowKey: string) {
+    const rows = Array.from(navRef.current?.querySelectorAll<HTMLElement>("[data-row-key]") ?? []).filter(
+      (el) => !el.closest("[inert]"),
+    );
+    const at = rows.findIndex((el) => el.dataset.rowKey === rowKey);
+    afterArchive.current = {
+      row: rowKey,
+      // The rows after it, then those before it, nearest first. A chat can have two rows.
+      next: [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0)).reverse()]
+        .filter((el) => el.dataset.chatRow !== String(c.id))
+        .map((el) => el.dataset.rowKey ?? ""),
+    };
+    setChatArchived(c.id, !showArchived).catch((e: unknown) => {
+      afterArchive.current = null;
+      fail(e);
+    });
+  }
+  // [1.1.0 V2] When the list turns to the other side of the archive, what was on the side left goes
+  // with it. A title box is dropped: its onBlur does not run for a box taken off the page, so it
+  // would come back half typed. A row that has the focus when the view is left from elsewhere (New
+  // chat by its key) hands it to the message box, never to the page. The store is heard before the
+  // list is drawn again, while that row is still there.
+  useEffect(
+    () =>
+      useApp.subscribe((s, before) => {
+        if (s.showArchived === before.showArchived) return;
+        const inList = navRef.current?.contains(document.activeElement);
+        setEditing(null);
+        if (s.showArchived || !inList) return;
+        requestAnimationFrame(() => {
+          if (!document.activeElement || document.activeElement === document.body) {
+            window.dispatchEvent(new Event("app:focus-input"));
+          }
+        });
+      }),
+    [],
+  );
   // [0.6.5 E2.5] Show the upgrade-copies line in the delete dialog only when upgrade copies exist.
   useEffect(() => {
     if (confirmDelete === null || typeof ipc.appInfo !== "function") return;
@@ -281,7 +361,7 @@ export function Sidebar(props: {
   // the list was last drawn with it.
   const olderRow = useRef<HTMLButtonElement>(null);
   const olderHadFocus = useRef(false);
-  const chatsDrawn = useRef(chats.length);
+  const chatsDrawn = useRef(listed.length);
   useLayoutEffect(() => {
     const row = olderRow.current;
     if (row) {
@@ -290,17 +370,16 @@ export function Sidebar(props: {
       olderHadFocus.current = false;
       // Only when the focus fell to the page: a person who went elsewhere meanwhile stays there.
       const onPage = !document.activeElement || document.activeElement === document.body;
-      const next = chats[chatsDrawn.current] ?? chats[chats.length - 1];
+      const next = listed[chatsDrawn.current] ?? listed[listed.length - 1];
       if (onPage && next) rowButton(next.id)?.focus();
     }
-    chatsDrawn.current = chats.length;
+    chatsDrawn.current = listed.length;
   });
-  // [0.5.0 A6] Whether the list ends with *Show older chats*: it asked for `chatLimit` chats and
-  // got that many, so there may be older ones, unless the total (read with the list) says it holds
+  // [0.5.0 A6] Whether the list ends with *Show older chats*: it asked for `limit` chats and got
+  // that many, so there may be older ones, unless the total (read with the list) says it holds
   // every chat. Not while searching (the list is then what the search found); a search of only
   // spaces is none, as the store reads it.
-  const offerOlder =
-    !search.trim() && chats.length === chatLimit && (chatTotal === null || chatTotal > chats.length);
+  const offerOlder = !search.trim() && listed.length === limit && (total === null || total > listed.length);
 
   useEffect(() => {
     function onFocusSearch() {
@@ -315,15 +394,15 @@ export function Sidebar(props: {
   const projectNames = new Map(projects.map((p) => [p.id, visiblePath(p.name)]));
   const hasProjects = projects.length > 0;
   const actionsRoom = hasProjects
-    ? "group-hover:pr-24 group-focus-within:pr-24 [@media(hover:none)]:pr-24"
+    ? "group-hover:pr-30 group-focus-within:pr-30 [@media(hover:none)]:pr-30"
     : ROW_ACTIONS_ROOM;
 
   const searching = search.trim().length > 0;
   // Outside search: Pinned holds every pinned chat (including project chats), while day/month
-  // groups below hold only chats that do not belong to a project. Inside search: one flat list.
-  const listChats = searching
-    ? chats
-    : chats.filter((c) => c.pinnedAt != null || c.projectId == null);
+  // groups below hold only chats that do not belong to a project. Inside search, and among the
+  // archived chats: one flat list.
+  const flat = searching || showArchived;
+  const listChats = flat ? listed : listed.filter((c) => c.pinnedAt != null || c.projectId == null);
 
   function renderChatRow(c: ChatSummary, keyPrefix = "") {
     // The open chat is the current page only while the chat is shown: while Studio is,
@@ -331,7 +410,7 @@ export function Sidebar(props: {
     const current = c.id === activeChatId && !studioShown && !voiceShown;
     const pinned = c.pinnedAt != null;
     const rowKey = `${keyPrefix}${c.id}`;
-    const searchProjectName = searching && c.projectId != null ? projectNames.get(c.projectId) : undefined;
+    const searchProjectName = flat && c.projectId != null ? projectNames.get(c.projectId) : undefined;
     return (
       <li key={rowKey} data-item={rowKey} className="group">
         {editing === rowKey ? (
@@ -459,6 +538,19 @@ export function Sidebar(props: {
                 }}
               >
                 <Pencil size={13} aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label={showArchived ? ARCHIVE_WORDS.unarchiveChat(c.title) : ARCHIVE_WORDS.archiveChat(c.title)}
+                className={ICON_BUTTON}
+                onClick={(e) => {
+                  // The next row moves up under the pointer, so the second press of a double press
+                  // is on it: only the first counts (a key press counts none).
+                  if (e.detail > 1) return;
+                  archiveChat(c, rowKey);
+                }}
+              >
+                {showArchived ? <ArchiveRestore size={13} aria-hidden /> : <Archive size={13} aria-hidden />}
               </button>
               <button
                 type="button"
@@ -616,7 +708,7 @@ export function Sidebar(props: {
         </div>
         <label className="flex items-center gap-2 niche rounded-lg px-2.5 py-1.5">
           <Search size={14} className="shrink-0 text-fg-muted" aria-hidden />
-          <span className="sr-only">Search chats</span>
+          <span className="sr-only">{showArchived ? ARCHIVE_WORDS.searchLabel : "Search chats"}</span>
           <input
             ref={searchRef}
             value={search}
@@ -628,7 +720,7 @@ export function Sidebar(props: {
                 setSearch("");
               }
             }}
-            placeholder={SIDEBAR_WORDS.search(chatTotal, isMac)}
+            placeholder={showArchived ? ARCHIVE_WORDS.search(archivedTotal, isMac) : SIDEBAR_WORDS.search(chatTotal, isMac)}
             className="min-w-0 w-full bg-transparent text-sm outline-none placeholder:text-fg-muted"
           />
           {search !== "" && (
@@ -645,6 +737,21 @@ export function Sidebar(props: {
             </button>
           )}
         </label>
+        {(showArchived || (archivedTotal ?? 0) > 0) && (
+          <div ref={archivedSwitch} className="px-2.5">
+            <SwitchField
+              label={ARCHIVE_WORDS.switch}
+              checked={showArchived}
+              onChange={(on) => {
+                // The other list is read from its top.
+                if (navRef.current) navRef.current.scrollTop = 0;
+                // With nothing archived the switch goes as the view does: the focus goes to New chat.
+                if (!on && !archivedTotal) newChatRef.current?.focus();
+                setShowArchived(on);
+              }}
+            />
+          </div>
+        )}
       </div>
       <nav
         ref={navRef}
@@ -654,19 +761,29 @@ export function Sidebar(props: {
         style={{ paddingBottom: `calc(0.75rem + var(${UPDATE_BOX_SPACE}, 0px))` }}
         aria-label="Chat history"
       >
-        {!searching && (
-          <ProjectList chats={chats} renderChatRow={(c) => renderChatRow(c, "proj-")} />
-        )}
-        {chats.length === 0 && (
+        {!flat && <ProjectList chats={chats} renderChatRow={(c) => renderChatRow(c, "proj-")} />}
+        {/* Not while the archived chats are still being read. */}
+        {listed.length === 0 && (!showArchived || archivedChats !== null) && (
           <div className="flex flex-col items-center gap-2 px-2 py-6 text-center">
             <Scene name={search ? "search" : "chat"} size="sm" />
-            <p className="text-xs text-fg-muted">{search ? "No chats match." : "No chats yet."}</p>
+            <p className="text-sm text-fg-muted">
+              {showArchived
+                ? search
+                  ? ARCHIVE_WORDS.noMatch
+                  : ARCHIVE_WORDS.none
+                : search
+                  ? "No chats match."
+                  : chatTotal === 0 && (archivedTotal ?? 0) > 0
+                    ? ARCHIVE_WORDS.allArchived
+                    : "No chats yet."}
+            </p>
           </div>
         )}
         <ul ref={listRef} className="relative space-y-0.5">
           {listChats.map((c, index) => {
-            // Headings by Pinned / day / month, except in search results, which are ordered by match.
-            const group = searching ? null : chatGroup(c);
+            // Headings by Pinned / day / month, except in search results, which are ordered by match,
+            // and among the archived chats, which are one list.
+            const group = flat ? null : chatGroup(c);
             const prev = index > 0 ? listChats[index - 1] : undefined;
             const heading = group !== null && (prev === undefined || chatGroup(prev) !== group);
             return (
@@ -726,7 +843,7 @@ export function Sidebar(props: {
               afterDelete.current = undefined;
               const to =
                 next === undefined ? deleteAsked.current : next === null ? null : rowButton(next);
-              (to ?? newChatRef.current)?.focus();
+              (to ?? emptyFocus())?.focus();
             }}
           >
             <AlertDialog.Title className="mb-2 text-title">
@@ -750,8 +867,8 @@ export function Sidebar(props: {
                   e.preventDefault();
                   if (confirmDelete === null || deleting) return;
                   const id = confirmDelete;
-                  const at = chats.findIndex((c) => c.id === id);
-                  afterDelete.current = (chats[at + 1] ?? chats[at - 1])?.id ?? null;
+                  const at = listed.findIndex((c) => c.id === id);
+                  afterDelete.current = (listed[at + 1] ?? listed[at - 1])?.id ?? null;
                   setDeleting(true);
                   deleteChat(id)
                     .catch(fail)

@@ -297,15 +297,15 @@ describe("Models → Installed", () => {
     await show();
     await click(screen.getByRole("button", { name: "Delete small.gguf" }));
     expect(confirm.mock.calls[0]?.[0]).toMatch(/^Delete small\.gguf\? This removes .+ from disk\.$/);
-    expect(screen.getByText("A reply is being written. Stop it and restart the model?")).toBeTruthy();
+    expect(screen.getByText("A reply is being written. Stop it and unload the model?")).toBeTruthy();
     await click(screen.getByRole("button", { name: "Cancel" }));
     expect(ipcMock.unloadModel).not.toHaveBeenCalled();
     expect(ipcMock.deleteModel).not.toHaveBeenCalled();
 
-    // Restart when it ends: the unload waits for the reply; a cancelled wait deletes nothing.
+    // Unload when it ends: the unload waits for the reply; a cancelled wait deletes nothing.
     ipcMock.unloadModel.mockResolvedValueOnce(false);
     await click(screen.getByRole("button", { name: "Delete small.gguf" }));
-    await click(screen.getByRole("button", { name: "Restart when it ends" }));
+    await click(screen.getByRole("button", { name: "Unload when it ends" }));
     expect(ipcMock.unloadModel).toHaveBeenLastCalledWith(true);
     expect(ipcMock.deleteModel).not.toHaveBeenCalled();
 
@@ -318,7 +318,7 @@ describe("Models → Installed", () => {
       order.push("delete");
     });
     await click(screen.getByRole("button", { name: "Delete small.gguf" }));
-    await click(screen.getByRole("button", { name: "Stop and restart" }));
+    await click(screen.getByRole("button", { name: "Stop and unload" }));
     expect(ipcMock.unloadModel).toHaveBeenLastCalledWith(false);
     expect(order).toEqual(["unload", "delete"]);
     expect(ipcMock.deleteModel).toHaveBeenCalledWith(1, true);

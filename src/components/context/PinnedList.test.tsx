@@ -183,6 +183,24 @@ describe("PinnedList", () => {
     expect(apiMock.editPin).toHaveBeenCalledWith({ chatId: 7 }, 2, "Metric only.");
   });
 
+  // [1.1.0 V7] The buttons beside the field take Escape as the field does: the panel would close and
+  // the edit would go with it. An input method's Escape is the method's.
+  it("discards an edit with Escape on its buttons too, and with no Escape of an input method", async () => {
+    await show([OWN]);
+    for (const name of ["Discard changes", "Keep changes"]) {
+      await click(item(0).getByRole("button", { name: "Edit pin" }));
+      const editor = item(0).getByLabelText("Pinned instruction");
+      fireEvent.change(editor, { target: { value: "Metric only." } });
+      fireEvent.keyDown(editor, { key: "Escape", isComposing: true });
+      fireEvent.keyDown(editor, { key: "Escape", keyCode: 229 });
+      expect((editor as HTMLTextAreaElement).value).toBe("Metric only.");
+      expect(fireEvent.keyDown(item(0).getByRole("button", { name }), { key: "Escape" }), name).toBe(false);
+      expect(screen.queryByLabelText("Pinned instruction"), name).toBeNull();
+    }
+    expect(apiMock.editPin).not.toHaveBeenCalled();
+    expect(items()).toEqual(["Use metric units."]);
+  });
+
   it("moves a pin only within its own kind", async () => {
     await show([EVERY, OWN, OWN2]);
     const up = (n: number) => item(n).getByRole("button", { name: "Move up" }) as HTMLButtonElement;

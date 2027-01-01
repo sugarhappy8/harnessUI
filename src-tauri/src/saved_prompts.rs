@@ -451,12 +451,18 @@ pub(crate) async fn restore_starters_in(
     Ok(filter_view_tools(stored, &switches))
 }
 
-/// A new chat with the prompt's model, instructions and tools. A prompt without a model
-/// starts with `fallback_model`, the one a new chat would take now.
+/// A new chat with the prompt's model, instructions and exactly its tools. `fallback_model`, the
+/// one a new chat would take now, takes the place of a model the prompt does not name.
+///
+/// [1.1.0 V6] It also takes the place of a model that is gone (not in `listed_models`), so the
+/// chat starts all the same; the answer's model tells the window so. As in `create_chat`, the
+/// fallback is not looked up, and without one the chat has no model until the person picks one.
+/// The gone model itself is never taken as the fallback. When the models could not be read
+/// (`None`), nothing is known to be gone and the prompt keeps its model.
 pub(crate) async fn start_chat_in(
     store: &store::Store,
     host: &mcp_host::Host,
-    listed_models: &HashSet<String>,
+    listed_models: Option<&HashSet<String>>,
     id: &str,
     fallback_model: Option<String>,
 ) -> AppResult<ChatDto> {
@@ -466,23 +472,20 @@ pub(crate) async fn start_chat_in(
         .find(|p| p.id == id)
         .ok_or_else(|| AppError::not_found("saved prompt"))?;
 
-    if let Some(ref model_ref) = prompt.model_ref
-        && !listed_models.contains(model_ref)
-    {
-        return Err(AppError::bad_request(MODEL_GONE_MSG));
-    }
-
-    let chat_id = store
-        .create_chat(store::NewChat {
-            title: "New chat".to_owned(),
-            model_ref: prompt.model_ref.or(fallback_model),
-            system_prompt: prompt.system_prompt,
-        })
-        .await?;
-
-    if let Some(ref tools) = prompt.tools {
-        crate::mcp_cmd::set_new_chat_tools_in(store, host, chat_id, tools).await?;
-    }
+    let model_ref = match prompt.model_ref {
+        Some(own) if listed_models.is_none_or(|listed| listed.contains(&own)) => Some(own),
+        Some(gone) => fallback_model.filter(|model| *model != gone),
+        None => fallback_model,
+    };
+    let new = store::NewChat {
+        title: "New chat".to_owned(),
+        model_ref,
+        system_prompt: prompt.system_prompt,
+    };
+    let chat_id = match prompt.tools {
+        Some(tools) => crate::mcp_cmd::create_chat_with_tools_in(store, host, new, tools).await?,
+        None => store.create_chat(new).await?,
+    };
 
     let chat = store
         .get_chat(chat_id)
@@ -559,11 +562,15 @@ pub async fn start_chat_with_prompt(
 ) -> AppResult<ChatDto> {
     crate::commands::only_main_window(window.label())?;
     let connect = app.try_state::<Arc<crate::connect::ConnectState>>();
-    let listed = crate::models_cmd::listed_model_refs(&state, connect.as_deref()).await?;
+    // A new chat starts without reading this list, so a list that cannot be read stops none here.
+    let listed = crate::models_cmd::listed_model_refs(&state, connect.as_deref())
+        .await
+        .inspect_err(|e| tracing::warn!("could not read the models for a saved prompt: {e}"))
+        .ok();
     start_chat_in(
         &state.store,
         &state.host,
-        &listed,
+        listed.as_ref(),
         &id,
         fallback_model_ref.filter(|m| !m.is_empty()),
     )
@@ -755,27 +762,112 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn start_chat_with_prompt_refuses_a_model_the_app_does_not_list() {
-        let (_dir, store, host) = test_env();
+    /// One stored persona on a model that is gone, with `tools` of its own.
+    async fn store_gone_persona(store: &store::Store, tools: Option<&[&str]>) {
         let stored = vec![SavedPrompt {
             id: "sp_000000000001".into(),
             name: "Gone model".into(),
             text: "Hello".into(),
-            model_ref: Some("local:/no/such/model.gguf".into()),
-            system_prompt: None,
-            tools: None,
+            model_ref: Some(GONE_REF.into()),
+            system_prompt: Some("Be brief.".into()),
+            tools: tools.map(|list| list.iter().map(|t| (*t).to_owned()).collect()),
             starter_key: None,
         }];
         store
             .set_setting(SAVED_PROMPTS_KEY, &stored)
             .await
             .expect("seed");
-        let empty_models = HashSet::new();
-        let err = start_chat_in(&store, &host, &empty_models, "sp_000000000001", None)
+    }
+
+    /// The tools `chat` chose; `None` when it follows the usual ones.
+    async fn chosen_tools(store: &store::Store, chat: store::ChatId) -> Option<Vec<String>> {
+        let chat = store.get_chat(chat).await.expect("get").expect("exists");
+        serde_json::from_value::<crate::turns::ChatTools>(chat.tool_prefs)
+            .expect("prefs")
+            .enabled
+    }
+
+    const GONE_REF: &str = "local:/no/such/model.gguf";
+
+    /// [1.1.0 V6] The chat starts all the same, on the model a new chat would take, with the
+    /// persona's instructions and exactly its tools ("all tools off" too), whatever the usual ones.
+    #[tokio::test]
+    async fn start_chat_with_prompt_takes_the_fallback_for_a_model_the_app_does_not_list() {
+        let (_dir, store, host) = test_env();
+        store
+            .set_setting(
+                crate::mcp_cmd::DEFAULT_TOOLS,
+                &vec!["list_dir".to_owned(), "read_file".to_owned()],
+            )
             .await
-            .expect_err("must refuse missing model");
-        assert!(err.message.contains("no longer available"));
+            .expect("set default tools");
+        let now = "local:/now.gguf";
+        let listed = HashSet::from([now.to_owned()]);
+        for (tools, expected) in [
+            (None, None),
+            (Some(&[][..]), Some(vec![])),
+            (Some(&["read_file"][..]), Some(vec!["read_file".to_owned()])),
+        ] {
+            store_gone_persona(&store, tools).await;
+            let chat = start_chat_in(
+                &store,
+                &host,
+                Some(&listed),
+                "sp_000000000001",
+                Some(now.into()),
+            )
+            .await
+            .expect("the chat starts");
+            assert_eq!(chat.model_ref.as_deref(), Some(now), "{tools:?}");
+            assert_eq!(chat.system_prompt.as_deref(), Some("Be brief."));
+            assert_eq!(chosen_tools(&store, chat.id).await, expected, "{tools:?}");
+        }
+    }
+
+    /// The fallback is taken as a new chat takes its model (`create_chat`): not looked up, and with
+    /// none the chat has no model yet. Only the gone model itself is never taken again.
+    #[tokio::test]
+    async fn a_gone_models_fallback_is_taken_as_a_new_chat_takes_its_model() {
+        let (_dir, store, host) = test_env();
+        store_gone_persona(&store, Some(&[])).await;
+        for (fallback, expected) in [
+            (None, None),
+            (
+                Some("local:/not/listed.gguf"),
+                Some("local:/not/listed.gguf"),
+            ),
+            (Some(GONE_REF), None),
+        ] {
+            let chat = start_chat_in(
+                &store,
+                &host,
+                Some(&HashSet::new()),
+                "sp_000000000001",
+                fallback.map(str::to_owned),
+            )
+            .await
+            .expect("the chat starts");
+            assert_eq!(chat.model_ref.as_deref(), expected, "{fallback:?}");
+            assert_eq!(chosen_tools(&store, chat.id).await, Some(vec![]));
+        }
+    }
+
+    /// When the models cannot be read, none is called gone: the persona keeps its own.
+    #[tokio::test]
+    async fn a_persona_keeps_its_model_when_the_models_cannot_be_read() {
+        let (_dir, store, host) = test_env();
+        store_gone_persona(&store, Some(&[])).await;
+        let chat = start_chat_in(
+            &store,
+            &host,
+            None,
+            "sp_000000000001",
+            Some("local:/now.gguf".into()),
+        )
+        .await
+        .expect("the chat starts");
+        assert_eq!(chat.model_ref.as_deref(), Some(GONE_REF));
+        assert_eq!(chosen_tools(&store, chat.id).await, Some(vec![]));
     }
 
     #[tokio::test]
@@ -799,9 +891,15 @@ mod tests {
             .await
             .expect("seed");
 
-        let dto = start_chat_in(&store, &host, &HashSet::new(), "sp_000000000001", None)
-            .await
-            .expect("start chat");
+        let dto = start_chat_in(
+            &store,
+            &host,
+            Some(&HashSet::new()),
+            "sp_000000000001",
+            None,
+        )
+        .await
+        .expect("start chat");
         assert_eq!(dto.system_prompt.as_deref(), Some("Be brief."));
 
         let chat = store
@@ -860,7 +958,7 @@ mod tests {
                 Some("local:/own.gguf"),
             ),
         ] {
-            let chat = start_chat_in(&store, &host, &listed, id, current.map(str::to_owned))
+            let chat = start_chat_in(&store, &host, Some(&listed), id, current.map(str::to_owned))
                 .await
                 .expect("start chat");
             assert_eq!(chat.model_ref.as_deref(), expected, "{id} {current:?}");
@@ -884,9 +982,15 @@ mod tests {
             .await
             .expect("seed");
 
-        let dto = start_chat_in(&store, &host, &HashSet::new(), "sp_000000000001", None)
-            .await
-            .expect("start chat");
+        let dto = start_chat_in(
+            &store,
+            &host,
+            Some(&HashSet::new()),
+            "sp_000000000001",
+            None,
+        )
+        .await
+        .expect("start chat");
         let chat = store
             .get_chat(dto.id)
             .await

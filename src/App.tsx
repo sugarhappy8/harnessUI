@@ -30,6 +30,7 @@ import { followProjects } from "./store/projects";
 import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import { useHandsFree } from "./store/handsfree";
+import { focusInputIfLost } from "./lib/focusInput";
 import * as ipc from "./lib/ipc";
 import { listFitsBesidePanel, listFitsWindow, pageWidth, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
 import { usePanelCovers } from "./lib/usePanelCovers";
@@ -64,14 +65,6 @@ function makeRoomForList(): "alone" | "beside" | "closed" {
   if (listFitsBesidePanel(pageWidth())) return "beside";
   useApp.getState().closeWorkbench();
   return "closed";
-}
-/** Sends the keyboard to the chat's message box on the next frame if nothing holds it then. */
-function focusInputIfLost() {
-  requestAnimationFrame(() => {
-    if (document.activeElement === null || document.activeElement === document.body) {
-      window.dispatchEvent(new Event("app:focus-input"));
-    }
-  });
 }
 
 export default function App() {
@@ -470,6 +463,9 @@ export default function App() {
       // A key something on screen already took: Esc that closed a dialog (Radix prevents its
       // default but lets it reach the window) or a popup, never also the reply being written.
       if (event.defaultPrevented) return;
+      // [1.1.0 V7] The key that ends an input method's word is the method's, not a shortcut and not
+      // the Esc that stops the reply (Safari and Chromium report it as key 229).
+      if (event.isComposing || event.keyCode === 229) return;
       // On a Mac only ⌘: Control+N, P, F, B and K move and cut in its text boxes.
       const mod = isMacNow() ? event.metaKey && !event.ctrlKey : event.metaKey || event.ctrlKey;
       if (mod && event.key === ",") {
@@ -514,6 +510,9 @@ export default function App() {
         // Esc never cancels a Studio job, nor the chat's reply while Studio is shown: there it
         // only closes the viewer or a popup. In Voice it never stops a clip either.
         if (useStudio.getState().view !== "chat") return;
+        // [1.1.0 V7] Only a press of its own stops the reply. The repeats of an Esc still held come
+        // from what the press closed (the panel, an edit, a dialog), which left the focus here.
+        if (event.repeat) return;
         // [0.0.7 P6] The open chat's reply only: never one running in another chat.
         const s = useApp.getState();
         const turn = turnChatId(s);

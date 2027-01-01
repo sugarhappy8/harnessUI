@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "appVersion": "1.0.0",
+  "appVersion": "1.1.0",
   "generatedBy": "python3 -I scripts/gen_codebase_index.py",
   "summary": {
     "crateCount": 16,
-    "tauriCommandCount": 462,
-    "registeredTauriCommandCount": 462,
-    "storeCount": 22,
-    "componentFileCount": 238,
-    "frontendTestFiles": 294,
+    "tauriCommandCount": 464,
+    "registeredTauriCommandCount": 464,
+    "storeCount": 23,
+    "componentFileCount": 241,
+    "frontendTestFiles": 305,
     "oversizedOver1000": 88,
     "oversizedOver2000": 17
   },
@@ -845,13 +845,13 @@
         "net"
       ],
       "fileCount": 13,
-      "prodLines": 5112,
-      "testLines": 2882,
+      "prodLines": 5121,
+      "testLines": 2885,
       "topModules": [
         {
           "path": "crates/search/src/extract.rs",
-          "prodLines": 696,
-          "testLines": 345
+          "prodLines": 705,
+          "testLines": 348
         },
         {
           "path": "crates/search/src/fetch.rs",
@@ -901,13 +901,13 @@
       "path": "crates/store",
       "purpose": "SQLite persistence actor (WAL mode), schema migrations, backup snapshots, FTS chat search, and OS keychain secrets.",
       "internalDeps": [],
-      "fileCount": 29,
-      "prodLines": 17470,
-      "testLines": 13550,
+      "fileCount": 30,
+      "prodLines": 17731,
+      "testLines": 14375,
       "topModules": [
         {
           "path": "crates/store/src/actor.rs",
-          "prodLines": 547,
+          "prodLines": 548,
           "testLines": 1025
         },
         {
@@ -926,9 +926,14 @@
           "testLines": 54
         },
         {
+          "path": "crates/store/src/chat_usage.rs",
+          "prodLines": 108,
+          "testLines": 197
+        },
+        {
           "path": "crates/store/src/chats.rs",
-          "prodLines": 1068,
-          "testLines": 1149
+          "prodLines": 1188,
+          "testLines": 1757
         },
         {
           "path": "crates/store/src/config.rs",
@@ -967,12 +972,12 @@
         },
         {
           "path": "crates/store/src/ids.rs",
-          "prodLines": 324,
-          "testLines": 58
+          "prodLines": 353,
+          "testLines": 78
         },
         {
           "path": "crates/store/src/lib.rs",
-          "prodLines": 129,
+          "prodLines": 131,
           "testLines": 0
         },
         {
@@ -997,7 +1002,7 @@
         },
         {
           "path": "crates/store/src/projects.rs",
-          "prodLines": 603,
+          "prodLines": 604,
           "testLines": 173
         },
         {
@@ -1243,8 +1248,8 @@
         "voice"
       ],
       "fileCount": 262,
-      "prodLines": 130461,
-      "testLines": 121132,
+      "prodLines": 130584,
+      "testLines": 121553,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1278,8 +1283,8 @@
         },
         {
           "path": "src-tauri/src/chat.rs",
-          "prodLines": 1455,
-          "testLines": 1058
+          "prodLines": 1521,
+          "testLines": 1240
         },
         {
           "path": "src-tauri/src/chat_export.rs",
@@ -1293,8 +1298,8 @@
         },
         {
           "path": "src-tauri/src/chat_fork.rs",
-          "prodLines": 351,
-          "testLines": 548
+          "prodLines": 354,
+          "testLines": 656
         },
         {
           "path": "src-tauri/src/chat_memory.rs",
@@ -1403,7 +1408,7 @@
         },
         {
           "path": "src-tauri/src/lib.rs",
-          "prodLines": 1461,
+          "prodLines": 1464,
           "testLines": 197
         },
         {
@@ -1423,8 +1428,8 @@
         },
         {
           "path": "src-tauri/src/mcp_cmd.rs",
-          "prodLines": 2299,
-          "testLines": 1988
+          "prodLines": 2285,
+          "testLines": 2022
         },
         {
           "path": "src-tauri/src/mcp_oauth.rs",
@@ -1548,8 +1553,8 @@
         },
         {
           "path": "src-tauri/src/saved_prompts.rs",
-          "prodLines": 572,
-          "testLines": 345
+          "prodLines": 579,
+          "testLines": 442
         },
         {
           "path": "src-tauri/src/schedule.rs",
@@ -2191,119 +2196,133 @@
     {
       "name": "answer_with",
       "file": "src-tauri/src/chat.rs",
-      "line": 1205,
+      "line": 1271,
+      "subsystem": "chat",
+      "registered": true
+    },
+    {
+      "name": "chat_usage_stats",
+      "file": "src-tauri/src/chat.rs",
+      "line": 643,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "compare_differences",
       "file": "src-tauri/src/chat.rs",
-      "line": 1327,
+      "line": 1393,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "count_chats",
       "file": "src-tauri/src/chat.rs",
-      "line": 578,
+      "line": 617,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "create_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 587,
+      "line": 653,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "delete_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 727,
+      "line": 793,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "get_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 612,
+      "line": 678,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "get_messages_after",
       "file": "src-tauri/src/chat.rs",
-      "line": 656,
+      "line": 722,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "list_chats",
       "file": "src-tauri/src/chat.rs",
-      "line": 529,
+      "line": 570,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "regenerate",
       "file": "src-tauri/src/chat.rs",
-      "line": 1018,
+      "line": 1084,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "rename_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 712,
+      "line": 778,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "running_turn",
       "file": "src-tauri/src/chat.rs",
-      "line": 857,
+      "line": 923,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "send_message",
       "file": "src-tauri/src/chat.rs",
-      "line": 867,
+      "line": 933,
+      "subsystem": "chat",
+      "registered": true
+    },
+    {
+      "name": "set_chat_archived",
+      "file": "src-tauri/src/chat.rs",
+      "line": 597,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "set_chat_model",
       "file": "src-tauri/src/chat.rs",
-      "line": 770,
+      "line": 836,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "set_chat_pinned",
       "file": "src-tauri/src/chat.rs",
-      "line": 563,
+      "line": 583,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "set_system_prompt",
       "file": "src-tauri/src/chat.rs",
-      "line": 789,
+      "line": 855,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "stop_generation",
       "file": "src-tauri/src/chat.rs",
-      "line": 830,
+      "line": 896,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "switch_branch",
       "file": "src-tauri/src/chat.rs",
-      "line": 810,
+      "line": 876,
       "subsystem": "chat",
       "registered": true
     },
@@ -2338,7 +2357,7 @@
     {
       "name": "fork_chat",
       "file": "src-tauri/src/chat_fork.rs",
-      "line": 341,
+      "line": 344,
       "subsystem": "chat_fork",
       "registered": true
     },
@@ -3325,7 +3344,7 @@
     {
       "name": "clear_chat_grants",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2279,
+      "line": 2265,
       "subsystem": "mcp_cmd",
       "registered": true
     },
@@ -3346,7 +3365,7 @@
     {
       "name": "list_project_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2046,
+      "line": 2032,
       "subsystem": "mcp_cmd",
       "registered": true
     },
@@ -3367,7 +3386,7 @@
     {
       "name": "mcp_server_log",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2291,
+      "line": 2277,
       "subsystem": "mcp_cmd",
       "registered": true
     },
@@ -3409,7 +3428,7 @@
     {
       "name": "set_chat_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2153,
+      "line": 2139,
       "subsystem": "mcp_cmd",
       "registered": true
     },
@@ -3423,14 +3442,14 @@
     {
       "name": "set_mcp_tool_pref",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2223,
+      "line": 2209,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "set_project_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2118,
+      "line": 2104,
       "subsystem": "mcp_cmd",
       "registered": true
     },
@@ -3990,42 +4009,42 @@
     {
       "name": "delete_saved_prompt",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 525,
+      "line": 528,
       "subsystem": "saved_prompts",
       "registered": true
     },
     {
       "name": "list_prompt_tools",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 544,
+      "line": 547,
       "subsystem": "saved_prompts",
       "registered": true
     },
     {
       "name": "list_saved_prompts",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 495,
+      "line": 498,
       "subsystem": "saved_prompts",
       "registered": true
     },
     {
       "name": "restore_starter_prompts",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 535,
+      "line": 538,
       "subsystem": "saved_prompts",
       "registered": true
     },
     {
       "name": "save_saved_prompt",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 504,
+      "line": 507,
       "subsystem": "saved_prompts",
       "registered": true
     },
     {
       "name": "start_chat_with_prompt",
       "file": "src-tauri/src/saved_prompts.rs",
-      "line": 553,
+      "line": 556,
       "subsystem": "saved_prompts",
       "registered": true
     },
@@ -5182,7 +5201,7 @@
     "stores": [
       {
         "path": "src/store/app.ts",
-        "lines": 1300,
+        "lines": 1366,
         "exports": [
           "CONTINUE_MESSAGE",
           "NO_REPLY",
@@ -5295,7 +5314,7 @@
       },
       {
         "path": "src/store/modelChange.ts",
-        "lines": 270,
+        "lines": 273,
         "exports": [
           "answerQuestion",
           "ask",
@@ -5313,7 +5332,7 @@
       },
       {
         "path": "src/store/projects.ts",
-        "lines": 203,
+        "lines": 205,
         "exports": [
           "followProjects",
           "useProjects"
@@ -5339,14 +5358,23 @@
       },
       {
         "path": "src/store/remix.ts",
-        "lines": 862,
+        "lines": 929,
         "exports": [
+          "bibleChanged",
           "buildRemixPlanPrompt",
           "clipText",
           "composeRemixPrompt",
           "matchingRemixModels",
+          "mentionLeftBehind",
           "useActiveRemixProject",
           "useRemix"
+        ]
+      },
+      {
+        "path": "src/store/startPersona.ts",
+        "lines": 162,
+        "exports": [
+          "startPersona"
         ]
       },
       {
@@ -5693,6 +5721,7 @@
           "cancel_pending_reload",
           "catalog_list",
           "chat_memory_status",
+          "chat_usage_stats",
           "check_for_update",
           "choose_browser_path",
           "clear_browser_signins",
@@ -5910,6 +5939,7 @@
           "set_audit_keep_days",
           "set_browser_settings",
           "set_chat_approval_mode",
+          "set_chat_archived",
           "set_chat_browser_keep_signins",
           "set_chat_memory_enabled",
           "set_chat_model",
@@ -5995,7 +6025,7 @@
       {
         "path": "src/App.tsx",
         "domain": "App.tsx",
-        "lines": 662,
+        "lines": 661,
         "components": [
           "App"
         ]
@@ -6084,7 +6114,7 @@
       {
         "path": "src/components/ChatView.tsx",
         "domain": "components",
-        "lines": 1474,
+        "lines": 1520,
         "components": [
           "ChatView"
         ]
@@ -6100,7 +6130,7 @@
       {
         "path": "src/components/CommandPalette.tsx",
         "domain": "components",
-        "lines": 572,
+        "lines": 855,
         "components": [
           "CommandPalette"
         ]
@@ -6108,7 +6138,7 @@
       {
         "path": "src/components/CompareAnswers.tsx",
         "domain": "components",
-        "lines": 235,
+        "lines": 244,
         "components": [
           "CompareAnswers"
         ]
@@ -6116,7 +6146,7 @@
       {
         "path": "src/components/Composer.tsx",
         "domain": "components",
-        "lines": 1612,
+        "lines": 1650,
         "components": [
           "Composer"
         ]
@@ -6177,7 +6207,7 @@
       {
         "path": "src/components/ExportChatDialog.tsx",
         "domain": "components",
-        "lines": 229,
+        "lines": 234,
         "components": [
           "ExportChatDialog"
         ]
@@ -6185,7 +6215,7 @@
       {
         "path": "src/components/FillBlanks.tsx",
         "domain": "components",
-        "lines": 118,
+        "lines": 130,
         "components": [
           "FillBlanks"
         ]
@@ -6247,7 +6277,7 @@
       {
         "path": "src/components/HeaderMoreMenu.tsx",
         "domain": "components",
-        "lines": 201,
+        "lines": 229,
         "components": [
           "HeaderMoreMenu",
           "MORE_MENU_ITEM",
@@ -6306,7 +6336,7 @@
       {
         "path": "src/components/MessageItem.tsx",
         "domain": "components",
-        "lines": 611,
+        "lines": 607,
         "components": [
           "MessageItem"
         ]
@@ -6331,7 +6361,7 @@
       {
         "path": "src/components/ModelPicker.tsx",
         "domain": "components",
-        "lines": 786,
+        "lines": 839,
         "components": [
           "ModelPicker"
         ]
@@ -6339,7 +6369,7 @@
       {
         "path": "src/components/ModelSettings.tsx",
         "domain": "components",
-        "lines": 1142,
+        "lines": 1205,
         "components": [
           "Field",
           "ModelSettings",
@@ -6350,7 +6380,7 @@
       {
         "path": "src/components/ModelsDialog.tsx",
         "domain": "components",
-        "lines": 166,
+        "lines": 170,
         "components": [
           "ModelsDialog"
         ]
@@ -6358,7 +6388,7 @@
       {
         "path": "src/components/MoveToProjectMenu.tsx",
         "domain": "components",
-        "lines": 132,
+        "lines": 139,
         "components": [
           "MoveToProjectMenu"
         ]
@@ -6409,7 +6439,7 @@
       {
         "path": "src/components/ProjectList.tsx",
         "domain": "components",
-        "lines": 199,
+        "lines": 206,
         "components": [
           "ProjectList"
         ]
@@ -6428,7 +6458,7 @@
       {
         "path": "src/components/RepeatDialog.tsx",
         "domain": "components",
-        "lines": 214,
+        "lines": 219,
         "components": [
           "RepeatDialog"
         ]
@@ -6446,7 +6476,7 @@
       {
         "path": "src/components/RuntimeIndicator.tsx",
         "domain": "components",
-        "lines": 1058,
+        "lines": 1066,
         "components": [
           "RuntimeIndicator"
         ]
@@ -6462,7 +6492,7 @@
       {
         "path": "src/components/SettingsDialog.tsx",
         "domain": "components",
-        "lines": 1126,
+        "lines": 1129,
         "components": [
           "Diagnostics",
           "SettingsDialog",
@@ -6473,7 +6503,7 @@
       {
         "path": "src/components/ShortcutsDialog.tsx",
         "domain": "components",
-        "lines": 144,
+        "lines": 146,
         "components": [
           "ShortcutsDialog"
         ]
@@ -6481,7 +6511,7 @@
       {
         "path": "src/components/Sidebar.tsx",
         "domain": "components",
-        "lines": 772,
+        "lines": 889,
         "components": [
           "SECTION_BUTTON",
           "Sidebar"
@@ -6588,7 +6618,7 @@
       {
         "path": "src/components/Workbench.tsx",
         "domain": "components",
-        "lines": 154,
+        "lines": 181,
         "components": [
           "Workbench"
         ]
@@ -6618,7 +6648,7 @@
       {
         "path": "src/components/artifacts/SelectionBar.tsx",
         "domain": "artifacts",
-        "lines": 262,
+        "lines": 263,
         "components": [
           "SelectionBar"
         ]
@@ -6642,13 +6672,14 @@
       {
         "path": "src/components/chat/ChatParts.tsx",
         "domain": "chat",
-        "lines": 190,
+        "lines": 208,
         "components": [
           "ContextMeter",
           "LiveReply",
           "ReplyAuthor",
           "ReplyChangesUnder",
-          "SummaryDivider"
+          "SummaryDivider",
+          "ThinkingFold"
         ]
       },
       {
@@ -6722,7 +6753,7 @@
       {
         "path": "src/components/context/PinnedList.tsx",
         "domain": "context",
-        "lines": 399,
+        "lines": 398,
         "components": [
           "PinnedList"
         ]
@@ -7069,7 +7100,7 @@
       {
         "path": "src/components/settings/SavedPrompts.tsx",
         "domain": "settings",
-        "lines": 178,
+        "lines": 212,
         "components": [
           "SavedPrompts"
         ]
@@ -7099,6 +7130,14 @@
         "lines": 463,
         "components": [
           "StudioSettings"
+        ]
+      },
+      {
+        "path": "src/components/settings/UsageStats.tsx",
+        "domain": "settings",
+        "lines": 229,
+        "components": [
+          "UsageStats"
         ]
       },
       {
@@ -7178,7 +7217,7 @@
       {
         "path": "src/components/studio/ConfirmDialog.tsx",
         "domain": "studio",
-        "lines": 65,
+        "lines": 79,
         "components": [
           "ConfirmDialog"
         ]
@@ -7234,7 +7273,7 @@
       {
         "path": "src/components/studio/EngineLine.tsx",
         "domain": "studio",
-        "lines": 157,
+        "lines": 240,
         "components": [
           "EngineLine"
         ]
@@ -7524,6 +7563,14 @@
         ]
       },
       {
+        "path": "src/components/studio/remix/BibleQuestion.tsx",
+        "domain": "studio",
+        "lines": 65,
+        "components": [
+          "BibleQuestion"
+        ]
+      },
+      {
         "path": "src/components/studio/remix/GalleryPickerDialog.tsx",
         "domain": "studio",
         "lines": 222,
@@ -7535,7 +7582,7 @@
       {
         "path": "src/components/studio/remix/IngredientsBin.tsx",
         "domain": "studio",
-        "lines": 336,
+        "lines": 482,
         "components": [
           "IngredientsBin"
         ]
@@ -7551,9 +7598,17 @@
       {
         "path": "src/components/studio/remix/RemixView.tsx",
         "domain": "studio",
-        "lines": 436,
+        "lines": 576,
         "components": [
           "RemixView"
+        ]
+      },
+      {
+        "path": "src/components/studio/remix/RenameBox.tsx",
+        "domain": "studio",
+        "lines": 55,
+        "components": [
+          "RenameBox"
         ]
       },
       {
@@ -7602,7 +7657,7 @@
       {
         "path": "src/components/talk/TalkPanel.tsx",
         "domain": "talk",
-        "lines": 517,
+        "lines": 518,
         "components": [
           "TALK_TIP_MS",
           "TalkPanel"
@@ -7619,7 +7674,7 @@
       {
         "path": "src/components/task/TaskEditors.tsx",
         "domain": "task",
-        "lines": 164,
+        "lines": 153,
         "components": [
           "ConstraintsEditor",
           "NEXT_STATUS",
@@ -7677,7 +7732,7 @@
       {
         "path": "src/components/ui/MenuButton.tsx",
         "domain": "ui",
-        "lines": 97,
+        "lines": 106,
         "components": [
           "MenuButton",
           "MenuItem",
@@ -7728,7 +7783,7 @@
       {
         "path": "src/components/ui/Tip.tsx",
         "domain": "ui",
-        "lines": 37,
+        "lines": 45,
         "components": [
           "Tip",
           "TooltipProvided"
@@ -7930,7 +7985,7 @@
       {
         "path": "src/components/voice/VoicePicker.tsx",
         "domain": "voice",
-        "lines": 291,
+        "lines": 294,
         "components": [
           "VoicePicker"
         ]
@@ -7964,7 +8019,7 @@
       {
         "path": "src/components/workbench/ArtifactsTab.tsx",
         "domain": "workbench",
-        "lines": 777,
+        "lines": 773,
         "components": [
           "ArtifactsTab"
         ]
@@ -8080,6 +8135,10 @@
         "lines": 63
       },
       {
+        "path": "src/lib/branchFrom.ts",
+        "lines": 20
+      },
+      {
         "path": "src/lib/chatExport.ts",
         "lines": 78
       },
@@ -8112,6 +8171,10 @@
         "lines": 73
       },
       {
+        "path": "src/lib/focusInput.ts",
+        "lines": 14
+      },
+      {
         "path": "src/lib/format.ts",
         "lines": 71
       },
@@ -8121,7 +8184,7 @@
       },
       {
         "path": "src/lib/ipc.ts",
-        "lines": 1050
+        "lines": 1069
       },
       {
         "path": "src/lib/layout.ts",
@@ -8205,7 +8268,7 @@
       },
       {
         "path": "src/lib/types/chat.ts",
-        "lines": 445
+        "lines": 476
       },
       {
         "path": "src/lib/types/common.ts",
@@ -8281,7 +8344,7 @@
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 1113
+        "lines": 1185
       },
       {
         "path": "src/lib/words/connect.ts",
@@ -8293,11 +8356,11 @@
       },
       {
         "path": "src/lib/words/hardware.ts",
-        "lines": 685
+        "lines": 695
       },
       {
         "path": "src/lib/words/models.ts",
-        "lines": 985
+        "lines": 989
       },
       {
         "path": "src/lib/words/runtime.ts",
@@ -8305,11 +8368,11 @@
       },
       {
         "path": "src/lib/words/settings.ts",
-        "lines": 391
+        "lines": 452
       },
       {
         "path": "src/lib/words/studio.ts",
-        "lines": 1293
+        "lines": 1311
       },
       {
         "path": "src/lib/words/voice.ts",
@@ -8322,7 +8385,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 294,
+    "frontendUnitCount": 305,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -8491,8 +8554,8 @@
     {
       "path": "src-tauri/src/mcp_cmd.rs",
       "language": "rust",
-      "prodLines": 2299,
-      "testLines": 1988,
+      "prodLines": 2285,
+      "testLines": 2022,
       "tier": "over_2000"
     },
     {
@@ -8622,6 +8685,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/Composer.tsx",
+      "language": "typescript",
+      "prodLines": 1650,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/policy/src/allow_all.rs",
       "language": "rust",
       "prodLines": 1643,
@@ -8632,13 +8702,6 @@
       "path": "src/store/studio.ts",
       "language": "typescript",
       "prodLines": 1636,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/Composer.tsx",
-      "language": "typescript",
-      "prodLines": 1612,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8664,6 +8727,20 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/chat.rs",
+      "language": "rust",
+      "prodLines": 1521,
+      "testLines": 1240,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/components/ChatView.tsx",
+      "language": "typescript",
+      "prodLines": 1520,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/reverse/src/install.rs",
       "language": "rust",
       "prodLines": 1510,
@@ -8671,10 +8748,10 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/components/ChatView.tsx",
-      "language": "typescript",
-      "prodLines": 1474,
-      "testLines": 0,
+      "path": "src-tauri/src/lib.rs",
+      "language": "rust",
+      "prodLines": 1464,
+      "testLines": 197,
       "tier": "over_1000"
     },
     {
@@ -8682,20 +8759,6 @@
       "language": "rust",
       "prodLines": 1463,
       "testLines": 1773,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src-tauri/src/lib.rs",
-      "language": "rust",
-      "prodLines": 1461,
-      "testLines": 197,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src-tauri/src/chat.rs",
-      "language": "rust",
-      "prodLines": 1455,
-      "testLines": 1058,
       "tier": "over_1000"
     },
     {
@@ -8727,6 +8790,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/store/app.ts",
+      "language": "typescript",
+      "prodLines": 1366,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/store/src/library.rs",
       "language": "rust",
       "prodLines": 1351,
@@ -8755,9 +8825,9 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/store/app.ts",
+      "path": "src/lib/words/studio.ts",
       "language": "typescript",
-      "prodLines": 1300,
+      "prodLines": 1311,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8773,13 +8843,6 @@
       "language": "rust",
       "prodLines": 1297,
       "testLines": 2,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/lib/words/studio.ts",
-      "language": "typescript",
-      "prodLines": 1293,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8839,6 +8902,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/ModelSettings.tsx",
+      "language": "typescript",
+      "prodLines": 1205,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/reverse/src/process.rs",
       "language": "rust",
       "prodLines": 1200,
@@ -8860,9 +8930,23 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/store/src/chats.rs",
+      "language": "rust",
+      "prodLines": 1188,
+      "testLines": 1757,
+      "tier": "over_1000"
+    },
+    {
       "path": "src-tauri/src/studio/setup_plan.rs",
       "language": "rust",
       "prodLines": 1188,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/lib/words/chat.ts",
+      "language": "typescript",
+      "prodLines": 1185,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8916,16 +9000,9 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/components/ModelSettings.tsx",
-      "language": "typescript",
-      "prodLines": 1142,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
       "path": "src/components/SettingsDialog.tsx",
       "language": "typescript",
-      "prodLines": 1126,
+      "prodLines": 1129,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8944,13 +9021,6 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/lib/words/chat.ts",
-      "language": "typescript",
-      "prodLines": 1113,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
       "path": "crates/runtime/src/spawn.rs",
       "language": "rust",
       "prodLines": 1092,
@@ -8958,10 +9028,17 @@
       "tier": "over_1000"
     },
     {
-      "path": "crates/store/src/chats.rs",
-      "language": "rust",
-      "prodLines": 1068,
-      "testLines": 1149,
+      "path": "src/lib/ipc.ts",
+      "language": "typescript",
+      "prodLines": 1069,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/components/RuntimeIndicator.tsx",
+      "language": "typescript",
+      "prodLines": 1066,
+      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8969,13 +9046,6 @@
       "language": "rust",
       "prodLines": 1064,
       "testLines": 924,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/RuntimeIndicator.tsx",
-      "language": "typescript",
-      "prodLines": 1058,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8989,13 +9059,6 @@
       "path": "src/store/voice.ts",
       "language": "typescript",
       "prodLines": 1053,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/lib/ipc.ts",
-      "language": "typescript",
-      "prodLines": 1050,
       "testLines": 0,
       "tier": "over_1000"
     },

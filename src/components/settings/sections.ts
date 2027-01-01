@@ -286,7 +286,18 @@ export const SETTINGS_SECTIONS: readonly SectionInfo[] = [
     value: "diagnostics",
     label: "Diagnostics",
     group: "advanced",
-    keywords: ["logs", "report", "debug", "backend check", "benchmark"],
+    keywords: [
+      "logs",
+      "report",
+      "debug",
+      "backend check",
+      "benchmark",
+      "usage",
+      "statistics",
+      "speed",
+      "tokens per second",
+      "replies",
+    ],
   },
 ];
 

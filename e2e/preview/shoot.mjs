@@ -83,10 +83,12 @@ async function showList(page) {
 }
 
 /** Opens a chat from the chat list. A chat's row is its own button; its Rename and Delete
- *  buttons are named after the chat too, so the row is found by its `data-chat-row`. */
+ *  buttons are named after the chat too, so the row is found by its `data-chat-row`. It is pressed
+ *  near its left edge: with `?projects=1` a row has five buttons, and once they show the middle of
+ *  the row is one of them. */
 async function openChat(page, title) {
   await showList(page);
-  await page.locator("[data-chat-row]", { hasText: title }).click();
+  await page.locator("[data-chat-row]", { hasText: title }).click({ position: { x: 24, y: 14 } });
 }
 
 /** Studio's middle column scrolled to its top (the card stream opens at its bottom). */
@@ -2150,6 +2152,766 @@ for (const size of TALK_SIZES) {
   });
 }
 for (const screen of SCREENS) if (screen.id.startsWith("c2-")) NOT_STUDIO.add(screen.id);
+
+// [1.1.0 V5] The chat's model menu, with Unload in the loaded model's row, at the three sizes:
+// - v5-picker: as it opens, on the chat whose model (Qwen3 8B) is loaded;
+// - v5-long: the loaded model is the one with the long file name (`loaded=long`): a cut name, the
+//   gear, and Unload under them;
+// - v5-filter: "qwen" typed in the filter, where Enter now picks the first match;
+// - v5-keys: the arrow keys on Unload, under its row (a build without it, the "before" run, goes
+//   on to the next model);
+// - v5-asks: Enter on Unload while a reply is being written (the mock's `model_busy` says one is),
+//   so the app asks first;
+// - v5-header-asks: the same question from the header's menu (also in a "before" run).
+// With --strict the run notes an Unload cut off at the window's edge or missed by the arrow keys,
+// and a menu that scrolls sideways. `--only 'v5-*'` takes them all. Not Studio's own screens: no
+// body-share rule.
+async function openModelMenu(page, query = "", chat = "Refactor the download queue") {
+  await open(page, query);
+  await openChat(page, chat);
+  await settle(page, 600);
+  await page.getByRole("button", { name: "Model for this chat" }).click();
+  await page.getByRole("menu").waitFor();
+  await settle(page, 500);
+}
+const unloadRow = (page) => page.getByRole("menuitem", { name: /^Unload / });
+/** What --strict checks of the open menu. */
+async function checkModelMenu(page) {
+  if (await unloadRow(page).count()) await insideWindow(page, unloadRow(page), "Unload in the model's row");
+  const sideways = await page.getByRole("menu").evaluate((el) => el.scrollWidth > el.clientWidth);
+  if (sideways) note(page, "the model menu scrolls sideways");
+}
+/** Down the menu from its button to the loaded model's Unload, by keyboard: the first model (the
+ *  loaded one), its gear, then Unload under them. */
+async function arrowToUnload(page) {
+  // The menu moves the focus a moment after a key, so each press is given its moment.
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("ArrowDown");
+    await settle(page, 150);
+  }
+  await settle(page, 400);
+}
+const V5_SCREENS = [
+  { id: "v5-picker", run: (page) => openModelMenu(page) },
+  { id: "v5-long", run: (page) => openModelMenu(page, "loaded=long", "Vulkan or ROCm on a 7600?") },
+  {
+    id: "v5-filter",
+    run: async (page) => {
+      await openModelMenu(page);
+      await page.getByRole("textbox", { name: "Filter models in this list" }).fill("qwen");
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v5-keys",
+    run: async (page) => {
+      await openModelMenu(page);
+      await arrowToUnload(page);
+      const on = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+      if ((await unloadRow(page).count()) && !/^Unload /.test(on)) note(page, `the arrow keys stopped on "${on}", not on Unload`);
+    },
+  },
+  {
+    id: "v5-asks",
+    run: async (page) => {
+      await openModelMenu(page);
+      await arrowToUnload(page);
+      await page.keyboard.press("Enter");
+      await page.getByText("A reply is being written.").waitFor({ timeout: 4000 });
+      await settle(page, 500);
+    },
+  },
+  {
+    id: "v5-header-asks",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      // A narrow header folds its model line, and the menu, behind its "Model ready" button.
+      const menu = page.getByRole("button", { name: "Model menu" }).first();
+      if (!(await menu.isVisible())) await page.getByRole("button", { name: "Model ready" }).click();
+      await menu.click();
+      await page.getByRole("menuitem", { name: /Unload to free memory/ }).click();
+      await page.getByText("A reply is being written.").waitFor({ timeout: 4000 });
+      await settle(page, 500);
+    },
+  },
+];
+for (const state of V5_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({
+      id: `${state.id}-${size.tag}`,
+      name: `${state.id}-${size.tag}`,
+      viewport: size.viewport,
+      run: async (page) => {
+        await state.run(page);
+        if (!state.id.endsWith("asks")) await checkModelMenu(page);
+      },
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v5-")) NOT_STUDIO.add(screen.id);
+
+// [1.1.0 V2] Archive in the chat list, at the three sizes, in both themes (`--only 'v2-*'`): a row's
+// actions with Archive (`v2-row`, and `v2-project-row` with projects, where a row has five), the
+// chat's More menu (`v2-more`), the Archived switch once a chat is archived (`v2-switch`), and the
+// archived view: the list, a row's Unarchive, a search, none left, and the More menu of an archived
+// chat. With --strict a run throws when the screen is not what it says (no switch, a row's actions
+// over its title, the search box's hint cut off, the focus on the page after a row went).
+const v2Hover = async (page, title) => {
+  await showList(page);
+  // Over the title: where a row has five buttons, the middle of the row is one of them once they show.
+  await page.locator("[data-chat-row]", { hasText: title }).first().hover({ position: { x: 24, y: 14 } });
+  await settle(page, 400);
+};
+const v2Archive = async (page, title) => {
+  await v2Hover(page, title);
+  await page.getByRole("button", { name: `Archive ${title}` }).first().click();
+  await settle(page, 600);
+};
+const v2Turn = async (page) => {
+  await page.getByRole("switch", { name: "Archived" }).click();
+  await settle(page, 600);
+};
+/** A row whose actions are over its title, the box's hint wider than the box, or the switch wider
+ *  than the list: each is said. */
+const v2Check = async (page) => {
+  if (!STRICT) return;
+  const wrong = await page.evaluate(() => {
+    const out = [];
+    const nav = document.querySelector("nav[aria-label='Chat history']");
+    const box = document.querySelector("aside[aria-label='Chats'] input");
+    const wall = document.querySelector("aside[aria-label='Chats']").getBoundingClientRect();
+    const canvas = document.createElement("canvas").getContext("2d");
+    const style = getComputedStyle(box);
+    canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const hint = canvas.measureText(box.placeholder).width;
+    if (!box.value && hint > box.clientWidth + 1) out.push(`the search box's hint is cut off (${hint} > ${box.clientWidth}): ${box.placeholder}`);
+    const sw = document.querySelector("[role='switch']");
+    if (sw && sw.getBoundingClientRect().right > wall.right) out.push("the Archived switch is cut off");
+    for (const row of nav.querySelectorAll("li.group")) {
+      const chat = row.querySelector("[data-chat-row]");
+      if (!chat || !chat.matches(":hover")) continue;
+      const actions = chat.parentElement.lastElementChild.getBoundingClientRect();
+      const title = chat.querySelector("span > span").getBoundingClientRect();
+      if (title.right > actions.left + 1) out.push("a row's actions cover its title");
+      if (actions.right > wall.right) out.push("a row's actions are cut off");
+    }
+    return out;
+  });
+  if (wrong.length) throw new Error(wrong.join("; "));
+};
+/** After a row goes, the focus is on a control of the list, never on the page. */
+const v2Focus = async (page, want) => {
+  if (!STRICT) return;
+  const on = await page.evaluate((selector) => document.activeElement?.matches(selector) ?? false, want);
+  if (!on) throw new Error(`the focus should be on ${want}`);
+};
+const V2_SCREENS = [
+  {
+    id: "v2-row",
+    run: async (page) => {
+      await open(page, "");
+      await v2Hover(page, "Vulkan or ROCm on a 7600?");
+      await page.getByRole("button", { name: "Archive Vulkan or ROCm on a 7600?" }).waitFor();
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-project-row",
+    run: async (page) => {
+      await open(page, "projects=1");
+      await v2Hover(page, "Autumn trip packing list");
+      await page.getByRole("button", { name: "Archive Autumn trip packing list" }).waitFor();
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-more",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "More for this chat" }).click();
+      await page.getByRole("menuitem", { name: "Archive" }).waitFor();
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v2-switch",
+    run: async (page) => {
+      await open(page, "");
+      await v2Archive(page, "Regex for nginx access logs");
+      await v2Focus(page, "[data-chat-row]");
+      await page.getByRole("switch", { name: "Archived" }).waitFor();
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-archived",
+    run: async (page) => {
+      await open(page, "projects=1");
+      await v2Archive(page, "Sourdough schedule");
+      await v2Archive(page, "Regex for nginx access logs");
+      await v2Turn(page);
+      await page.getByRole("button", { name: "Unarchive Sourdough schedule" }).waitFor({ state: "attached" });
+      if (STRICT && (await page.locator("[data-projects-section]").count())) throw new Error("the archived view shows the projects");
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-archived-row",
+    run: async (page) => {
+      await open(page, "");
+      await v2Archive(page, "Regex for nginx access logs");
+      await v2Turn(page);
+      await v2Hover(page, "Regex for nginx access logs");
+      await page.getByRole("button", { name: "Unarchive Regex for nginx access logs" }).waitFor();
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-archived-search",
+    run: async (page) => {
+      await open(page, "");
+      await v2Archive(page, "Sourdough schedule");
+      await v2Archive(page, "Regex for nginx access logs");
+      await v2Turn(page);
+      await page.getByRole("textbox", { name: "Search archived chats" }).fill("sour");
+      await settle(page, 600);
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-archived-empty",
+    run: async (page) => {
+      await open(page, "");
+      await v2Archive(page, "Regex for nginx access logs");
+      await v2Turn(page);
+      await v2Hover(page, "Regex for nginx access logs");
+      await page.getByRole("button", { name: "Unarchive Regex for nginx access logs" }).click();
+      await page.getByText("No archived chats.").waitFor();
+      await settle(page, 500);
+      await v2Focus(page, "[role='switch']");
+      await v2Check(page);
+    },
+  },
+  {
+    // Every chat archived, one at a time by its row's own button: the list says so (and not that
+    // there are none), the switch leads to them and the focus is on New chat.
+    id: "v2-all-archived",
+    run: async (page) => {
+      await open(page, "");
+      // (A window under 800 px starts with the list folded.)
+      await showList(page);
+      const rows = page.locator("[data-chat-row]");
+      while (await rows.count()) await v2Archive(page, await rows.first().locator("span > span").first().textContent());
+      await page.getByRole("switch", { name: "Archived" }).waitFor();
+      if (STRICT) {
+        await page.getByText("All chats are archived.").waitFor({ timeout: 3000 });
+        const newChat = page.getByRole("button", { name: "New chat", exact: true });
+        if (!(await newChat.evaluate((el) => el === document.activeElement))) throw new Error("the focus should be on New chat");
+      }
+      await v2Check(page);
+    },
+  },
+  {
+    id: "v2-archived-more",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await v2Archive(page, "Refactor the download queue");
+      await v2Turn(page);
+      await page.getByRole("button", { name: "More for this chat" }).click();
+      await page.getByRole("menuitem", { name: "Unarchive" }).waitFor();
+      await settle(page, 400);
+    },
+  },
+];
+for (const state of V2_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({ id: `${state.id}-${size.tag}`, name: `${state.id}-${size.tag}`, viewport: size.viewport, run: state.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v2-")) NOT_STUDIO.add(screen.id);
+
+// [1.1.0 V3] Settings, Diagnostics: Usage and speed, at the three sizes, in both themes (`--only
+// 'v3-*'`): the last 30 days as it opens (`v3-usage`) and all time (`v3-all`), more models than the
+// table's box holds (`v3-many`), nothing recorded (`v3-none`), the first count under way (`v3-slow`)
+// and one that failed (`v3-fail`). With --strict a run throws when the table does not scroll inside
+// its card, or the card is wider than the page.
+async function v3Usage(page, query = "") {
+  await open(page, query);
+  await openAppSettings(page);
+  await settle(page, 400);
+  // (A narrow window lists the sections in a menu, not in tabs.)
+  const tab = page.getByRole("tab", { name: "Diagnostics" });
+  if (await tab.count()) await tab.click();
+  else {
+    await page.getByRole("combobox", { name: "Settings section" }).click();
+    await page.getByRole("option", { name: "Diagnostics" }).click();
+  }
+  const card = page.getByRole("region", { name: "Usage and speed" });
+  await card.waitFor();
+  await settle(page, 600);
+  await card.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await settle(page, 300);
+  return card;
+}
+/** The table's box is inside the card and whole on the page, and with `higher` its rows scroll in it. */
+async function v3Check(card, higher = false) {
+  if (!STRICT) return;
+  const wrong = await card.evaluate((el, more) => {
+    const out = [];
+    let page = el.parentElement;
+    while (page && getComputedStyle(page).overflowY !== "auto") page = page.parentElement;
+    if (page.scrollWidth > page.clientWidth) out.push("the page scrolls sideways");
+    const box = el.querySelector("table").parentElement;
+    if (box.getBoundingClientRect().right > el.getBoundingClientRect().right + 1) out.push("the table is wider than its card");
+    if (box.clientHeight > page.clientHeight) out.push("the table's box is higher than the page");
+    if (more && box.scrollHeight <= box.clientHeight) out.push("the table does not scroll in its box");
+    return out;
+  }, higher);
+  if (wrong.length) throw new Error(wrong.join("; "));
+}
+const V3_SCREENS = [
+  { id: "v3-usage", run: async (page) => v3Check(await v3Usage(page)) },
+  {
+    id: "v3-all",
+    run: async (page) => {
+      const card = await v3Usage(page);
+      await card.getByRole("button", { name: "All time" }).click();
+      await settle(page, 400);
+      await v3Check(card);
+    },
+  },
+  {
+    id: "v3-many",
+    run: async (page) => {
+      const card = await v3Usage(page, "usage=many");
+      await card.locator("table").evaluate((el) => el.parentElement.scrollBy(0, 60));
+      await settle(page, 300);
+      await v3Check(card, true);
+    },
+  },
+  { id: "v3-none", run: (page) => v3Usage(page, "usage=none") },
+  { id: "v3-slow", run: (page) => v3Usage(page, "usage=slow") },
+  { id: "v3-fail", run: (page) => v3Usage(page, "usage=fail") },
+];
+for (const state of V3_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({ id: `${state.id}-${size.tag}`, name: `${state.id}-${size.tag}`, viewport: size.viewport, run: state.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v3-")) NOT_STUDIO.add(screen.id);
+
+// [1.1.0 V4] The command palette, at the three sizes, in both themes (`--only 'v4-*'`): as it opens,
+// the open chat's actions, the chats a search finds with the words around it, the same search while
+// it is still looked for (`?chatsearch=slow`) and once it failed (`=fail`), the personas, and the
+// dialogs it opens (Export, a persona's blanks), which keep the keyboard. With --strict a run throws
+// when what is selected, or what has the focus, is not what it should be.
+async function v4Palette(page, query, words) {
+  await open(page, query);
+  await openChat(page, "Refactor the download queue");
+  await settle(page, 600);
+  await page.keyboard.press("ControlOrMeta+p");
+  await page.locator("[data-command-palette]").waitFor();
+  await page.keyboard.type(words);
+  await settle(page, 700);
+}
+const v4Selected = async (page, want) => {
+  const row = await page.locator("[data-palette-item][aria-selected='true']").getAttribute("data-palette-item");
+  if (STRICT && row !== want) throw new Error(`${want} should be selected, not ${row}`);
+};
+/** Enter opened a dialog named `title`, and the keyboard is in it. */
+const v4Opened = async (page, title) => {
+  const dialog = page.getByRole("dialog", { name: title });
+  await dialog.waitFor();
+  await settle(page, 400);
+  if (STRICT && !(await dialog.evaluate((el) => el.contains(document.activeElement)))) throw new Error(`the focus should be in "${title}"`);
+};
+const V4_SCREENS = [
+  { id: "v4-open", run: (page) => v4Palette(page, "personas=1", "") },
+  { id: "v4-chat", run: (page) => v4Palette(page, "", "this chat") },
+  {
+    // Only a message has the word, no title.
+    id: "v4-found",
+    run: async (page) => {
+      await v4Palette(page, "", "fado");
+      await v4Selected(page, "chat:6");
+    },
+  },
+  {
+    id: "v4-found-many",
+    run: async (page) => {
+      await v4Palette(page, "", "the queue");
+      await v4Selected(page, "chat:7");
+    },
+  },
+  {
+    id: "v4-searching",
+    run: async (page) => {
+      await v4Palette(page, "chatsearch=slow", "fado");
+      await page.getByText("Searching your chats…").waitFor();
+    },
+  },
+  {
+    id: "v4-failed",
+    run: async (page) => {
+      await v4Palette(page, "chatsearch=fail", "sourdough");
+      await page.getByText("Your chats could not be searched.").waitFor();
+      await v4Selected(page, "chat:2");
+    },
+  },
+  {
+    id: "v4-personas",
+    run: async (page) => {
+      await v4Palette(page, "personas=1", "persona");
+      await v4Selected(page, "prompt:sp_reviewer");
+    },
+  },
+  {
+    id: "v4-blanks",
+    run: async (page) => {
+      await v4Palette(page, "personas=1", "letter writer");
+      await page.keyboard.press("Enter");
+      await v4Opened(page, "Letter writer");
+    },
+  },
+  {
+    // Enter is held down here: the presses it goes on to make do not close the dialog.
+    id: "v4-export",
+    run: async (page) => {
+      await v4Palette(page, "", "export chat");
+      for (let press = 0; press < 5; press++) await page.keyboard.down("Enter");
+      await v4Opened(page, "Export this chat");
+      await page.keyboard.up("Enter");
+    },
+  },
+];
+for (const state of V4_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({ id: `${state.id}-${size.tag}`, name: `${state.id}-${size.tag}`, viewport: size.viewport, run: state.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v4-")) NOT_STUDIO.add(screen.id);
+
+// [1.1.0 V6] Saved prompts and personas (`?personas=1`): the list and the question before a
+// prompt is deleted (also for a name as long as one can be, with no space to break at: a run notes
+// a question that runs out sideways), the "+" menu's personas, a persona's blanks from it, and
+// starting one whose model is not loaded (the question, since a reply is being written) or is
+// gone. At the three sizes, both themes; `--only 'v6-*'` takes all of them, before and after the
+// change (before it, "+" lists no persona, so those screens show the menu as it was, and the
+// blanks come from "/").
+/** 60 characters, the longest name a saved prompt can have. */
+const V6_LONG_NAME = "Translate_into_French_and_keep_every_technical_term_as_it_is";
+async function v6Chat(page, query = "personas=1") {
+  await open(page, query);
+  await openChat(page, "Refactor the download queue");
+  await settle(page, 600);
+}
+async function v6Plus(page) {
+  await page.getByRole("button", { name: "Add to this message" }).click();
+  await settle(page, 300);
+  const personas = page.getByRole("menuitem", { name: "Start a persona" });
+  if (await personas.count()) {
+    await personas.press("ArrowRight");
+    await settle(page, 400);
+  }
+}
+/** The "/" list's row for `words`, chosen with Enter. */
+async function v6Slash(page, words) {
+  const box = page.getByRole("combobox", { name: "Message" });
+  await box.click();
+  await box.pressSequentially(`/${words}`);
+  await settle(page, 500);
+  await box.press("Enter");
+  await settle(page, 900);
+}
+async function v6Prompts(page) {
+  await open(page, "personas=1");
+  await openAppSettings(page);
+  await settle(page, 400);
+  // (A narrow window lists the sections in a menu, not in tabs.)
+  const tab = page.getByRole("tab", { name: "Saved prompts" });
+  if (await tab.count()) await tab.click();
+  else {
+    await page.getByRole("combobox", { name: "Settings section" }).click();
+    await page.getByRole("option", { name: "Saved prompts" }).click();
+  }
+  await settle(page, 600);
+}
+const V6_SCREENS = [
+  { id: "v6-list", run: v6Prompts },
+  {
+    id: "v6-delete",
+    run: async (page) => {
+      await v6Prompts(page);
+      await page.getByRole("button", { name: "Delete Translate" }).click();
+      await settle(page, 500);
+    },
+  },
+  {
+    id: "v6-delete-long",
+    run: async (page) => {
+      await v6Prompts(page);
+      await page.getByRole("button", { name: "Edit Translate" }).click();
+      await page.locator("#saved-prompt-name").fill(V6_LONG_NAME);
+      await page.getByRole("button", { name: "Save" }).click();
+      await settle(page, 600);
+      await page.getByRole("button", { name: `Delete ${V6_LONG_NAME}` }).click();
+      await settle(page, 500);
+      const out = await page.getByRole("alertdialog").evaluate((el) => el.scrollWidth - el.clientWidth);
+      if (out > 0) note(page, `the question runs ${out}px out sideways`);
+    },
+  },
+  {
+    id: "v6-plus",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Plus(page);
+    },
+  },
+  {
+    id: "v6-plus-none",
+    run: async (page) => {
+      await v6Chat(page, "");
+      await v6Plus(page);
+    },
+  },
+  {
+    id: "v6-blanks",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Plus(page);
+      const letter = page.getByRole("menuitem", { name: /Letter writer/ });
+      if (await letter.count()) {
+        await letter.click();
+      } else {
+        await page.keyboard.press("Escape");
+        await v6Slash(page, "Letter");
+      }
+      await settle(page, 600);
+    },
+  },
+  {
+    id: "v6-model",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Slash(page, "reviewer");
+    },
+  },
+  {
+    id: "v6-gone",
+    run: async (page) => {
+      await v6Chat(page);
+      await v6Slash(page, "translator");
+    },
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of V6_SCREENS) {
+    SCREENS.push({ id: `${screen.id}-${size.tag}`, name: `${screen.id}-${size.tag}`, viewport: size.viewport, run: screen.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v6-")) NOT_STUDIO.add(screen.id);
+
+// [1.1.0 V7] Compare answers, opened on the chat's message as a person opens it (its Compare
+// button), with `?compare=reasoning` (mock/compare.ts): the first answer has its reasoning and its
+// words, the second has only its reasoning so far, and its column must not look empty or stuck.
+// `v7-compare-open` also opens the first column's reasoning. At the three sizes. At 720 x 480 the
+// second column is below the fold: the sheet scrolls to it (where both columns show, nothing moves).
+async function v7Compare(page) {
+  await open(page, "compare=reasoning");
+  await openChat(page, "Refactor the download queue");
+  await settle(page, 600);
+  await page.getByRole("button", { name: "Compare", exact: true }).last().click();
+  await settle(page, 500);
+  await page.getByRole("button", { name: "Compare answers", exact: true }).click();
+  await settle(page, 2500);
+  await page.getByRole("dialog", { name: "Compare answers" }).locator("section[aria-label]").nth(1).scrollIntoViewIfNeeded();
+  await settle(page, 300);
+}
+const V7_SCREENS = [
+  { id: "v7-compare", run: v7Compare },
+  {
+    id: "v7-compare-open",
+    run: async (page) => {
+      await v7Compare(page);
+      // Looked for in the dialog: the chat behind it may have a stored reply's thinking too.
+      const fold = page.getByRole("dialog", { name: "Compare answers" }).getByText("Thinking", { exact: true });
+      if (await fold.count()) await fold.first().click();
+      await settle(page, 400);
+    },
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of V7_SCREENS) {
+    SCREENS.push({ id: `${screen.id}-${size.tag}`, name: `${screen.id}-${size.tag}`, viewport: size.viewport, run: screen.run });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("v7-")) NOT_STUDIO.add(screen.id);
+
+// [1.1.0 V8] Studio Remix (the ingredients bin, the visual bible) and the Studio engine's line
+// while the Windows pack downloads (`?engine=`), at the three sizes. `v8-base-*` also run on a build
+// from before the change; `v8-new-*` are the states the change adds. `--only 'v8-*'`.
+async function openRemix(page) {
+  await open(page);
+  await page.getByRole("tab", { name: "Remix" }).click();
+  await page.locator("[data-remix-ingredient]").first().waitFor();
+  await settle(page, 1200);
+}
+const v8Card = (page, name) => page.locator("[data-remix-ingredient]", { hasText: `@${name}` });
+const v8Bible = (page) => page.getByRole("button", { name: "Visual bible", exact: true });
+async function v8EngineInModels(page, query) {
+  await open(page, `view=studio&${query}`);
+  await openLocalModels(page);
+  await mainToTop(page);
+  await settle(page, 300);
+}
+async function v8EngineInSettings(page, query) {
+  await open(page, `view=studio&${query}`);
+  await openAppSettings(page);
+  await settle(page, 400);
+  // A narrow Settings has its pages in a menu, not in tabs.
+  if (await page.getByRole("tab", { name: "Studio" }).count()) await page.getByRole("tab", { name: "Studio" }).click();
+  else {
+    await page.getByRole("dialog").getByRole("combobox").click();
+    await page.getByRole("option", { name: "Studio" }).click();
+  }
+  await settle(page, 500);
+  await page.getByRole("dialog").getByText(/^Studio engine:/).first().scrollIntoViewIfNeeded();
+  await settle(page, 300);
+}
+const V8_SCREENS = [
+  { id: "v8-base-remix", run: openRemix },
+  {
+    id: "v8-base-active",
+    run: async (page) => {
+      await openRemix(page);
+      await v8Card(page, "Maya").locator("button[aria-pressed]").click();
+      await v8Card(page, "RainyAlley").locator("button[aria-pressed]").click();
+      await page.mouse.move(1, 1);
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v8-base-bible",
+    run: async (page) => {
+      await openRemix(page);
+      await v8Bible(page).click();
+      await settle(page, 500);
+    },
+  },
+  { id: "v8-base-engine-models", run: (page) => v8EngineInModels(page, "engine=downloading") },
+  { id: "v8-base-engine-partial", run: (page) => v8EngineInModels(page, "engine=partial") },
+  { id: "v8-base-engine-settings", settings: true, run: (page) => v8EngineInSettings(page, "engine=downloading") },
+  { id: "v8-new-engine-unpacking", run: (page) => v8EngineInModels(page, "engine=unpacking") },
+  {
+    id: "v8-new-long-name",
+    // The bar stays where it is while the name box is open, however long the name (noted).
+    run: async (page) => {
+      await openRemix(page);
+      const at = async () => {
+        const box = await page.locator("[data-remix-view]").getByText("New project").boundingBox();
+        return `${Math.round(box.x)},${Math.round(box.y)}`;
+      };
+      await page.getByRole("button", { name: "Rename project" }).click();
+      await page.getByRole("textbox", { name: "Project name" }).fill("A very long project name that goes on and on past the picker");
+      await page.keyboard.press("Enter");
+      await settle(page, 400);
+      const closed = await at();
+      await page.getByRole("button", { name: "Rename project" }).click();
+      await settle(page, 200);
+      const open = await at();
+      if (open !== closed) note(page, `the bar moved as the name box opened: New project at ${closed}, then ${open}`);
+      await page.keyboard.press("Escape");
+      await page.mouse.move(1, 1);
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v8-new-delete-unsaved",
+    run: async (page) => {
+      await openRemix(page);
+      // The delete button shows with two projects or more.
+      await page.locator("[data-remix-view]").getByText("New project").click();
+      await page.getByRole("textbox", { name: "New project" }).fill("Desert Bloom");
+      await page.keyboard.press("Enter");
+      await settle(page, 400);
+      await v8Bible(page).click();
+      await settle(page, 400);
+      await page.getByRole("textbox", { name: "Visual bible" }).fill("Hand-held 16mm, pale morning fog, soft greens");
+      await page.getByRole("button", { name: "Delete project" }).click();
+      await page.getByRole("alertdialog", { name: 'Delete project "Desert Bloom"?' }).waitFor();
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v8-new-cancelled",
+    run: async (page) => {
+      await v8EngineInModels(page, "engine=downloading");
+      await page.getByRole("button", { name: "Cancel downloading the Studio engine" }).click();
+      await settle(page, 500);
+    },
+  },
+  {
+    id: "v8-new-rename",
+    run: async (page) => {
+      await openRemix(page);
+      await v8Card(page, "Maya").hover();
+      await page.getByRole("button", { name: "Rename Maya" }).click();
+      await settle(page, 300);
+    },
+  },
+  {
+    id: "v8-new-role",
+    run: async (page) => {
+      await openRemix(page);
+      await page.getByRole("button", { name: "Role of Maya: Character" }).click();
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "v8-new-project",
+    run: async (page) => {
+      await openRemix(page);
+      await page.getByRole("button", { name: "Rename project" }).click();
+      await settle(page, 300);
+    },
+  },
+  {
+    id: "v8-new-mention",
+    run: async (page) => {
+      await openRemix(page);
+      await page.getByRole("textbox", { name: "Shot prompt" }).fill("@Maya walks through the neon rain");
+      await v8Card(page, "Maya").hover();
+      await page.getByRole("button", { name: "Rename Maya" }).click();
+      await page.getByRole("textbox", { name: "New name for Maya" }).fill("Mia");
+      await page.keyboard.press("Enter");
+      await settle(page, 600);
+    },
+  },
+  {
+    id: "v8-new-bible-question",
+    run: async (page) => {
+      await openRemix(page);
+      await v8Bible(page).click();
+      await settle(page, 400);
+      await page.getByRole("textbox", { name: "Visual bible" }).fill("Hand-held 16mm, pale morning fog, soft greens");
+      await v8Bible(page).click();
+      await page.getByRole("alertdialog", { name: "Save the changes to the visual bible?" }).waitFor();
+      await settle(page, 400);
+    },
+  },
+];
+for (const state of V8_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({ id: `${state.id}-${size.tag}`, name: `${state.id}-${size.tag}`, viewport: size.viewport, run: state.run });
+    // Settings is not Studio's own screen: no body-share rule.
+    if (state.settings) NOT_STUDIO.add(`${state.id}-${size.tag}`);
+  }
+}
 
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>

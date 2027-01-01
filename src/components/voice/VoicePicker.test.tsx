@@ -8,7 +8,7 @@
 // "default", shown as "Default voice"; none, with cloning (only the person's voices, and no
 // default to pick); one, without cloning (nothing to pick).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within, type BoundFunctions, type queries } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within, type BoundFunctions, type queries } from "@testing-library/react";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import type { VoiceModel } from "./types";
 
@@ -288,6 +288,9 @@ describe("Make a voice from your audio", () => {
     await click(menu.getByRole("menuitem", { name: "Make a voice from your audio" }));
     expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.getByRole("dialog", { name: "Make a voice" })).toBeTruthy();
+    // [1.1.0 V5] The key that chose the row, still held, presses nothing in the dialog (it would ask
+    // for a file again and again).
+    await waitFor(() => expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false));
     // Without what to open, nothing there to press that does nothing.
     cleanup();
     const { VoicePicker } = await import("./VoicePicker");

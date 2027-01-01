@@ -10,6 +10,7 @@ import { useStudio } from "../store/studio";
 import { visiblePath } from "./FolderChip";
 import { Reveal } from "./light/Reveal";
 import { ICON_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { ignoreHeldKeys } from "./ui/heldKeys";
 import { FOCUS_RING, OPTION, POPUP } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
@@ -110,7 +111,13 @@ export function ProjectList(props: {
                       </button>
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Portal>
-                      <DropdownMenu.Content align="end" sideOffset={4} className={`${POPUP} min-w-40`}>
+                      <DropdownMenu.Content
+                        align="end"
+                        sideOffset={4}
+                        // The Enter that chose a row can still be held as its dialog opens on Cancel.
+                        onCloseAutoFocus={ignoreHeldKeys}
+                        className={`${POPUP} min-w-40`}
+                      >
                         <DropdownMenu.Item className={OPTION} onSelect={() => openEditDialog(p.id)}>
                           <Pencil size={13} className="shrink-0 text-fg-muted" aria-hidden />
                           <span>{PROJECT_WORDS.editProject}</span>

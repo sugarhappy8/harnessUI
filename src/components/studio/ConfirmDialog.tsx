@@ -21,14 +21,28 @@ export function ConfirmDialog(props: {
   actionLabel: string;
   destructive?: boolean;
   onConfirm(): void;
+  /** Where the keyboard goes as the question closes (there is no button that opened it for Radix
+   *  to give it back to): call `preventDefault`, then focus. */
+  onCloseAutoFocus?(event: Event): void;
+  /** [1.1.0 V8] Where the focus goes once it closes, for a question that no `Trigger` opened:
+   *  Radix then has nothing to give it back to. */
+  back?: HTMLElement | null;
 }) {
   const { note } = props;
   return (
     <AlertDialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
-        <AlertDialog.Content className="fixed top-1/2 left-1/2 w-[26rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
-          <AlertDialog.Title className="text-title">{props.title}</AlertDialog.Title>
+        <AlertDialog.Content
+          className="fixed top-1/2 left-1/2 w-[26rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop"
+          onCloseAutoFocus={(e) => {
+            if (!props.back) return props.onCloseAutoFocus?.(e);
+            e.preventDefault();
+            props.back.focus();
+          }}
+        >
+          {/* [1.1.0 V6] A title may name something with no space in it to break at. */}
+          <AlertDialog.Title className="text-title wrap-anywhere">{props.title}</AlertDialog.Title>
           {note === undefined ? (
             <AlertDialog.Description className="mt-2 text-fg-muted">{props.body}</AlertDialog.Description>
           ) : (

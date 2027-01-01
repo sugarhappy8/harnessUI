@@ -323,6 +323,8 @@ connect_load_on
 connect_list_engines
 connect_clear_rpc_cache
 set_chat_pinned
+set_chat_archived
+chat_usage_stats
 take_start_notices
 backup_inspect
 backup_overview

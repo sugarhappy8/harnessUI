@@ -48,6 +48,7 @@ vi.mock("./GitSettings", () => ({ GitSettings: () => <p>git page</p> }));
 vi.mock("./SearchSettings", () => ({ SearchSettings: () => <p>search page</p> }));
 vi.mock("./evals/Benchmarks", () => ({ Benchmarks: () => <p>benchmarks page</p> }));
 vi.mock("./evals/ModelCheck", () => ({ ModelCheck: () => <p>model check page</p> }));
+vi.mock("./settings/UsageStats", () => ({ UsageStats: () => <p>usage page</p> }));
 vi.mock("./settings/LocalModels", () => ({ LocalModels: () => <p>local models page</p> }));
 vi.mock("./settings/OtherApps", () => ({ OtherApps: () => <p>other apps page</p> }));
 vi.mock("./settings/Reverse", () => ({ Reverse: () => <p>reverse page</p> }));
@@ -96,6 +97,16 @@ async function open(initialTab = "skills", onOpenChange: (open: boolean) => void
 
 describe("Settings: the section list stays inside the dialog and scrolls", () => {
   afterEach(() => cleanup());
+
+  // [1.1.0 V5] The Enter on the Settings button, or on a menu's row, can still be held as the dialog
+  // opens on its Close.
+  it("is not closed by the held key that opened it, only by a press of its own", async () => {
+    await open();
+    const close = screen.getByRole("button", { name: "Close settings" });
+    expect(document.activeElement).toBe(close);
+    for (const key of ["Enter", " "]) expect(fireEvent.keyDown(close, { key, repeat: true }), key).toBe(false);
+    expect(fireEvent.keyDown(close, { key: "Enter" })).toBe(true);
+  });
 
   it("bounds the dialog to the window's height", async () => {
     const dialog = await open();
@@ -385,6 +396,14 @@ describe("Settings: opening on a section shows its row in the list", () => {
     } finally {
       tauriMode = false;
     }
+  });
+
+  it("has Usage and speed on Diagnostics, beside the checks (1.1.0 V3)", async () => {
+    const dialog = await open("diagnostics");
+    const page = dialog.querySelector<HTMLElement>('[data-settings-page="diagnostics"]')!;
+    expect(within(page).getByText("usage page")).toBeTruthy();
+    expect(within(page).getByRole("button", { name: "Run backend check" })).toBeTruthy();
+    expect(within(page).getByText("benchmarks page")).toBeTruthy();
   });
 
   it("starts every page with its title and one sentence (0.6.5 B16.2)", async () => {

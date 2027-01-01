@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ListMotion } from "../light/ListMotion";
 import { MovingLight } from "../light/MovingLight";
+import { cancelOnEscape } from "../ui/cancelOnEscape";
 import { ChipGroup } from "../ui/ChipGroup";
 import { FOCUS_RING } from "../ui/styles";
 import { Tip } from "../ui/Tip";
@@ -117,10 +118,7 @@ function PinItem(props: {
     if (await run(() => api.editPin(target, pin.id, draft))) setDraft(null);
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      setDraft(null);
-    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       void keep();
     }
@@ -135,14 +133,13 @@ function PinItem(props: {
       aria-label={`Pinned instruction ${props.index + 1}`}
     >
       {editing ? (
-        <div className="space-y-2">
+        <div className="space-y-2" data-pin-edit onKeyDown={(e) => cancelOnEscape(e, () => setDraft(null))}>
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKey}
             rows={3}
             autoFocus
-            data-pin-edit
             aria-label="Pinned instruction"
             aria-describedby={counterId}
             className={`niche w-full resize-y rounded-lg p-2 text-sm ${FOCUS_RING}`}
@@ -350,7 +347,9 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
         </p>
       )}
 
-      <div className="slab space-y-2 rounded-xl p-3">
+      {/* [1.1.0 V7] While there are words in the box, an Esc in the panel does not close it (Workbench):
+          they would go with it. With the box empty, Esc closes the panel as anywhere else in it. */}
+      <div className="slab space-y-2 rounded-xl p-3" data-unsaved={text !== "" || undefined}>
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderKanban, PanelLeft, Search } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderKanban, PanelLeft, Search } from "lucide-react";
+import { focusInputIfLost } from "../lib/focusInput";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
 import {
+  ARCHIVE_WORDS,
   CANT_OPEN,
   CHAT_WORDS,
   COMPOSER_WORDS,
@@ -156,6 +158,7 @@ export function ChatView(
     dismissStoppedTurn,
     pickModel,
     forkChat,
+    setChatArchived,
   } = useApp();
   // A change of what is loaded that waits, and the model a switch loads while its call runs.
   const waiting = useWaiting((s) => s.change);
@@ -206,6 +209,23 @@ export function ChatView(
   }, [detail]);
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
   const chatKey = detail?.chat.id ?? null;
+  // [1.1.0 V4] The command palette's Export chat… and Repeat on a schedule… open the same dialogs
+  // as More does, for the chat the palette was opened on.
+  useEffect(() => {
+    const isHere = (event: Event) => chatKey !== null && (event as CustomEvent<unknown>).detail === chatKey;
+    const onExport = (event: Event) => {
+      if (isHere(event)) setExportOpen(true);
+    };
+    const onRepeat = (event: Event) => {
+      if (isHere(event)) setRepeatOpen(true);
+    };
+    window.addEventListener("app:export-chat", onExport);
+    window.addEventListener("app:repeat-chat", onRepeat);
+    return () => {
+      window.removeEventListener("app:export-chat", onExport);
+      window.removeEventListener("app:repeat-chat", onRepeat);
+    };
+  }, [chatKey]);
   const extra = earlier.chatId === chatKey ? earlier.count : 0;
   // In-chat Find (Ctrl+F / Cmd+F) state, cleared whenever switching conversations.
   const [findOpen, setFindOpen] = useState(false);
@@ -285,7 +305,8 @@ export function ChatView(
   const lastUserId = [...messages].reverse().find((m) => m.role === "user")?.id ?? -1;
   const stopped = detail ? (stoppedTurns[detail.chat.id] ?? null) : null;
   // [0.0.7 P6a review] The sidebar's list holds only the chats a search finds: a running chat it
-  // leaves out is looked up in the whole list, so the line still names it.
+  // leaves out is looked up in the whole list, so the line still names it. [1.1.0 V2] The whole
+  // list leaves the archived chats out, so those are looked at too.
   const listedTitle = elsewhere !== null ? (chats.find((c) => c.id === elsewhere)?.title ?? null) : null;
   const [lookedUp, setLookedUp] = useState<{ chatId: number; title: string } | null>(null);
   useEffect(() => {
@@ -293,8 +314,10 @@ export function ChatView(
     let alive = true;
     ipc
       .listChats(null)
-      .then((all) => {
-        const found = all.find((c) => c.id === elsewhere);
+      .then(async (all) => {
+        const found =
+          all.find((c) => c.id === elsewhere) ??
+          (await ipc.listChats(null, undefined, undefined, true)).find((c) => c.id === elsewhere);
         if (alive && found) setLookedUp({ chatId: elsewhere, title: found.title });
       })
       .catch(() => undefined);
@@ -714,6 +737,24 @@ export function ChatView(
     </Tip>
   );
 
+  // [1.1.0 V2] Archive, or Unarchive for a chat that is archived. The chat stays open, and a reply
+  // being written goes on.
+  const archiveItem = detail && (
+    <DropdownMenu.Item
+      className={MORE_MENU_ITEM}
+      onSelect={() =>
+        void setChatArchived(detail.chat.id, !detail.chat.archived).catch((e: unknown) => showError(toErrorInfo(e)))
+      }
+    >
+      {detail.chat.archived ? (
+        <ArchiveRestore size={14} aria-hidden className="shrink-0 text-fg-muted" />
+      ) : (
+        <Archive size={14} aria-hidden className="shrink-0 text-fg-muted" />
+      )}
+      <span className="min-w-0 truncate">{detail.chat.archived ? ARCHIVE_WORDS.unarchive : ARCHIVE_WORDS.archive}</span>
+    </DropdownMenu.Item>
+  );
+
   const projectItem = activeProject && (
     <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={() => useProjects.getState().openEditDialog(activeProject.id)}>
       <FolderKanban size={14} aria-hidden className="shrink-0 text-fg-muted" />
@@ -848,6 +889,7 @@ export function ChatView(
                       <CalendarClock size={14} aria-hidden className="shrink-0 text-fg-muted" />
                       <span className="min-w-0 truncate">{SCHEDULES.menuItem}</span>
                     </DropdownMenu.Item>
+                    {archiveItem}
                   </HeaderMoreMenu>
                   <ToolsPanel
                     key={detail.chat.id}
@@ -1030,6 +1072,7 @@ export function ChatView(
                 <CalendarClock size={14} aria-hidden className="shrink-0 text-fg-muted" />
                 <span className="min-w-0 truncate">{SCHEDULES.menuItem}</span>
               </DropdownMenu.Item>
+              {archiveItem}
             </HeaderMoreMenu>
           </div>
         )}
@@ -1454,6 +1497,8 @@ export function ChatView(
           mode="single"
           open={exportOpen}
           onOpenChange={setExportOpen}
+          // [1.1.0 V4] The menu or the palette it was chosen in is gone when it closes.
+          onCloseAutoFocus={focusInputIfLost}
           chatId={detail.chat.id}
           chatTitle={detail.chat.title}
         />
@@ -1462,6 +1507,7 @@ export function ChatView(
         <RepeatDialog
           open={repeatOpen}
           onOpenChange={setRepeatOpen}
+          onCloseAutoFocus={focusInputIfLost}
           sourceChatId={detail.chat.id}
           defaultName={detail.chat.title}
           defaultPrompt={[...messages].reverse().find((m) => m.role === "user")?.text ?? ""}

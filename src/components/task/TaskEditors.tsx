@@ -1,18 +1,11 @@
-import { useState, type KeyboardEvent } from "react";
+import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { cancelOnEscape } from "../ui/cancelOnEscape";
 import { FOCUS_RING } from "../ui/styles";
 import { STEP_LABEL, StepMark } from "./TaskParts";
 import type { StepStatus, TaskStep } from "./types";
 
 const field = `niche w-full rounded-lg px-2 py-1 text-sm ${FOCUS_RING}`;
-
-/** Escape in a field leaves the edit. The field's own key: not also the chat's (Talk ends, a reply
- *  stops on Esc). */
-function cancelOnEscape(e: KeyboardEvent, onCancel: () => void) {
-  if (e.key !== "Escape") return;
-  e.preventDefault();
-  onCancel();
-}
 
 function Buttons(props: { onApply: () => void; onCancel: () => void; busy: boolean }) {
   return (
@@ -47,7 +40,7 @@ export function TextEditor(props: {
 }) {
   const [value, setValue] = useState(props.value);
   return (
-    <div>
+    <div onKeyDown={(e) => cancelOnEscape(e, props.onCancel)}>
       {props.multiline ? (
         <textarea
           aria-label={props.label}
@@ -55,7 +48,6 @@ export function TextEditor(props: {
           value={value}
           autoFocus
           onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => cancelOnEscape(e, props.onCancel)}
         />
       ) : (
         <input
@@ -67,7 +59,6 @@ export function TextEditor(props: {
           onKeyDown={(e) => {
             // Not the Enter that takes an input method's word (Safari's comes after it, as key 229).
             if (e.key === "Enter" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && !props.busy) props.onApply(value);
-            cancelOnEscape(e, props.onCancel);
           }}
         />
       )}
@@ -90,14 +81,13 @@ export function ConstraintsEditor(props: {
       .map((l) => l.trim())
       .filter((l) => l !== "");
   return (
-    <div>
+    <div onKeyDown={(e) => cancelOnEscape(e, props.onCancel)}>
       <textarea
         aria-label="Constraints, one per line"
         className={field + " min-h-20 resize-y"}
         value={text}
         autoFocus
         onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => cancelOnEscape(e, props.onCancel)}
       />
       <Buttons busy={props.busy} onApply={() => props.onApply(lines())} onCancel={props.onCancel} />
     </div>
@@ -117,7 +107,7 @@ export function StepsEditor(props: {
   const change = (i: number, row: { text: string; status: StepStatus }) =>
     setRows(rows.map((r, j) => (j === i ? row : r)));
   return (
-    <div>
+    <div onKeyDown={(e) => cancelOnEscape(e, props.onCancel)}>
       <ol className="space-y-1.5">
         {rows.map((row, i) => (
           <li key={i} className="flex items-center gap-1.5">
@@ -134,7 +124,6 @@ export function StepsEditor(props: {
               className={field}
               value={row.text}
               onChange={(e) => change(i, { ...row, text: e.target.value })}
-              onKeyDown={(e) => cancelOnEscape(e, props.onCancel)}
             />
             <button
               type="button"

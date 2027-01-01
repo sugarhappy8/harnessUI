@@ -39,6 +39,7 @@ const ipcMock = vi.hoisted(() => ({
   cancelPendingReload: vi.fn(async () => undefined),
   modelLoadInfo: vi.fn(async () => new Promise(() => undefined)),
   setChatModel: vi.fn(async () => undefined),
+  setChatArchived: vi.fn(async () => undefined),
   setChatThinking: vi.fn(async () => undefined),
   setChatThinkingLevel: vi.fn(async () => undefined),
   getChat: vi.fn(async (id: number) => ({ chat: { id, modelRef: "local:/models/a.gguf" }, messages: [] })),
@@ -401,7 +402,8 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     await act(async () => {
       fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" }));
     });
-    expect(useApp.getState().workbench.open).toBe(true);
+    // Once the menu has let go of the focus.
+    await waitFor(() => expect(useApp.getState().workbench.open).toBe(true));
 
     menu = await openMore();
     const trigger = within(menu).getByRole("menuitem", { name: "Thinking: Off" });
@@ -483,6 +485,7 @@ describe("ChatView header (0.5.0 B1.1)", () => {
       "System prompt…",
       "Export chat…",
       "Repeat on a schedule…",
+      "Archive",
     ]);
     const panelItem = within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" });
     expect(panelItem.getAttribute("aria-checked")).toBe("false");
@@ -494,7 +497,8 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     await act(async () => {
       fireEvent.click(panelItem);
     });
-    expect(useApp.getState().workbench.open).toBe(true);
+    // Once the menu has let go of the focus.
+    await waitFor(() => expect(useApp.getState().workbench.open).toBe(true));
     menu = await openMore();
     expect(within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" }).getAttribute("aria-checked")).toBe("true");
 
@@ -503,6 +507,58 @@ describe("ChatView header (0.5.0 B1.1)", () => {
       fireEvent.click(within(menu).getByRole("menuitem", { name: "System prompt…" }));
     });
     await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+  });
+
+  // [1.1.0 V5] The Enter that chose the row can still be held as the dialog opens on its first button.
+  it.each(["System prompt…", "Export chat…", "Repeat on a schedule…"])(
+    "V5: the held key that chose %s in More presses nothing in the dialog",
+    async (row) => {
+      measure.setWidth(1000);
+      await renderChat();
+      const menu = await openMore();
+      await act(async () => void fireEvent.click(within(menu).getByRole("menuitem", { name: row })));
+      const dialog = await screen.findByRole("dialog");
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+      const at = document.activeElement!;
+      await waitFor(() => {
+        for (const key of ["Enter", " "]) expect(fireEvent.keyDown(at, { key, repeat: true }), key).toBe(false);
+      });
+      fireEvent.keyUp(at, { key: "Enter" });
+      expect(fireEvent.keyDown(at, { key: "Enter", repeat: true })).toBe(true);
+    },
+  );
+
+  // [1.1.0 V2] More archives the chat, or brings it back; the chat stays open.
+  it("V2: More archives the chat, then offers Unarchive, and the focus stays in the header", async () => {
+    measure.setWidth(1000);
+    useApp.setState({ activeChatId: 1 });
+    await renderChat();
+    const more = screen.getByRole("button", { name: "More for this chat" });
+    let menu = await openMore();
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Archive" }));
+    });
+    expect(ipcMock.setChatArchived).toHaveBeenCalledWith(1, true);
+    expect(useApp.getState().detail?.chat.archived).toBe(true);
+    expect(useApp.getState().activeChatId).toBe(1);
+    await waitFor(() => expect(document.activeElement).toBe(more));
+    menu = await openMore();
+    expect(within(menu).queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Unarchive" }));
+    });
+    expect(ipcMock.setChatArchived).toHaveBeenLastCalledWith(1, false);
+  });
+
+  it("V2: the narrow header's More has Archive too, and a failure is said", async () => {
+    ipcMock.setChatArchived.mockRejectedValueOnce({ code: "storage", message: "No.", nextStep: "", details: "" });
+    await renderChat();
+    const menu = await openMore();
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Archive" }));
+    });
+    expect(ipcMock.setChatArchived).toHaveBeenCalledWith(1, true);
+    expect(useApp.getState().error?.message).toBe("No.");
   });
 
   it("B2: a wide header keeps Allow all, Full access, Whole computer and the Cloud mark in the row", async () => {

@@ -441,6 +441,34 @@ export function chatFor(id: number): ChatDetail {
   return { ...detail, chat: { ...detail.chat }, messages: [...detail.messages] };
 }
 
+/** [1.1.0 V4] What `list_chats` finds in the messages of chat `id`, as the app does: the words
+ *  around the search in the newest message with every word of it, or null. A chat that has no
+ *  messages of its own here (all but the ones above, and those written in) is not looked in. */
+export function snippetIn(id: number, search: string): string | null {
+  if (!BUILDERS[id] && !made.has(id)) return null;
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = kept(id)
+    .messages.map((m) => m.text)
+    .findLast((t) => words.every((w) => t.toLowerCase().includes(w)));
+  if (text === undefined) return null;
+  const places = [search.trim().toLowerCase(), ...words].map((w) => text.toLowerCase().indexOf(w));
+  const start = Math.max(0, (places.find((at) => at >= 0) ?? 0) - 30);
+  const end = start + 100;
+  return `${start > 0 ? "…" : ""}${text.slice(start, end).replace(/\s+/g, " ")}${end < text.length ? "…" : ""}`;
+}
+
+/** [1.1.0 V4] What `fork_chat` does: chat `newId` gets copies of the messages of `id` up to `upTo`,
+ *  with ids of their own (above 1000, as those of every chat made here). */
+export function branchInto(newId: number, id: number, upTo: number) {
+  const from = kept(id);
+  const path = from.messages.slice(0, from.messages.findIndex((m) => m.id === upTo) + 1);
+  const messages = path.map((m, i) => {
+    const copy = newId * 1000 + i;
+    return { ...m, id: copy, parentId: i === 0 ? null : copy - 1, siblingIds: [copy] };
+  });
+  made.set(newId, { ...from, chat: { ...from.chat, id: newId, leafMessageId: messages.at(-1)?.id ?? null }, messages });
+}
+
 /** Updates a reply's undone flag in the preview mock so Undo -> Redo round-trips like the app. */
 export function setReplyUndone(chatId: number, firstMessageId: number, undone: boolean) {
   const detail = kept(chatId);

@@ -42,6 +42,7 @@ import { SameCallLimit } from "./settings/SameCallLimit";
 import { StudioSettings } from "./settings/StudioSettings";
 import { VoiceSettings } from "./settings/VoiceSettings";
 import { DiskSettings } from "./settings/DiskSettings";
+import { UsageStats } from "./settings/UsageStats";
 import { LibrarySettings } from "./settings/LibrarySettings";
 import { ScheduleSettings } from "./settings/ScheduleSettings";
 import { QuickAskSettings } from "./settings/QuickAskSettings";
@@ -56,6 +57,7 @@ import {
 import { DIALOG_CLOSE, SECONDARY_BUTTON } from "./studio/styles";
 import { MovingLight } from "./light/MovingLight";
 import { ChipGroup } from "./ui/ChipGroup";
+import { ignoreHeldKeys } from "./ui/heldKeys";
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
 import { FOCUS_RING } from "./ui/styles";
@@ -1044,7 +1046,7 @@ function SettingsBody(props: {
         <Tabs.Content value="otherApps" className="tab-enter"><Page section="otherApps"><OtherApps /></Page></Tabs.Content>
         <Tabs.Content value="audit" className="tab-enter"><Page section="audit"><AuditLogView /></Page></Tabs.Content>
         <Tabs.Content value="network" className="tab-enter"><Page section="network"><NetworkContacts /></Page></Tabs.Content>
-        <Tabs.Content value="diagnostics" className="tab-enter"><Page section="diagnostics"><Diagnostics /><Benchmarks /></Page></Tabs.Content>
+        <Tabs.Content value="diagnostics" className="tab-enter"><Page section="diagnostics"><Diagnostics /><UsageStats /><Benchmarks /></Page></Tabs.Content>
       </div>
     </Tabs.Root>
   );
@@ -1096,6 +1098,7 @@ export function SettingsDialog(props: {
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content
+          onOpenAutoFocus={ignoreHeldKeys}
           // Escape in a voice's name box (Voice's *Manage voices*) leaves the name as it was; it
           // does not close Settings. [0.6.0 B15.2] Escape in a non-empty search box clears it
           // instead of closing Settings; a second Escape closes Settings.

@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Popover } from "radix-ui";
 import { render } from "../lib/testing/renderWithUi";
 import { COMPOSE_IMAGES_EVENT } from "../lib/composeImages";
 import type { McpResourceInfo, MentionCheck, MentionHit, MentionInput, MentionSearch } from "../lib/types";
@@ -17,6 +19,7 @@ const ipcMock = vi.hoisted(() => ({
   previewMcpPrompt: vi.fn(),
   previewMcpResource: vi.fn(),
   startChatWithPrompt: vi.fn(),
+  listModelOptions: vi.fn(async () => []),
   approveFolder: vi.fn(async () => null),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
@@ -25,10 +28,13 @@ vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
 vi.mock("./studio/api");
 
 const { Composer } = await import("./Composer");
+const { SystemPromptDialog } = await import("./SystemPromptDialog");
+const { PERSONA_WORDS } = await import("../lib/words");
 const studioApi = await import("./studio/api");
 const { useStudio } = await import("../store/studio");
 const { useApp } = await import("../store/app");
-const { useDrafts } = await import("../store/drafts");
+const { useDrafts, editDraft } = await import("../store/drafts");
+const { startPersona } = await import("../store/startPersona");
 const INITIAL_STUDIO = useStudio.getState();
 const INITIAL_APP = useApp.getState();
 const { mentionQueryAt, tokenIndex, removeToken, insertMention, chipsInText } = await import("./MentionPicker");
@@ -1093,6 +1099,29 @@ describe("Composer / list and MCP items (0.6.5 B14/C5)", () => {
     expect(box.value).toBe("/to");
   });
 
+  it("Tools… from + leaves the Tools panel open once the menu has closed", async () => {
+    const { useHeader } = await import("../store/header");
+    useHeader.setState({ toolsOpen: false, panelMounted: true });
+    // The panel closes when the keyboard goes elsewhere, as ToolsPanel's popover does.
+    function Panel() {
+      const open = useHeader((h) => h.toolsOpen);
+      return (
+        <Popover.Root open={open} onOpenChange={useHeader.getState().setToolsOpen}>
+          <Popover.Anchor />
+          <Popover.Content aria-label="Tools of this chat" />
+        </Popover.Root>
+      );
+    }
+    render(<Panel />);
+    setup();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Add to this message" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Tools…" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
+    const panel = screen.getByRole("dialog", { name: "Tools of this chat" });
+    expect(panel.contains(document.activeElement)).toBe(true);
+  });
+
   it("Tools… from / sets the header store's toolsOpen", async () => {
     const { useHeader } = await import("../store/header");
     useHeader.setState({ toolsOpen: false, panelMounted: true });
@@ -1219,6 +1248,44 @@ describe("the box's actions and the chat they are for", () => {
     window.removeEventListener("app:open-chat-instructions", onAsk);
   });
 
+  // [1.1.0 V5] The dialog opens on its Close, which the held key would press.
+  it.each([
+    ["the / list", "Enter"],
+    ["the + menu", "Enter"],
+    ["the + menu", " "],
+  ])("Instructions… from %s stays open while the key that chose it (%j) is held", async (from, key) => {
+    function Page() {
+      const [open, setOpen] = useState(false);
+      useEffect(() => {
+        const onAsk = () => setOpen(true);
+        window.addEventListener("app:open-chat-instructions", onAsk);
+        return () => window.removeEventListener("app:open-chat-instructions", onAsk);
+      }, []);
+      return (
+        <>
+          {ui(3)}
+          <SystemPromptDialog open={open} initial="" onOpenChange={setOpen} onSave={() => undefined} />
+        </>
+      );
+    }
+    render(<Page />);
+    if (from === "the / list") {
+      theBox().focus();
+      type(theBox(), "/instructions");
+      await list();
+      fireEvent.keyDown(theBox(), { key });
+    } else {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Add to this message" }), { key: "Enter" });
+      fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Instructions for this chat…" }), { key });
+    }
+    const dialog = await screen.findByRole("dialog");
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    await waitFor(() => expect(fireEvent.keyDown(close, { key, repeat: true })).toBe(false));
+    // A press of its own works.
+    expect(fireEvent.keyDown(close, { key })).toBe(true);
+  });
+
   it("the dialog for a prompt's blanks goes when another chat is opened, and writes nothing there", async () => {
     ipcMock.listSavedPrompts.mockResolvedValue([{ id: 1, name: "Letter", text: "Dear {name}" }] as never);
     const view = render(ui(3));
@@ -1301,6 +1368,23 @@ describe("the box's actions and the chat they are for", () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
+  // [1.1.0 V6] What a held Enter chose can put the keyboard in the box, with words nobody has sent.
+  it("a held Enter that chose a saved prompt writes it and sends nothing; a press of its own sends it", async () => {
+    ipcMock.listSavedPrompts.mockResolvedValue([{ id: 1, name: "Summarise", text: "Summarise this:" }] as never);
+    render(ui(3));
+    type(theBox(), "/Summ");
+    await screen.findByRole("option", { name: /Summarise/ });
+    fireEvent.keyDown(theBox(), { key: "Enter" });
+    await waitFor(() => expect(theBox().value).toBe("Summarise this:"));
+    for (let i = 0; i < 3; i++) await act(async () => void fireEvent.keyDown(theBox(), { key: "Enter", repeat: true }));
+    expect(sent).not.toHaveBeenCalled();
+    // Nor a new line in it.
+    expect(fireEvent.keyDown(theBox(), { key: "Enter", repeat: true })).toBe(false);
+    fireEvent.keyUp(theBox(), { key: "Enter" });
+    await act(async () => void fireEvent.keyDown(theBox(), { key: "Enter" }));
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
   it("an audio file's words that come after another chat was opened go to the chat it is in", async () => {
     const { setDictateApi, useDictate } = await import("../store/dictate");
     let heard: (r: { text: string }) => void = () => undefined;
@@ -1333,5 +1417,201 @@ describe("the box's actions and the chat they are for", () => {
       setDictateApi(null);
       useDictate.setState({ status: null, notice: null });
     }
+  });
+});
+
+// [1.1.0 V6] The "+" menu lists personas, and their blanks are asked for there too.
+describe("personas in the + menu", () => {
+  const ui = (chatId: number) => (
+    <Composer busy={false} disabledReason={null} chatId={chatId} onSend={vi.fn(async () => true)} onStop={() => undefined} />
+  );
+  const theBox = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+  const PLAIN = { id: "sp_p", name: "Summarise", text: "Summarise:", modelRef: null, systemPrompt: null, tools: null };
+  const PERSONA = { id: "sp_r", name: "Reviewer", text: "Review this:", modelRef: null, systemPrompt: "Be brief.", tools: null };
+  const LETTER = { id: "sp_l", name: "Letter writer", text: "Dear {name}", modelRef: null, systemPrompt: "Warmly.", tools: null };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.listSavedPrompts.mockResolvedValue([PLAIN, PERSONA, LETTER] as never);
+    ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9 });
+    useApp.setState({
+      activeChatId: 3,
+      detail: null,
+      runtime: null,
+      refreshChats: async () => undefined,
+      openChat: async (chatId) => useApp.setState({ activeChatId: chatId }),
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState(INITIAL_APP, true);
+  });
+
+  /** "+" opened, and its personas. */
+  async function openPersonas() {
+    await act(async () => {
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Add to this message" }), { button: 0, ctrlKey: false });
+    });
+    const sub = await screen.findByRole("menuitem", { name: "Start a persona" });
+    await act(async () => void fireEvent.keyDown(sub, { key: "ArrowRight" }));
+  }
+  const pick = async (name: string) => {
+    const item = await screen.findByRole("menuitem", { name });
+    await act(async () => void fireEvent.click(item));
+  };
+
+  it("lists the personas and not the plain prompts, and starts the one chosen", async () => {
+    render(ui(3));
+    await openPersonas();
+    await screen.findByRole("menuitem", { name: "Reviewer" });
+    expect(screen.getByRole("menuitem", { name: "Letter writer" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Summarise" })).toBeNull();
+    await pick("Reviewer");
+    await waitFor(() => expect(ipcMock.startChatWithPrompt).toHaveBeenCalledExactlyOnceWith("sp_r", null));
+    await waitFor(() => expect(useDrafts.getState().byChat["9"]?.text).toBe("Review this:"));
+  });
+
+  it("says where to make one when there is none", async () => {
+    ipcMock.listSavedPrompts.mockResolvedValue([PLAIN] as never);
+    render(ui(3));
+    await openPersonas();
+    expect(await screen.findByRole("menuitem", { name: PERSONA_WORDS.none })).toBeTruthy();
+  });
+
+  it("asks for a persona's blanks first, and writes them in the new chat only", async () => {
+    render(ui(3));
+    type(theBox(), "Half a message");
+    await openPersonas();
+    await pick("Letter writer");
+    const dialog = await screen.findByRole("dialog");
+    expect(ipcMock.startChatWithPrompt).not.toHaveBeenCalled();
+    // The closing menu takes the keyboard back to its button: the dialog keeps it on its first field.
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(document.activeElement).toBe(within(dialog).getByRole("textbox"));
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Ada" } });
+    await act(async () => void fireEvent.click(within(dialog).getByRole("button", { name: "Start chat" })));
+    await waitFor(() => expect(useDrafts.getState().byChat["9"]?.text).toBe("Dear Ada"));
+    expect(useDrafts.getState().byChat["3"]?.text).toBe("Half a message");
+    expect(ipcMock.startChatWithPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a persona's blanks when another chat is opened, and starts nothing", async () => {
+    const view = render(ui(3));
+    await openPersonas();
+    await pick("Letter writer");
+    await screen.findByRole("dialog");
+    view.rerender(ui(4));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(ipcMock.startChatWithPrompt).not.toHaveBeenCalled();
+    expect(useDrafts.getState().byChat["4"]).toBeUndefined();
+  });
+});
+
+// [1.1.0 V6] A persona's words are written before the box of its chat is on screen. A box mounted
+// with text starts with the caret before it, so what is typed or pasted next would go in front of
+// the persona's words.
+describe("the caret when a persona starts", () => {
+  const WORDS = "Review this:";
+  const PERSONA = { id: "sp_r", name: "Reviewer", text: WORDS, modelRef: null, systemPrompt: "Be brief.", tools: null };
+  const theBox = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+  /** The box of the persona's chat (9), mounted with its words already written, as the app mounts
+   *  it for a chat that has no messages yet. */
+  function mountNewChat() {
+    editDraft(9, (d) => ({ ...d, text: WORDS }));
+    render(<Composer busy={false} disabledReason={null} chatId={9} onSend={vi.fn(async () => true)} onStop={() => undefined} />);
+    expect([theBox().selectionStart, theBox().value]).toEqual([0, WORDS]);
+  }
+  const caretAtTheEnd = () => expect([theBox().selectionStart, theBox().selectionEnd]).toEqual([WORDS.length, WORDS.length]);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9 });
+    useApp.setState({
+      activeChatId: 3,
+      detail: null,
+      runtime: null,
+      refreshChats: async () => undefined,
+      openChat: async (chatId) => useApp.setState({ activeChatId: chatId }),
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState(INITIAL_APP, true);
+  });
+
+  it("is after the words, with the keyboard in the box", async () => {
+    mountNewChat();
+    await act(async () => void (await startPersona(PERSONA, WORDS)));
+    await waitFor(() => expect(document.activeElement).toBe(theBox()));
+    caretAtTheEnd();
+  });
+
+  it("is still after them when the question about the model gives the keyboard back", async () => {
+    ipcMock.listModelOptions.mockResolvedValueOnce([{ ref: "local:/m/other.gguf", label: "other", source: "local" }] as never);
+    // The app answers with the chat's model: the persona's own, which is listed.
+    ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9, modelRef: "local:/m/other.gguf" });
+    let asked = false;
+    useApp.setState({
+      pickModel: async (_, opts) => {
+        // The question takes the keyboard off the box, and leaves it on the page when it closes.
+        await new Promise((r) => setTimeout(r, 50));
+        (document.activeElement as HTMLElement).blur();
+        asked = true;
+        opts?.onChatSet?.();
+      },
+    });
+    mountNewChat();
+    await act(async () => void (await startPersona({ ...PERSONA, modelRef: "local:/m/other.gguf" }, WORDS)));
+    await waitFor(() => expect(asked).toBe(true));
+    await waitFor(() => expect(document.activeElement).toBe(theBox()));
+    caretAtTheEnd();
+  });
+});
+
+// [1.1.0 V7] The Enter that chooses in the "/" list may still be held when the keyboard comes to
+// the box of the persona's chat.
+describe("a held Enter that starts a persona", () => {
+  const CLOUD = "remote:3:claude-opus-5-5";
+  const PERSONA = { id: "sp_t", name: "Translator", text: "Translate into French:", modelRef: "remote:3:retired", systemPrompt: "Only the translation.", tools: null };
+  const theBox = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+  const onSend = vi.fn(async () => true);
+  /** The open chat's box, as the app shows it: another chat has a box of its own. */
+  function OpenChat() {
+    const chatId = useApp((s) => s.activeChatId);
+    return <Composer key={chatId} busy={false} disabledReason={null} chatId={chatId} onSend={onSend} onStop={() => undefined} />;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.listSavedPrompts.mockResolvedValue([PERSONA] as never);
+    ipcMock.listModelOptions.mockResolvedValueOnce([{ ref: CLOUD, label: "Claude Opus 5.5 · Anthropic", source: "provider", place: "internet" }] as never);
+    ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9, modelRef: CLOUD });
+    useApp.setState({
+      activeChatId: 3,
+      detail: null,
+      runtime: null,
+      refreshChats: async () => undefined,
+      openChat: async (chatId) => useApp.setState({ activeChatId: chatId }),
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState(INITIAL_APP, true);
+  });
+
+  it("does not send its words by repeating; the next press does", async () => {
+    render(<OpenChat />);
+    type(theBox(), "/Translator");
+    await screen.findByRole("option", { name: /Translator/ });
+    fireEvent.keyDown(theBox(), { key: "Enter" });
+    await waitFor(() => expect(theBox().value).toBe(PERSONA.text));
+    await waitFor(() => expect(document.activeElement).toBe(theBox()));
+    // Nor does it write a new line.
+    for (let i = 0; i < 4; i++) expect(fireEvent.keyDown(theBox(), { key: "Enter", repeat: true })).toBe(false);
+    expect(onSend).not.toHaveBeenCalled();
+    // The person can still read which model the chat has, and where that one runs.
+    expect(useApp.getState().error?.message).toContain("Claude Opus 5.5 · Anthropic, which runs in the cloud");
+    await act(async () => void fireEvent.keyDown(theBox(), { key: "Enter" }));
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(PERSONA.text, [], [], []);
   });
 });

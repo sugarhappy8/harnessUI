@@ -32,6 +32,7 @@ import type {
   UpdateState,
   UpdateStatus,
   ChatSummary,
+  ChatUsageStats,
   DiagnosticsReport,
   DiskUsage,
   DocumentInput,
@@ -90,15 +91,25 @@ export const appInfo = () => invoke<AppInfo>("app_info");
 
 // Chats
 /** The most recent chats, or the chats a search finds. [0.5.0 A6] `limit` is how many of them to
- *  list (the app lists 500 when it is left out); a search is called without it. */
-export const listChats = (query: string | null, limit?: number, projectId?: number | null) => {
+ *  list (the app lists 500 when it is left out); a search is called without it. [1.1.0 V1] A search
+ *  is for every word of `query`, in any order; `archived` lists the archived chats only, which are
+ *  left out otherwise. */
+export const listChats = (
+  query: string | null,
+  limit?: number,
+  projectId?: number | null,
+  archived?: boolean,
+) => {
   const args: Record<string, unknown> = { query };
   if (limit !== undefined) args.limit = limit;
   if (projectId !== undefined && projectId !== null) args.projectId = projectId;
+  if (archived) args.archived = true;
   return invoke<ChatSummary[]>("list_chats", args);
 };
-/** [0.5.0 A6] How many chats there are in all, the archived ones left out: the search box says it. */
-export const countChats = () => invoke<number>("count_chats");
+/** [0.5.0 A6] How many chats there are in all, the archived ones left out: the search box says it.
+ *  [1.1.0 V1] With `archived`, how many archived ones there are. */
+export const countChats = (archived?: boolean) =>
+  archived ? invoke<number>("count_chats", { archived: true }) : invoke<number>("count_chats");
 export const createChat = (modelRef: string | null, projectId?: number | null) =>
   invoke<Chat>("create_chat", projectId === undefined ? { modelRef } : { modelRef, projectId });
 export const getChat = (chatId: number) => invoke<ChatDetail>("get_chat", { chatId });
@@ -109,6 +120,14 @@ export const renameChat = (chatId: number, title: string) =>
   invoke<void>("rename_chat", { chatId, title });
 export const setChatPinned = (chatId: number, pinned: boolean) =>
   invoke<void>("set_chat_pinned", { chatId, pinned });
+/** [1.1.0 V1] Archives a chat, or brings it back. Its pin, its project and its place in the list
+ *  stay as they are. */
+export const setChatArchived = (chatId: number, archived: boolean) =>
+  invoke<void>("set_chat_archived", { chatId, archived });
+/** [1.1.0 V1] What the models have written in the last `sinceDays` days (24 hours each, up to
+ *  now), or ever with null. Counted on this computer from its own chats. */
+export const chatUsageStats = (sinceDays: number | null) =>
+  invoke<ChatUsageStats>("chat_usage_stats", { sinceDays });
 export const deleteChat = (chatId: number) => invoke<void>("delete_chat", { chatId });
 export const setChatModel = (chatId: number, modelRef: string | null) =>
   invoke<void>("set_chat_model", { chatId, modelRef });
@@ -787,7 +806,7 @@ export const deleteSavedPrompt = (id: string) => invoke<void>("delete_saved_prom
 export const restoreStarterPrompts = () =>
   invoke<import("./types").SavedPrompt[]>("restore_starter_prompts");
 export const listPromptTools = () => invoke<ToolDto[]>("list_prompt_tools");
-/** `fallbackModelRef`: the model of the new chat when the prompt names none. */
+/** `fallbackModelRef`: the model of the new chat when the prompt names none, or one that is gone. */
 export const startChatWithPrompt = (id: string, fallbackModelRef: string | null = null) =>
   invoke<Chat>("start_chat_with_prompt", { id, fallbackModelRef });
 

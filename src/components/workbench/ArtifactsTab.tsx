@@ -32,6 +32,7 @@ import { ArtifactFrame, type Settled } from "../artifacts/ArtifactFrame";
 import { ProblemList } from "../artifacts/ProblemList";
 import { SelectionBar } from "../artifacts/SelectionBar";
 import { SourceEditor, type TextRange } from "../artifacts/SourceEditor";
+import { cancelOnEscape } from "../ui/cancelOnEscape";
 import { Tip } from "../ui/Tip";
 import { inApp, runIsolationCheck } from "../artifacts/startup";
 import { reportKey, useArtifacts, type ArtifactSelection } from "../artifacts/state";
@@ -437,6 +438,7 @@ export function ArtifactsTab(props: { chatId: number }) {
             ) : (
               <form
                 className="flex min-w-0 flex-1 items-center gap-1.5"
+                onKeyDown={(event) => cancelOnEscape(event, () => setRenaming(null))}
                 onSubmit={(event) => {
                   event.preventDefault();
                   const title = renaming.text.trim();
@@ -457,12 +459,6 @@ export function ArtifactsTab(props: { chatId: number }) {
                   value={renaming.text}
                   maxLength={120}
                   onChange={(event) => setRenaming({ id: artifact.id, text: event.target.value })}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      event.stopPropagation();
-                      setRenaming(null);
-                    }
-                  }}
                   className="niche min-w-0 flex-1 rounded-lg px-2 py-1 text-sm"
                 />
                 <button type="submit" className={SMALL_BUTTON} disabled={busy}>

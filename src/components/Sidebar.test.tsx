@@ -373,15 +373,18 @@ describe("a chat's Rename and Delete", () => {
     show();
     const open = screen.getByRole("button", { name: "Install the toolchain" });
     const rename = screen.getByRole("button", { name: "Rename Install the toolchain" });
+    // [1.1.0 V2] Archive is between Rename and Delete.
+    const archive = screen.getByRole("button", { name: "Archive Install the toolchain" });
     const remove = screen.getByRole("button", { name: "Delete Install the toolchain" });
     // Never `display: none`: a button that is not drawn takes no focus.
-    for (const b of [rename, remove]) {
+    for (const b of [rename, archive, remove]) {
       expect(b.tagName).toBe("BUTTON");
       expect(b.getAttribute("tabindex")).not.toBe("-1");
       expect(b.classList.contains("hidden"), "display: none").toBe(false);
     }
     // Both sit in one box at the end of the chat's row, see-through until they are wanted.
     const actions = rename.parentElement as HTMLElement;
+    expect(archive.parentElement).toBe(actions);
     expect(remove.parentElement).toBe(actions);
     expect(actions.parentElement).toBe(open.parentElement);
     expect(actions.classList.contains("hidden"), "display: none").toBe(false);
@@ -396,14 +399,16 @@ describe("a chat's Rename and Delete", () => {
     for (const when of ["group-hover", "group-focus-within", "[@media(hover:none)]"]) {
       expect(open.className.split(" ").some((c) => c.startsWith(`${when}:pr-`)), when).toBe(true);
     }
-    // Tab goes from the chat to its Pin, to its Rename, to its Delete, then to the next chat.
+    // Tab goes from the chat to its Pin, to its Rename, to its Archive, to its Delete, then to
+    // the next chat.
     const pin = screen.getByRole("button", { name: "Pin Install the toolchain" });
     const order = screen.getAllByRole("button");
     const at = order.indexOf(open);
-    expect(order.slice(at, at + 5)).toEqual([
+    expect(order.slice(at, at + 6)).toEqual([
       open,
       pin,
       rename,
+      archive,
       remove,
       screen.getByRole("button", { name: "Holiday plans" }),
     ]);
@@ -768,15 +773,18 @@ describe("the sidebar's look, as Studio's (0.3.0)", () => {
     expect((heading as HTMLElement).className).not.toMatch(/uppercase|text-\[11px\]/);
   });
 
-  it("draws a chat's Pin, Rename and Delete as icon buttons that fit the room their row leaves", () => {
+  it("draws a chat's Pin, Rename, Archive and Delete as icon buttons that fit the room their row leaves", () => {
     show();
     const pin = screen.getByRole("button", { name: "Pin Holiday plans" });
     const rename = screen.getByRole("button", { name: "Rename Holiday plans" });
+    const archive = screen.getByRole("button", { name: "Archive Holiday plans" });
     const remove = screen.getByRole("button", { name: "Delete Holiday plans" });
-    for (const b of [pin, rename, remove]) for (const c of ICON_BUTTON.split(" ")) expect(classes(b), c).toContain(c);
-    // Three buttons of 1.75rem: the 5.25rem the chat's own button leaves while they show.
+    for (const b of [pin, rename, archive, remove]) for (const c of ICON_BUTTON.split(" ")) expect(classes(b), c).toContain(c);
+    // Four buttons of 1.75rem: the 7rem the chat's own button leaves while they show.
     expect(classes(rename)).toContain("size-7");
-    expect(classes(screen.getByRole("button", { name: "Holiday plans" }))).toContain("group-hover:pr-21");
+    for (const when of ["group-hover", "group-focus-within", "[@media(hover:none)]"]) {
+      expect(classes(screen.getByRole("button", { name: "Holiday plans" })), when).toContain(`${when}:pr-28`);
+    }
     // Delete's icon takes the danger colour under the pointer. On the icon, by the button's own
     // group: a colour on the button would lose to the icon button's hover colour.
     expect(classes(remove)).toContain("group/delete");

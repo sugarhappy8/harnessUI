@@ -26,6 +26,8 @@ export function RepeatDialog(props: {
   /** Existing schedule when editing. */
   existing?: ScheduleSummary | null;
   onSaved?: (saved: ScheduleSummary) => void;
+  /** Where the keyboard goes as it closes: no button opened it that Radix could give it back to. */
+  onCloseAutoFocus?: () => void;
 }) {
   const { open, onOpenChange, existing } = props;
   const [saving, setSaving] = useState(false);
@@ -40,7 +42,10 @@ export function RepeatDialog(props: {
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 w-[30rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
+        <Dialog.Content
+          onCloseAutoFocus={props.onCloseAutoFocus}
+          className="fixed top-1/2 left-1/2 w-[30rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop"
+        >
           <div className="dialog-bar -mx-5 -mt-5 mb-4 flex items-center justify-between rounded-t-2xl px-5 py-3">
             <Dialog.Title className="text-title">
               {existing ? SCHEDULES.dialogEditTitle : SCHEDULES.dialogTitle}

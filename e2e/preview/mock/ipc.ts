@@ -25,10 +25,13 @@ import {
   searchFor,
   USAGE,
   zimageDownload,
+  chatUsage,
 } from "./data";
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
-import { answerApproval, chatFor, messagesAfter, REFUSED_MODELS, resolveMentions, searchMentions, setReplyUndone, stopReply, writeReply } from "./chats";
+import { answerApproval, branchInto, chatFor, messagesAfter, REFUSED_MODELS, resolveMentions, searchMentions, setReplyUndone, snippetIn, stopReply, writeReply } from "./chats";
+// [1.1.0 V7] The answers of Compare answers, with `?compare=reasoning` (compare.ts).
+import { answerWithPreview } from "./compare";
 import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
 import {
   type ChecksMode,
@@ -111,6 +114,10 @@ const cantOpen = new URLSearchParams(location.search).get("cantopen") === "1";
 const checksFlag = new URLSearchParams(location.search).get("checks");
 const checksMode: ChecksMode = checksFlag === "slow" || checksFlag === "mixed" || checksFlag === "limited" ? checksFlag : null;
 
+/** [1.1.0 V8] `?engine=missing|partial|downloading|unpacking`: the Windows engine pack's states
+ *  (30 MB to download, 13 MB of it here when partial or downloading, all of it when unpacking,
+ *  which reads as downloading), which a Mac never has. */
+const engineFlag = new URLSearchParams(location.search).get("engine");
 /** `?empty=1`: Studio as a new user finds it: nothing installed, no endpoint, no runs. */
 const empty = new URLSearchParams(location.search).get("empty") === "1";
 /** `?fits=0` (with `empty=1`): nothing in the catalog fits this computer either, so the empty
@@ -246,8 +253,24 @@ function initialProjects() {
   }
   return list;
 }
+/** [1.1.0 V4] How a search in the chats answers: `slow`, `fail`, or at once. */
+const chatSearchFlag = new URLSearchParams(location.search).get("chatsearch");
+// [1.1.0 V6] `?personas=1`: three personas beside the starters, for the delete question, the
+// composer's "+" menu and starting one: a model that is not the loaded one, blanks and no model,
+// and a model that is gone, with all tools off.
+const personasFlag = new URLSearchParams(location.search).get("personas") === "1";
+function personaPrompts(): ReturnType<typeof defaultSavedPrompts> {
+  if (!personasFlag) return [];
+  const persona = (id: string, name: string, text: string, modelRef: string | null, systemPrompt: string, tools: string[] | null = null) =>
+    ({ id, name, text, modelRef, systemPrompt, tools, starterKey: null }) as unknown as ReturnType<typeof defaultSavedPrompts>[number];
+  return [
+    persona("sp_reviewer", "Code reviewer", "Review the change below and cite line numbers.\n\n", MODEL_OPTIONS[1]!.ref, "Be concise."),
+    persona("sp_letter", "Letter writer", "Write a letter to {recipient} about {topic}.", null, "Write warmly."),
+    persona("sp_translator", "Old translator", "Translate into French:\n\n", "local:/models/removed/translator-7b.gguf", "You translate.", []),
+  ];
+}
 const wave3State = {
-  savedPrompts: defaultSavedPrompts(),
+  savedPrompts: [...defaultSavedPrompts(), ...personaPrompts()],
   nextPromptId: 10,
   nextPreviewId: 1,
   projects: initialProjects(),
@@ -290,9 +313,31 @@ const state = {
   chatModel: {} as Record<number, string | null>,
   /** [0.6.5 B13] Pinned timestamps overridden in preview mode. */
   pinned: {} as Record<number, number | null>,
+  /** [1.1.0 V1] Chats archived or brought back in preview mode, over what `CHATS` says. */
+  archived: {} as Record<number, boolean>,
   /** Chats created during preview interaction (e.g. picking a model from the Welcome screen). */
   createdChats: [] as { id: number; title: string; updatedAt: number; modelRef: string | null }[],
 };
+
+// [1.1.0 V8] The engine as `?engine=` asks for it.
+if (engineFlag === "missing" || engineFlag === "partial" || engineFlag === "downloading" || engineFlag === "unpacking") {
+  const PACK = 30_303_000;
+  state.local = {
+    ...state.local,
+    engine: {
+      ...state.local.engine,
+      state: engineFlag === "missing" ? "notInstalled" : engineFlag === "unpacking" ? "downloading" : engineFlag,
+      downloadBytes: PACK,
+      licenseName: "MIT",
+      bytesDone: engineFlag === "missing" ? null : engineFlag === "unpacking" ? PACK : 13 * 1024 * 1024,
+    },
+  };
+}
+
+/** [1.1.0 V1] Whether a chat is archived: as last set here, else as `CHATS` has it. */
+function chatArchived(c: { id: number; archived?: boolean }): boolean {
+  return state.archived[c.id] ?? c.archived ?? false;
+}
 
 const previewVideoOutputs = RUNS.filter((r) => r.kind === "video").flatMap((r) =>
   r.outputs.map((o) => ({ run: r, output: o })),
@@ -1279,6 +1324,23 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "studio_engine_status":
       return state.local.engine;
+    // [1.1.0 V8] Cancel ends the download with no error: what was fetched stays.
+    case "studio_engine_download": {
+      const e = state.local.engine;
+      state.local = { ...state.local, engine: { ...e, state: "downloading", bytesDone: e.bytesDone ?? 0 } };
+      return null;
+    }
+    case "studio_engine_cancel": {
+      const e = state.local.engine;
+      if (e.state !== "downloading") return null;
+      const done = e.bytesDone ?? 0;
+      state.local = {
+        ...state.local,
+        engine: { ...e, state: done > 0 ? "partial" : "notInstalled", bytesDone: done > 0 ? done : null },
+      };
+      void emit("studio-engine-progress", { done, total: e.downloadBytes, unpacking: false, finished: true, error: null });
+      return null;
+    }
     case "studio_local_models":
       return { ...state.local, noticeAccepted: state.prefs.localNoticeAcceptedAt !== null };
     case "this_computer":
@@ -1409,6 +1471,18 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
       target.ingredients = [...target.ingredients, ing];
       return ing;
+    }
+    // [1.1.0 V8] Rename and role change: a new object, as a reply over IPC is.
+    case "studio_remix_update_ingredient": {
+      for (const p of remixProjects) {
+        const at = p.ingredients.findIndex((i) => i.id === a.id);
+        const old = p.ingredients[at];
+        if (!old) continue;
+        const next = { ...old, name: a.name != null ? String(a.name) : old.name, role: a.role != null ? String(a.role) : old.role };
+        p.ingredients = p.ingredients.map((i, n) => (n === at ? next : i));
+        return { ...next };
+      }
+      throw new Error("not found");
     }
     case "studio_remix_delete_ingredient":
       for (const p of remixProjects) {
@@ -2024,7 +2098,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "complete_first_run":
       return null;
     case "list_chats": {
-      const q = a.query ? String(a.query).toLowerCase() : "";
+      // [1.1.0 V4] `?chatsearch=slow` and `=fail`: a search that takes three seconds, or cannot be done.
+      if (a.query && chatSearchFlag === "slow") await new Promise((done) => setTimeout(done, 3000));
+      if (a.query && chatSearchFlag === "fail") {
+        throw { code: "storage", message: "The chats could not be read.", nextStep: "Try again.", details: "" };
+      }
+      // [1.1.0 V1] Every word typed, in any order, in the title or (V4) in one message.
+      const words = String(a.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
       const filterProjectId = typeof a.projectId === "number" ? a.projectId : null;
       const all = [
         ...state.createdChats.map((c) => ({
@@ -2034,17 +2114,22 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           snippet: null,
           pinnedAt: state.pinned[c.id] ?? null,
           projectId: wave3State.chatProject[c.id] ?? null,
+          archived: chatArchived(c),
         })),
         ...CHATS.map((c) => ({
           ...c,
           snippet: null,
           pinnedAt: c.id in state.pinned ? state.pinned[c.id] : (c.pinnedAt ?? null),
           projectId: c.id in wave3State.chatProject ? wave3State.chatProject[c.id] : null,
+          archived: chatArchived(c),
         })),
-      ];
+      ].filter((c) => c.archived === Boolean(a.archived));
       const scoped = filterProjectId !== null ? all.filter((c) => c.projectId === filterProjectId) : all;
-      const found = q
-        ? scoped.filter((c) => c.title.toLowerCase().includes(q))
+      const found = words.length
+        ? scoped
+            .map((c) => ({ ...c, snippet: snippetIn(c.id, words.join(" ")) }))
+            .filter((c) => c.snippet !== null || words.every((w) => c.title.toLowerCase().includes(w)))
+            .sort((x, y) => y.updatedAt - x.updatedAt || y.id - x.id)
         : [...scoped].sort((x, y) => {
             const xp = x.pinnedAt != null ? 0 : 1;
             const yp = y.pinnedAt != null ? 0 : 1;
@@ -2063,9 +2148,25 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       state.pinned[id] = a.pinned ? (state.pinned[id] ?? Date.now()) : null;
       return null;
     }
+    case "set_chat_archived":
+      state.archived[Number(a.chatId)] = Boolean(a.archived);
+      return null;
     case "count_chats":
       // [0.5.0 A6] How many chats there are in all (`?chats=734` makes the list that long).
-      return CHATS.length + state.createdChats.length;
+      // [1.1.0 V1] The archived ones are left out, or counted alone.
+      return [...CHATS, ...state.createdChats].filter((c) => chatArchived(c) === Boolean(a.archived)).length;
+    case "chat_usage_stats":
+      // [1.1.0 V3] `?usage=slow`: every count takes four seconds; `?usage=fail`: none can be made.
+      if (voiceQuery.get("usage") === "slow") await new Promise((r) => setTimeout(r, 4000));
+      if (voiceQuery.get("usage") === "fail") {
+        throw {
+          code: "storage",
+          message: "The app could not read or write its local database.",
+          nextStep: "Make sure the disk is not full, then restart the app.",
+          details: "database is locked",
+        };
+      }
+      return chatUsage(typeof a.sinceDays === "number" ? a.sinceDays : null);
     case "create_chat": {
       const now = Date.now();
       const id = 9000 + state.createdChats.length + 1;
@@ -2143,6 +2244,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           thinking,
           thinkingLevel: thinking ? thinkingLevel : null,
           browserKeepSignins: Boolean(state.browserKeepSignins[id]),
+          archived: chatArchived({ id, archived: CHATS.find((c) => c.id === id)?.archived }),
           ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}),
           ...(computer ? { computer } : {}),
         },
@@ -2179,6 +2281,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     // [0.4.0 A3] The preview has one list of chats: carrying a chat over opens that same chat.
     case "continue_in_new_chat":
       return { chat: chatFor(Number(a.chatId)).chat };
+    case "fork_chat": {
+      const from = Number(a.chatId);
+      const id = 9000 + state.createdChats.length + 1;
+      const old = state.createdChats.find((c) => c.id === from) ?? CHATS.find((c) => c.id === from);
+      const chat = chatFor(from).chat;
+      const modelRef = state.chatModel[from] ?? chat.modelRef;
+      const created = { id, title: `${old?.title ?? "New chat"} (branch)`.slice(0, 48), updatedAt: Date.now(), modelRef };
+      branchInto(id, from, Number(a.upToMessageId));
+      state.createdChats.unshift(created);
+      return { ...chat, id, title: created.title, modelRef };
+    }
     // 0.4.0 B1 + 0.6.5 B8: "Undo file changes", Redo, and View changes diff.
     case "undo_reply_changes":
       setReplyUndone(Number(a.chatId), Number(a.firstMessageId), true);
@@ -2287,6 +2400,21 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "keep_chat_model_awake":
       previewCounters.keepAwake += 1;
       return null;
+    // [1.1.0 V5] Unload, from the header's menu or the loaded model's row in the model menu: the
+    // model leaves memory.
+    case "unload_model": {
+      const now = previewRuntime ?? RUNTIME;
+      previewRuntime = {
+        ...now,
+        state: "stopped" as const,
+        modelPath: null,
+        modelName: null,
+        unloadedPath: now.modelPath,
+        unloadReason: { kind: "user" },
+      };
+      void emit("runtime-status", previewRuntime);
+      return true;
+    }
     case "load_local_model":
       if (loadFlag === "progress") {
         const path = String(a.path ?? "");
@@ -2904,8 +3032,14 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
     }
     // Who uses the loaded model, for the waiting line (`?wait=line`): one reply being written.
+    // [1.1.0 V7] Not with `?compare=reasoning`: a model switch in Compare then asks nothing.
     case "model_busy":
-      return { chatTurns: 1, modelChecks: 0, otherApps: 0, pairedComputers: connectFlag === "busy" ? 1 : 0 };
+      return {
+        chatTurns: new URLSearchParams(location.search).get("compare") === "reasoning" ? 0 : 1,
+        modelChecks: 0,
+        otherApps: 0,
+        pairedComputers: connectFlag === "busy" ? 1 : 0,
+      };
     // Read by the chat screen; nothing on the screens taken depends on them.
     case "share_status":
       return {
@@ -3207,7 +3341,11 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const found = wave3State.savedPrompts.find((x) => x.id === id);
       const now = Date.now();
       const chatId = 9000 + state.createdChats.length + 1;
-      const modelRef = found?.modelRef ?? (a.fallbackModelRef as string | null | undefined) ?? null;
+      // [1.1.0 V6] As the backend does: the fallback takes the place of a model that is not listed.
+      const own = found?.modelRef ?? null;
+      const fallback = (a.fallbackModelRef as string | null | undefined) || null;
+      const listed = own !== null && MODEL_OPTIONS.some((o) => o.ref === own);
+      const modelRef = listed ? own : fallback === own ? null : fallback;
       const created = { id: chatId, title: "New chat", updatedAt: now, modelRef };
       state.createdChats.unshift(created);
       state.chatModel[chatId] = modelRef;
@@ -3441,7 +3579,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
     }
     // [0.7.0 C10/C14/C15] Compare answers, schedules, Quick ask preview mocks.
+    // [1.1.0 V7] `?compare=reasoning`: the answers stream their reasoning (compare.ts).
     case "answer_with":
+      return new URLSearchParams(location.search).get("compare") === "reasoning" ? answerWithPreview(a.onEvent) : null;
     case "compare_differences":
     case "quickask_open":
       return null;

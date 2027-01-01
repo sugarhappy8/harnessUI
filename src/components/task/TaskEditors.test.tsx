@@ -58,6 +58,47 @@ it("does not apply on the Enter that takes an input method's word", () => {
   expect(onApply).toHaveBeenCalledWith("ほん");
 });
 
+// [1.1.0 V7] Every control of an editor takes Escape as its field does: the edit is left, and the window's
+// Esc (which closes the panel, or stops the reply) does not see the key. The panel would drop the edit.
+it("leaves the edit on Escape with the focus on any of its buttons, in each editor", () => {
+  const onCancel = vi.fn();
+  const shared = { busy: false, onApply: vi.fn(), onCancel };
+  render(
+    <>
+      <TextEditor label="Goal" value="Ship it" {...shared} />
+      <ConstraintsEditor value={["No new dependencies"]} {...shared} />
+      <StepsEditor value={[{ text: "Read it", status: "todo", byUser: false }]} {...shared} />
+    </>,
+  );
+  const buttons = screen.getAllByRole("button");
+  // Apply and Cancel of the three, and the steps' own: the step's mark, Remove step 1 and Add a step.
+  expect(buttons).toHaveLength(9);
+  buttons.forEach((button, i) => {
+    button.focus();
+    expect(fireEvent.keyDown(button, { key: "Escape" }), button.textContent ?? String(i)).toBe(false);
+    expect(onCancel).toHaveBeenCalledTimes(i + 1);
+  });
+});
+
+// [1.1.0 V7] An Escape that ends an input method's word is the method's: the edit and its words stay.
+it("keeps the edit on the Escape that ends an input method's word", () => {
+  const onCancel = vi.fn();
+  const shared = { busy: false, onApply: vi.fn(), onCancel };
+  render(
+    <>
+      <TextEditor label="Next action" value="ほん" {...shared} />
+      <TextEditor label="Goal" value="ほん" multiline {...shared} />
+      <ConstraintsEditor value={["ほん"]} {...shared} />
+      <StepsEditor value={[{ text: "ほん", status: "todo", byUser: false }]} {...shared} />
+    </>,
+  );
+  for (const field of screen.getAllByRole("textbox")) {
+    fireEvent.keyDown(field, { key: "Escape", isComposing: true });
+    fireEvent.keyDown(field, { key: "Escape", keyCode: 229 });
+  }
+  expect(onCancel).not.toHaveBeenCalled();
+});
+
 // The window's Esc stops the reply being written unless the field took the key.
 it("takes Escape in the editors of more than one line too", () => {
   const onCancel = vi.fn();
